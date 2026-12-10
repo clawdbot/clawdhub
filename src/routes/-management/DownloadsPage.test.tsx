@@ -1,18 +1,24 @@
 /* @vitest-environment jsdom */
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DownloadsPage } from "./DownloadsPage";
 
-const { query, refresh, client, unsubscribe } = vi.hoisted(() => {
+const { query, installSourcesQuery, refresh, client, unsubscribe } = vi.hoisted(() => {
   const queryMock = vi.fn();
+  const installSourcesQueryMock = vi.fn();
   const unsubscribeMock = vi.fn();
   return {
     query: queryMock,
+    installSourcesQuery: installSourcesQueryMock,
     refresh: vi.fn(),
     unsubscribe: unsubscribeMock,
     client: {
       watchQuery: (...args: unknown[]) => {
+        // Install source reads carry hourStart; everything else is the Template summary.
+        const installSourcesRead =
+          typeof args[1] === "object" && args[1] !== null && "hourStart" in args[1];
+        const read = installSourcesRead ? installSourcesQueryMock : queryMock;
         let value: unknown;
         let error: Error | undefined;
         return {
@@ -22,7 +28,7 @@ const { query, refresh, client, unsubscribe } = vi.hoisted(() => {
           },
           onUpdate: (callback: () => void) => {
             let active = true;
-            void Promise.resolve(queryMock(...args)).then(
+            void Promise.resolve(read(...args)).then(
               (result) => {
                 value = result;
                 if (active) callback();
@@ -34,7 +40,7 @@ const { query, refresh, client, unsubscribe } = vi.hoisted(() => {
             );
             return () => {
               active = false;
-              unsubscribeMock();
+              if (!installSourcesRead) unsubscribeMock();
             };
           },
         };
@@ -58,9 +64,49 @@ const summary = {
   countingPaused: false,
 };
 
+const pkg = (index: number, downloadsAllTime: number) => ({
+  packageId: `pkg${index}`,
+  packageName: `@proof/plugin-${index}`,
+  downloadsAllTime,
+});
+const source = (
+  name: string,
+  identitiesLast24h: number,
+  identitiesAllTime: number,
+  packages: ReturnType<typeof pkg>[],
+) => ({
+  source: name,
+  identitiesLast24h,
+  downloadsLast24h: identitiesLast24h,
+  identitiesAllTime,
+  downloadsAllTime: identitiesAllTime,
+  lastCountedAt: 1_793_930_000_000,
+  packages,
+  packagesTruncated: false,
+});
+const installSources = {
+  windowStartAt: 1_793_847_600_000,
+  windowEndAt: 1_793_934_000_000,
+  countingPaused: false,
+  sources: [
+    source("openclaw-control-ui", 3, 40, [pkg(0, 1)]),
+    source("openclaw-chat", 2, 25, [pkg(0, 2), pkg(1, 2)]),
+    source("openclaw-cli", 1, 9, [pkg(2, 3)]),
+    // Seven plugins from the welcome chat, so the list starts collapsed.
+    source(
+      "openclaw-welcome",
+      7,
+      1234,
+      Array.from({ length: 7 }, (_, index) => pkg(index, 64 - index)),
+    ),
+  ],
+  accuracyNote: "Counts are labelled OpenClaw plugin downloads.",
+};
+
 beforeEach(() => {
   vi.resetAllMocks();
   query.mockResolvedValue(summary);
+  installSourcesQuery.mockResolvedValue(installSources);
   refresh.mockResolvedValue({ ...summary, refreshInProgress: true });
 });
 
@@ -76,6 +122,8 @@ describe("admin download dashboard", () => {
   });
 
   it("shows no fabricated zeros before the first summary exists", async () => {
+    // Keep install sources pending so only Template figures can render a zero.
+    installSourcesQuery.mockReturnValue(new Promise(() => {}));
     query.mockResolvedValue({
       ...summary,
       status: "pending",
@@ -110,6 +158,8 @@ describe("admin download dashboard", () => {
   });
 
   it("distinguishes a recorded zero from unavailable data", async () => {
+    // Keep install sources pending so only Template figures can render a zero.
+    installSourcesQuery.mockReturnValue(new Promise(() => {}));
     query.mockResolvedValue({ ...summary, downloadsLast24h: 0, downloadsAllTime: 0 });
     render(<DownloadsPage />);
     await waitFor(() => expect(screen.getAllByText("0")).toHaveLength(2));
@@ -164,6 +214,8 @@ describe("admin download dashboard", () => {
   });
 
   it("reports a failed initial read without displaying zero counts", async () => {
+    // Keep install sources pending so only Template figures can render a zero.
+    installSourcesQuery.mockReturnValue(new Promise(() => {}));
     query.mockRejectedValue(new Error("Request failed"));
     render(<DownloadsPage />);
     expect((await screen.findByRole("alert")).textContent).toMatch(/could not load/i);
@@ -456,5 +508,126 @@ describe("admin download dashboard", () => {
     query.mockResolvedValue({ ...summary, countingPaused: true });
     render(<DownloadsPage />);
     expect(await screen.findByText(/download counting is paused/i)).toBeTruthy();
+  });
+});
+
+describe("install sources section", () => {
+  const section = () => screen.getByRole("region", { name: "Install sources" }) as HTMLElement;
+
+  it("leads with welcome chat counts, then every source and the top plugins", async () => {
+    render(<DownloadsPage />);
+    expect(await within(section()).findByText("@proof/plugin-0")).toBeTruthy();
+    const welcomeLifetime = screen.getByRole("heading", { name: "Welcome chat · lifetime" });
+    expect(welcomeLifetime.nextElementSibling?.textContent).toBe("1,234");
+    const welcomeToday = screen.getByRole("heading", { name: "Welcome chat · past 24 hours" });
+    expect(welcomeToday.nextElementSibling?.textContent).toBe("7");
+    const sourceRows = within(section()).getAllByRole("row");
+    expect(
+      sourceRows.slice(1, 5).map((row) => row.textContent?.replace(/\s+/g, " ").trim()),
+    ).toEqual([
+      "Welcome chatopenclaw-welcome71,234",
+      "Chatopenclaw-chat225",
+      "Control UIopenclaw-control-ui340",
+      "CLIopenclaw-cli19",
+    ]);
+    // Per-source plugin lists merge into one row per plugin: 64 welcome + 2 chat + 1 Control UI.
+    const firstPlugin = within(section()).getByRole("row", { name: /@proof\/plugin-0/ });
+    expect(
+      within(firstPlugin)
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent),
+    ).toEqual(["64", "2", "1", "0", "67"]);
+    expect(within(section()).getByText("@proof/plugin-4")).toBeTruthy();
+    expect(within(section()).queryByText("@proof/plugin-5")).toBeNull();
+    fireEvent.click(within(section()).getByRole("button", { name: "Show top 7 plugins" }));
+    expect(within(section()).getByText("@proof/plugin-6")).toBeTruthy();
+    expect(screen.getByText(/about once per source per UTC day/)).toBeTruthy();
+    expect(screen.getByText(/installs made with telemetry disabled are not included/)).toBeTruthy();
+  });
+
+  it("asks for the current UTC hour and reads again after a manual refresh", async () => {
+    render(<DownloadsPage />);
+    await screen.findByText("@proof/plugin-0");
+    const [, args] = installSourcesQuery.mock.calls[0] as [unknown, { hourStart: number }];
+    expect(args.hourStart % 3_600_000).toBe(0);
+    expect(Date.now() - args.hourStart).toBeLessThan(3_600_000);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh summary" }));
+    await waitFor(() => expect(installSourcesQuery).toHaveBeenCalledTimes(2));
+  });
+
+  it("shows recorded zeros and an empty plugin list before any labelled install", async () => {
+    installSourcesQuery.mockResolvedValue({
+      ...installSources,
+      sources: installSources.sources.map((entry) => ({
+        ...entry,
+        identitiesLast24h: 0,
+        identitiesAllTime: 0,
+        packages: [],
+      })),
+    });
+    render(<DownloadsPage />);
+    expect(
+      await within(await screen.findByRole("region", { name: "Install sources" })).findByText(
+        "No plugin installs with a source have been recorded yet.",
+      ),
+    ).toBeTruthy();
+    expect(within(section()).getAllByText("0")).toHaveLength(10);
+  });
+
+  it("shows placeholders while loading, not zeros", async () => {
+    installSourcesQuery.mockReturnValue(new Promise(() => {}));
+    render(<DownloadsPage />);
+    await screen.findByText("12,345");
+    expect(within(section()).getByText("Loading install sources…")).toBeTruthy();
+    expect(within(section()).queryByText("0")).toBeNull();
+  });
+
+  it("reports a failed read separately from the Template summary and recovers on retry", async () => {
+    installSourcesQuery.mockRejectedValueOnce(new Error("Read failed"));
+    render(<DownloadsPage />);
+    expect(
+      await within(await screen.findByRole("region", { name: "Install sources" })).findByRole(
+        "alert",
+      ),
+    ).toBeTruthy();
+    expect(within(section()).getByRole("alert").textContent).toBe(
+      "Could not load install sources.",
+    );
+    expect(screen.getByText("12,345")).toBeTruthy();
+    expect(within(section()).queryByText("@proof/plugin-0")).toBeNull();
+    fireEvent.click(
+      within(section()).getByRole("button", { name: "Retry loading install sources" }),
+    );
+    expect(await within(section()).findByText("@proof/plugin-0")).toBeTruthy();
+    expect(within(section()).queryByRole("alert")).toBeNull();
+  });
+
+  it("warns when counting is paused", async () => {
+    installSourcesQuery.mockResolvedValue({ ...installSources, countingPaused: true });
+    render(<DownloadsPage />);
+    expect(await screen.findByText(/install source counting is paused/i)).toBeTruthy();
+  });
+
+  it("shows unknown counts and minimum totals when a source lists only its top plugins", async () => {
+    installSourcesQuery.mockResolvedValue({
+      ...installSources,
+      sources: installSources.sources.map((entry) =>
+        entry.source === "openclaw-cli" ? { ...entry, packagesTruncated: true } : entry,
+      ),
+    });
+    render(<DownloadsPage />);
+    const row = await within(
+      await screen.findByRole("region", { name: "Install sources" }),
+    ).findByRole("row", { name: /@proof\/plugin-0/ });
+    // plugin-0 is missing from the truncated CLI list, so CLI is unknown and 67 is a minimum.
+    expect(
+      within(row)
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent),
+    ).toEqual(["64", "2", "1", "—", "67+"]);
+    // plugin-2 is in the CLI list, so its total is complete.
+    const listed = within(section()).getByRole("row", { name: /@proof\/plugin-2/ });
+    expect(within(listed).getAllByRole("cell").at(-1)?.textContent).toBe("65");
+    expect(screen.getByText(/this ranking may be incomplete/i)).toBeTruthy();
   });
 });
