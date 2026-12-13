@@ -170,7 +170,17 @@ plugins:
   - path: plugins/alerts
 ```
 
-A bundled skill includes its complete directory, including `SKILL.md`, scripts,
+For public Templates, place scripts in `template-scripts/` at the package root.
+The rest of the path is the destination in the new agent’s workspace. For
+example, use `template-scripts/scripts/brief.py` or
+`template-scripts/skills/research/scripts/search.py`. Leave these files out of
+`workspace.files` and the bundled skill folders. Older clients ignore them.
+
+Open **Optional scripts** to read the code. Adding the agent leaves the
+scripts out. After adding it, open **Settings → Agents** in OpenClaw, choose
+the agent and open **Files**. Review each script before turning it on.
+
+A bundled skill includes its complete directory, including `SKILL.md`,
 references and binary assets. Its `SKILL.md` must contain valid frontmatter and
 a description. Plugin directories require an explicit supported native manifest:
 `openclaw.plugin.json`, `.codex-plugin/plugin.json`, `.claude-plugin/plugin.json`,

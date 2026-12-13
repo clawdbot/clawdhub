@@ -7,6 +7,7 @@ import {
   ChevronRight,
   ChevronUp,
   Clock,
+  FileCode,
   Plug,
   Sparkles,
   type LucideIcon,
@@ -87,7 +88,7 @@ export function TemplatePersonality({ markdown }: { markdown: string }) {
 }
 
 type PreviewSource =
-  | { package: string; path: string; version: string }
+  | { package: string; path: string; version: string; script?: boolean }
   | { skill: string; version: string };
 type Row = {
   key: string;
@@ -106,7 +107,7 @@ const verifiedSource = type({
   artifact: { files: type({ path: "string", sha256: "string" }).array() },
 });
 
-async function readSkillDocument(source: PreviewSource, signal: AbortSignal) {
+async function readReleaseDocument(source: PreviewSource, signal: AbortSignal) {
   if ("package" in source) return fetchPackageFile(source.package, source.path, source.version);
   // Bare references lack a publisher pin. Never guess the Template's owner or use latest.
   const ref = /^@([a-z0-9][a-z0-9._-]*)\/([a-z0-9][a-z0-9._-]*)$/.exec(source.skill);
@@ -149,12 +150,12 @@ async function readSkillDocument(source: PreviewSource, signal: AbortSignal) {
   return new TextDecoder().decode(bytes);
 }
 
-function SkillDocument({ source }: { source: PreviewSource }) {
+function ReleaseDocument({ source }: { source: PreviewSource }) {
   const [read, setRead] = useState<{ contents?: string | null; failed?: boolean }>({});
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    void readSkillDocument(source, controller.signal).then(
+    void readReleaseDocument(source, controller.signal).then(
       (contents) => {
         if (!controller.signal.aborted) setRead({ contents });
       },
@@ -164,10 +165,11 @@ function SkillDocument({ source }: { source: PreviewSource }) {
     );
     return () => controller.abort();
   }, [source, attempt]);
+  const script = "package" in source && source.script;
   if (read.failed)
     return (
       <p role="alert">
-        Could not load this skill.{" "}
+        {script ? "Couldn’t load this script." : "Could not load this skill."}{" "}
         <button
           type="button"
           onClick={() => {
@@ -179,8 +181,20 @@ function SkillDocument({ source }: { source: PreviewSource }) {
         </button>
       </p>
     );
-  if (read.contents === undefined) return <p role="status">Loading skill…</p>;
-  if (read.contents === null) return <p>Skill preview is unavailable for this release.</p>;
+  if (read.contents === undefined)
+    return <p role="status">{script ? "Loading script…" : "Loading skill…"}</p>;
+  if (read.contents === null)
+    return (
+      <p>
+        {script ? "This script is unavailable." : "Skill preview is unavailable for this release."}
+      </p>
+    );
+  if (script)
+    return (
+      <pre dir="ltr" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+        <code>{read.contents}</code>
+      </pre>
+    );
   return (
     <MarkdownPreview className="template-catalog-document">
       {stripFrontmatter(read.contents)}
@@ -272,7 +286,7 @@ function CapabilitySection({
               ) : (
                 <CatalogPreviewContent title={row.name}>
                   {row.preview ? (
-                    <SkillDocument source={row.preview} />
+                    <ReleaseDocument source={row.preview} />
                   ) : (
                     <div className="template-catalog-plugin-info">{row.details}</div>
                   )}
@@ -308,6 +322,7 @@ export function TemplateReleaseInventory({
   display,
   packageName,
   releaseVersion,
+  scriptPaths,
   manifest,
   dependencies,
   workspace,
@@ -317,6 +332,7 @@ export function TemplateReleaseInventory({
   display?: TemplateDisplayInventory;
   packageName: string;
   releaseVersion?: string | null;
+  scriptPaths?: string[];
   manifest: TemplateManifest | null;
   dependencies: TemplateDependencyInventory;
   workspace: TemplateWorkspaceContents | null;
@@ -424,11 +440,34 @@ export function TemplateReleaseInventory({
       details: "This Template declares this MCP server as an integration.",
     })),
   ];
-  if (!personality && !skills.length && !plugins.length && !automations.length) return null;
+  const scripts =
+    releaseVersion && scriptPaths
+      ? scriptPaths.map((path) => ({
+          key: path,
+          name: path,
+          description: "Off by default",
+          preview: {
+            package: packageName,
+            version: releaseVersion,
+            path: "template-scripts/" + path,
+            script: true,
+          },
+          details: null,
+        }))
+      : [];
+  if (!personality && !scripts.length && !skills.length && !plugins.length && !automations.length)
+    return null;
   return (
     <section className="template-catalog-panel" aria-label="Included in this release">
       {personality}
       <CapabilitySection label="Skills" icon={Sparkles} rows={skills} />
+      <CapabilitySection label="Optional scripts" icon={FileCode} rows={scripts} />
+      {scripts.length > 0 && (
+        <p>
+          Adding this agent leaves scripts out. Review and turn them on in OpenClaw under Settings →
+          Agents → Files.
+        </p>
+      )}
       <CapabilitySection label="Plugins" dialog="metadata" icon={Plug} rows={plugins} />
       <CapabilitySection label="Automations" dialog="automation" icon={Clock} rows={automations} />
     </section>

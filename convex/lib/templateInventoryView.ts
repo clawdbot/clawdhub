@@ -29,7 +29,10 @@ export async function templateInventoryViewResponse(
   if (!binding) return text("Template inventory unavailable", 422, headers);
   if (selected.projection === "invalid")
     return text("Template inventory integrity mismatch", 422, headers);
-  const metadata = toPackageMetadataResponse(pkg, owner, tags);
+  const metadata = {
+    ...toPackageMetadataResponse(pkg, owner, tags),
+    ...(selected.templateScripts ? { templateScripts: selected.templateScripts } : {}),
+  };
   const fallback = params.get("inventoryFallback");
   const allowMetadata =
     selected.capacityMetadataEligible && (fallback === "metadata" || fallback === "website");

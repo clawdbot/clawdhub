@@ -294,6 +294,7 @@ export function TemplateDetailPage({
           documentLoading={documentLoading}
           packageName={pkg.name}
           releaseVersion={pkg.latestVersion}
+          scriptPaths={detail.templateScripts}
           display={display}
           manifest={supportedManifest ? manifest : null}
           dependencies={display || supportedManifest ? (inventory ?? []) : []}

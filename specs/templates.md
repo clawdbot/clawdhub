@@ -80,6 +80,15 @@ Schemas, templates, examples, fixtures, and static assets require no special
 registry role: they remain ordinary declared `workspace.files` covered by the
 artifact digest.
 
+## Optional scripts
+
+Public submissions keep scripts under `template-scripts/<workspace path>`.
+This directory sits outside all installable folders and workspace mappings.
+The strict version-one manifest stays readable by existing clients. The
+public Template page receives only script paths with the release details. Read code as text from the
+same published version. Only the recipient’s OpenClaw installation can
+enable a script. Private copies keep their existing layout.
+
 ## Detail description disclosure
 
 Template detail headers show at most two lines of the description by default so

@@ -28,6 +28,7 @@ import {
   resolveStoredPluginCategories,
 } from "clawhub-schema/pluginCategories";
 import { selectPluginManifest } from "clawhub-schema/pluginInput";
+import { decodeUtf8Text } from "clawhub-schema/textFiles";
 import { getPage, type IndexKey } from "convex-helpers/server/pagination";
 import { paginationOptsValidator, type PaginationOptions } from "convex/server";
 import { ConvexError, v } from "convex/values";
@@ -284,7 +285,7 @@ import { buildDeterministicPackageZip } from "./lib/skillZip";
 import { matchesStorageSha256 } from "./lib/storageDigests";
 import { readOptionalTextFile, readStorageText } from "./lib/storageText";
 import { classifyTemplateCategories } from "./lib/templateCategoryClassification";
-import { selectTemplateDetailRelease } from "./lib/templateDetailView";
+import { selectTemplateDetailRelease, templateScriptNames } from "./lib/templateDetailView";
 import {
   MAX_TEMPLATE_DISPLAY_ARCHIVE_BYTES,
   templateDisplayBindingValidator,
@@ -2560,6 +2561,7 @@ export const getPublicTemplateInventoryInternal = internalQuery({
         : null;
     return {
       projection,
+      ...templateScriptNames(release),
       // For an unprojected release, the trusted publication summary and exact manifest
       // envelope are the evidence of supported grammar when bounded inflation cannot finish.
       legacyPreview: unpinnedPreview?.file
@@ -8373,8 +8375,24 @@ async function publishPackageImpl(
     throw new ConvexError("openclaw.plugin.json is required for plugin packages");
   }
   const templateTextByPath = new Map<string, string>();
+  const publicTemplate =
+    family === "claw" &&
+    derivePackagePublisherChannel({
+      requestedChannel: payload.channel,
+      currentChannel: existingPackage?.channel,
+      currentIsReservation: isReservedPackagePlaceholder(existingPackage),
+      publisherOfficial: false,
+    }) !== "private";
   if (templateManifestEntry) {
     templateTextByPath.set(templateManifestEntry.file.path, templateManifestEntry.text);
+    if (publicTemplate) {
+      for (const { path, bytes } of legacyZipEntries) {
+        if (path.startsWith("template-scripts/") || (bytes[0] === 35 && bytes[1] === 33)) {
+          const text = decodeUtf8Text(bytes);
+          if (text !== null) templateTextByPath.set(path, text);
+        }
+      }
+    }
     for (const path of templateBundledMetadataPaths(
       templateManifestEntry.text,
       templateManifestEntry.file.path,
@@ -8417,6 +8435,7 @@ async function publishPackageImpl(
           version,
           packageJson,
           files: templateValidationFiles,
+          publicSubmission: publicTemplate,
         })
       : null;
   if (templatePackage && !templatePackage.ok) {

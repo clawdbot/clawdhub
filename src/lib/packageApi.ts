@@ -43,6 +43,7 @@ export type PackageListItem<
 export type PackageDetailResponse = ApiV1PackageResponse & {
   /** Optional wire field. A present but invalid display projection must fail closed. */
   templateInventory?: unknown;
+  templateScripts?: string[];
   /** The verified release contains retired v1 grammar: original-file display only. */
   templateDisplayOnly?: true;
   /** Opt-in exact-release projection. Older registries return ordinary metadata. */

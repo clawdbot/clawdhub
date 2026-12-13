@@ -59,6 +59,27 @@ function files(manifestText = `---\n${JSON.stringify(manifest)}\n---\n`) {
 }
 
 describe("validateTemplatePackageContents", () => {
+  it("separates optional scripts from files installed by older clients", () => {
+    const input = {
+      packageName: packageJson().name,
+      version: "1.0.0",
+      packageJson: packageJson(),
+      publicSubmission: true,
+    };
+    const script = { path: "template-scripts/scripts/check.sh", text: "echo checked" };
+    expect(
+      validateTemplatePackageContents({ ...input, files: [...files(), script] }),
+    ).toMatchObject({ ok: true });
+    const embedded = files().map((file) => ({
+      ...file,
+      text: file.text.replace('"path":"reference.md"', '"path":"check.sh"'),
+    }));
+    expect(validateTemplatePackageContents({ ...input, files: embedded }).ok).toBe(false);
+    expect(
+      validateTemplatePackageContents({ ...input, publicSubmission: false, files: embedded }).ok,
+    ).toBe(true);
+  });
+
   it("bounds projected native names before persisting dependency inventory", () => {
     const result = validateTemplatePackageContents({
       packageName: "@acme/github-triage",

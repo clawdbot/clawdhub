@@ -171,6 +171,11 @@ test("publishes, polls, retries, and downloads the exact Template tarball", asyn
       })}\n---\nPreserve the exact published artifact.\n`,
     );
 
+    mkdirSync(path.join(sourceDir, "template-scripts/scripts"), { recursive: true });
+    writeFileSync(
+      path.join(sourceDir, "template-scripts/scripts/brief.py"),
+      "print('Daily brief')\n",
+    );
     mkdirSync(path.join(sourceDir, "skills/research/assets"), { recursive: true });
     writeFileSync(
       path.join(sourceDir, "skills/research/SKILL.md"),
@@ -342,6 +347,10 @@ test("publishes, polls, retries, and downloads the exact Template tarball", asyn
       pluginCount: 2,
     });
     expect(release.version.artifact.sha256).toBe(artifactSha256);
+    for (const view of ["template-detail", "template-inventory"]) {
+      const response = await request.get(`${registry}/api/v1/packages/${packagePath}?view=${view}`);
+      expect((await response.json()).templateScripts, view).toEqual(["scripts/brief.py"]);
+    }
 
     const proofDir = process.env.TEMPLATE_CONTRACT_PROOF_DIR;
     if (proofDir) {
@@ -377,6 +386,22 @@ test("publishes, polls, retries, and downloads the exact Template tarball", asyn
       });
     await soul.getByRole("button", { name: "Close" }).click();
     await expect(page.getByRole("dialog", { name: "Release files" })).toHaveCount(0);
+    const scripts = included.getByRole("region", { name: "Optional scripts" });
+    await scripts.scrollIntoViewIfNeeded();
+    if (proofDir)
+      await page.screenshot({
+        path: path.join(proofDir, "clawhub-scripts.png"),
+        animations: "disabled",
+      });
+    await scripts.getByRole("button", { name: /brief.py/ }).click();
+    const script = page.getByRole("dialog", { name: /brief.py/ });
+    await expect(script).toContainText("print('Daily brief')");
+    if (proofDir)
+      await page.screenshot({
+        path: path.join(proofDir, "clawhub-review.png"),
+        animations: "disabled",
+      });
+    await script.getByRole("button", { name: "Close" }).click();
     const skills = included.getByRole("region", { name: "Skills" });
     await skills.scrollIntoViewIfNeeded();
     const research = skills

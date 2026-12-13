@@ -11,7 +11,17 @@ import type { PublicPublisher } from "./public";
 import { MAX_RAW_FILE_BYTES, readBoundedPackageBlob } from "./storageText";
 
 type Release = Doc<"packageReleases">;
+export function templateScriptNames(release: Release): { templateScripts?: string[] } {
+  const paths = release.files.flatMap(({ path }) =>
+    path.startsWith("template-scripts/") && isSafeTemplatePackagePath(path)
+      ? [path.slice("template-scripts/".length)]
+      : [],
+  );
+  return paths.length ? { templateScripts: paths } : {};
+}
+
 type TemplateDetailRelease = {
+  templateScripts?: string[];
   version: string;
   llmAnalysis: NonNullable<Release["llmAnalysis"]> | null;
   file: Pick<Release["files"][number], "size" | "sha256" | "storageId"> | null;
@@ -73,6 +83,7 @@ export function selectTemplateDetailRelease(
   const entry = release.files.find((file) => file.path === path);
   return {
     version: release.version,
+    ...templateScriptNames(release),
     llmAnalysis: release.llmAnalysis ?? null,
     file: entry ? { size: entry.size, sha256: entry.sha256, storageId: entry.storageId } : null,
   };
@@ -107,6 +118,7 @@ export async function templateDetailViewResponse(
   return json(
     {
       ...metadata,
+      ...(contents && release.templateScripts ? { templateScripts: release.templateScripts } : {}),
       templateRelease: { version: release.version, contents, llmAnalysis: release.llmAnalysis },
     },
     200,

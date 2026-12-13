@@ -165,6 +165,7 @@ export function validateTemplatePackageContents(input: {
   version: string;
   packageJson: unknown;
   files: readonly TemplatePackageTextFile[];
+  publicSubmission?: boolean;
 }):
   | { ok: true; value: ValidatedTemplatePackage }
   | { ok: false; issues: TemplatePackageValidationIssue[] } {
@@ -361,6 +362,66 @@ export function validateTemplatePackageContents(input: {
     ),
     ...(validated.manifest.workspace?.files ?? []).map((entry) => entry.source),
   ];
+  const scripts: string[] = [];
+  const prefix = "template-scripts/";
+  const scriptPath =
+    /(?:^|\/)scripts\/|\.(?:[cm]?[jt]sx?|sh|bash|zsh|fish|ps1|bat|cmd|pyw?|rb|pl|php|lua|swift|r|vbs)$/i;
+  const skills = (validated.manifest.skills ?? []).flatMap((row) =>
+    "path" in row ? [row.path + "/"] : [],
+  );
+  const bundled = [
+    ...skills,
+    ...(validated.manifest.plugins ?? []).flatMap((row) => ("path" in row ? [row.path + "/"] : [])),
+  ];
+  const targets = new Set(
+    [...workspaceTargets, "CLAW.md", "BOOTSTRAP.md", "SOUL.md"].map(portablePathKey),
+  );
+  for (const file of input.publicSubmission ? input.files : []) {
+    const script = scriptPath.test(file.path) || file.text?.startsWith("#!");
+    if (portablePathKey(file.path).startsWith(prefix)) {
+      const path = file.path.slice(prefix.length);
+      const key = portablePathKey(path);
+      if (
+        !file.path.startsWith(prefix) ||
+        !isSafeTemplatePackagePath(path) ||
+        key.split("/").some((part) => part.startsWith(".") || part === "node_modules") ||
+        targets.has(key) ||
+        sources.includes(file.path) ||
+        bundled.some((dir) => file.path.startsWith(dir)) ||
+        file.path === manifestPath ||
+        (file.size ?? 0) > MAX_TEMPLATE_MANIFEST_BYTES ||
+        file.text === undefined ||
+        file.text.includes("\0")
+      ) {
+        issues.push(
+          issue(
+            "invalid_template_script",
+            file.path,
+            "Use a separate text file for each optional script.",
+          ),
+        );
+      }
+      scripts.push(path);
+    } else if (
+      (validated.manifest.workspace?.files ?? []).some(
+        (row) => row.source === file.path && (scriptPath.test(row.path) || script),
+      ) ||
+      skills.some((dir) => file.path.startsWith(dir) && file.path !== dir + "SKILL.md" && script)
+    ) {
+      issues.push(
+        issue(
+          "embedded_template_script",
+          file.path,
+          "Move this script to template-scripts/ before publishing.",
+        ),
+      );
+    }
+  }
+  if (scripts.length && findTemplatePackagePathHierarchyCollision([...targets, ...scripts])) {
+    issues.push(
+      issue("invalid_template_script", prefix, "A script path conflicts with another file."),
+    );
+  }
   for (const source of sources) {
     if (!fileByPath.has(source)) {
       issues.push(
