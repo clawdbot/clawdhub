@@ -177,7 +177,7 @@ example, use `template-scripts/scripts/brief.py` or
 `workspace.files` and the bundled skill folders. Older clients ignore them.
 
 Open **Optional scripts** to read the code. Adding the agent leaves the
-scripts out. After adding it, open **Settings → Agents** in OpenClaw, choose
+scripts out. In versions that support optional scripts, open **Settings → Agents** in OpenClaw, choose
 the agent and open **Files**. Review each script before turning it on.
 
 A bundled skill includes its complete directory, including `SKILL.md`,

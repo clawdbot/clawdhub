@@ -365,7 +365,7 @@ export function validateTemplatePackageContents(input: {
   const scripts: string[] = [];
   const prefix = "template-scripts/";
   const scriptPath =
-    /(?:^|\/)scripts\/|\.(?:[cm]?[jt]sx?|sh|bash|zsh|fish|ps1|bat|cmd|pyw?|rb|pl|php|lua|swift|r|vbs)$/i;
+    /\.(?:[cm]?[jt]sx?|sh|bash|zsh|fish|ps1|bat|cmd|pyw?|rb|pl|php|lua|swift|r|vbs)$/i;
   const skills = (validated.manifest.skills ?? []).flatMap((row) =>
     "path" in row ? [row.path + "/"] : [],
   );

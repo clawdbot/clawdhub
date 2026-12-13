@@ -21,6 +21,7 @@ const manifestPath = "nested/CLAW.md";
 const marker = "body-not-on-the-wire";
 async function fixture(
   options: {
+    mappedScript?: boolean;
     declaredName?: string;
     schemaVersion?: number;
     capacity?: "tar" | "archive";
@@ -75,6 +76,9 @@ async function fixture(
             workspace: {
               bootstrapFiles: { "AGENTS.md": { source: "workspace/system.md" } },
               files: [
+                ...(options.mappedScript
+                  ? [{ source: "template-scripts/brief.py", path: "scripts/brief.py" }]
+                  : []),
                 {
                   path: "skills/notes/SKILL.md",
                   source:
@@ -105,6 +109,7 @@ async function fixture(
         ].join("\n"),
         "package/BOOTSTRAP.md": marker,
         "package/workspace/file.md": marker,
+        ...(options.mappedScript ? { "package/template-scripts/brief.py": "print(1)" } : {}),
         "package/workspace/system.md": marker,
         "package/skills/real/SKILL.md":
           "---\nname: Verified skill\ndescription: Real example\n---\n" + marker,
@@ -113,19 +118,21 @@ async function fixture(
       const pack = capacity === "archive" ? gzipSync(gunzipSync(packed), { level: 0 }) : packed;
       const artifact = await parseClawPack(pack);
       const files = await Promise.all(
-        (capacity || options.legacy ? artifact.entries : []).map(async ({ path, bytes }) => ({
-          path,
-          size: bytes.byteLength,
-          sha256: await sha256Hex(bytes),
-          storageId: await ctx.storage.store(new Blob([Uint8Array.from(bytes)])),
-        })),
+        (capacity || options.legacy || options.mappedScript ? artifact.entries : []).map(
+          async ({ path, bytes }) => ({
+            path,
+            size: bytes.byteLength,
+            sha256: await sha256Hex(bytes),
+            storageId: await ctx.storage.store(new Blob([Uint8Array.from(bytes)])),
+          }),
+        ),
       );
       const file = await ctx.storage.store(new Blob([Uint8Array.from(pack)]));
       const release = await ctx.db.insert("packageReleases", {
         packageId: pkg,
         version,
         files,
-        ...(capacity || options.legacy
+        ...(capacity || options.legacy || options.mappedScript
           ? {
               extractedPackageJson: artifact.packageJson,
               clawManifestSummary: {
@@ -168,6 +175,17 @@ async function fixture(
 }
 
 describe("public Template inventory HTTP view", () => {
+  it("does not label an older release's automatically installed file as optional", async () => {
+    const { t } = await fixture({ mappedScript: true });
+    for (const query of [view, base + "?view=template-detail"]) {
+      const response = await t.fetch(query);
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.templateInventory ?? body.templateRelease).toBeTruthy();
+      expect.soft(body).not.toHaveProperty("templateScripts");
+    }
+  });
+
   it.each(["tar", "archive"] as const)(
     "offers ordinary latest metadata only for opted-in inventory capacity failures (%s)",
     async (capacity) => {

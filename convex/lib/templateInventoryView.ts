@@ -3,6 +3,7 @@ import type { ActionCtx } from "../_generated/server";
 import { json, text } from "./httpHeaders";
 import { toPackageMetadataResponse } from "./packageReadProjection";
 import { toPackageReleaseSecurityResponse } from "./packageReleaseSecurityResponse";
+import { separateScriptPaths } from "./templateDetailView";
 import { templateDisplayBinding } from "./templateDisplaySnapshot";
 
 export async function templateInventoryViewResponse(
@@ -29,10 +30,7 @@ export async function templateInventoryViewResponse(
   if (!binding) return text("Template inventory unavailable", 422, headers);
   if (selected.projection === "invalid")
     return text("Template inventory integrity mismatch", 422, headers);
-  const metadata = {
-    ...toPackageMetadataResponse(pkg, owner, tags),
-    ...(selected.templateScripts ? { templateScripts: selected.templateScripts } : {}),
-  };
+  const metadata = toPackageMetadataResponse(pkg, owner, tags);
   const fallback = params.get("inventoryFallback");
   const allowMetadata =
     selected.capacityMetadataEligible && (fallback === "metadata" || fallback === "website");
@@ -79,6 +77,13 @@ export async function templateInventoryViewResponse(
   });
   const payload = {
     ...metadata,
+    ...separateScriptPaths(
+      selected.templateScripts,
+      [data.manifestPath, ...data.contents.instructions.map((file) => file.source)],
+      [...data.contents.skills, ...data.contents.integrations].flatMap((row) =>
+        "path" in row ? [row.path] : [],
+      ),
+    ),
     templateInventory: {
       schemaVersion: 1,
       packageName: pkg.name,

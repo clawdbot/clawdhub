@@ -80,6 +80,26 @@ describe("validateTemplatePackageContents", () => {
     ).toBe(true);
   });
 
+  it("keeps supporting files beside bundled skill scripts", () => {
+    const skill = { ...manifest, skills: [{ path: "research" }] };
+    const result = validateTemplatePackageContents({
+      packageName: packageJson().name,
+      version: "1.0.0",
+      packageJson: packageJson(),
+      publicSubmission: true,
+      files: [
+        ...files(`---\n${JSON.stringify(skill)}\n---\n`),
+        {
+          path: "research/SKILL.md",
+          text: "---\nname: research\ndescription: Read sources.\n---\nRead sources.",
+        },
+        { path: "research/scripts/README.md", text: "Read me." },
+        { path: "research/scripts/example.png", size: 64 },
+      ],
+    });
+    expect(result.ok).toBe(true);
+  });
+
   it("bounds projected native names before persisting dependency inventory", () => {
     const result = validateTemplatePackageContents({
       packageName: "@acme/github-triage",

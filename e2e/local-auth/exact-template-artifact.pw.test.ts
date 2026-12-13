@@ -176,6 +176,10 @@ test("publishes, polls, retries, and downloads the exact Template tarball", asyn
       path.join(sourceDir, "template-scripts/scripts/brief.py"),
       "print('Daily brief')\n",
     );
+    writeFileSync(
+      path.join(sourceDir, "template-scripts/scripts/long.py"),
+      "#".repeat(256 * 1024 - 32) + "\nprint('End of script')\n",
+    );
     mkdirSync(path.join(sourceDir, "skills/research/assets"), { recursive: true });
     writeFileSync(
       path.join(sourceDir, "skills/research/SKILL.md"),
@@ -349,7 +353,10 @@ test("publishes, polls, retries, and downloads the exact Template tarball", asyn
     expect(release.version.artifact.sha256).toBe(artifactSha256);
     for (const view of ["template-detail", "template-inventory"]) {
       const response = await request.get(`${registry}/api/v1/packages/${packagePath}?view=${view}`);
-      expect((await response.json()).templateScripts, view).toEqual(["scripts/brief.py"]);
+      expect((await response.json()).templateScripts?.sort(), view).toEqual([
+        "scripts/brief.py",
+        "scripts/long.py",
+      ]);
     }
 
     const proofDir = process.env.TEMPLATE_CONTRACT_PROOF_DIR;
@@ -402,6 +409,10 @@ test("publishes, polls, retries, and downloads the exact Template tarball", asyn
         animations: "disabled",
       });
     await script.getByRole("button", { name: "Close" }).click();
+    await scripts.getByRole("button", { name: /long.py/ }).click();
+    const large = page.getByRole("dialog", { name: /long.py/ });
+    await expect(large).toContainText("End of script");
+    await large.getByRole("button", { name: "Close" }).click();
     const skills = included.getByRole("region", { name: "Skills" });
     await skills.scrollIntoViewIfNeeded();
     const research = skills

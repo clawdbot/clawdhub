@@ -15,6 +15,7 @@ import type {
   WorkflowPublication,
 } from "clawhub-schema";
 import { ApiRoutes } from "clawhub-schema/routes";
+import { decodeUtf8Text } from "clawhub-schema/textFiles";
 import { ConvexHttpClient } from "convex/browser";
 import type { Infer } from "convex/values";
 import { api } from "../../convex/_generated/api";
@@ -573,6 +574,21 @@ export async function fetchPackageVersion(
     }
     return null;
   }
+}
+
+export async function fetchTemplateScript(
+  name: string,
+  path: string,
+  version: string,
+  signal: AbortSignal,
+) {
+  const url = await packageApiUrl(`${ApiRoutes.packages}/${encodeURIComponent(name)}/file`);
+  url.searchParams.set("path", path);
+  url.searchParams.set("version", version);
+  const response = await packageFetch(url, "application/octet-stream", signal);
+  if (response.ok) return decodeUtf8Text(new Uint8Array(await response.arrayBuffer()));
+  if ([403, 404, 410, 413, 415, 423].includes(response.status)) return null;
+  throw await createPackageApiError(response);
 }
 
 export async function fetchPackageFile(

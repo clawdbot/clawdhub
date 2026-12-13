@@ -1,4 +1,4 @@
-import { isSafeTemplatePackagePath } from "clawhub-schema/templatePaths";
+import { isSafeTemplatePackagePath, portablePathKey } from "clawhub-schema/templatePaths";
 import { decodeUtf8Text } from "clawhub-schema/textFiles";
 import type { Doc } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
@@ -12,15 +12,50 @@ import { MAX_RAW_FILE_BYTES, readBoundedPackageBlob } from "./storageText";
 
 type Release = Doc<"packageReleases">;
 export function templateScriptNames(release: Release): { templateScripts?: string[] } {
-  const paths = release.files.flatMap(({ path }) =>
-    path.startsWith("template-scripts/") && isSafeTemplatePackagePath(path)
+  const paths = release.files.flatMap(({ path, size }) =>
+    size <= 1024 * 1024 && path.startsWith("template-scripts/") && isSafeTemplatePackagePath(path)
       ? [path.slice("template-scripts/".length)]
       : [],
   );
   return paths.length ? { templateScripts: paths } : {};
 }
 
+export function separateScriptPaths(
+  paths: string[] | undefined,
+  sources: string[],
+  directories: string[],
+) {
+  const installed = new Set(sources.map(portablePathKey));
+  const bundles = directories.map((dir) => portablePathKey(dir) + "/");
+  const scripts = paths?.filter((path) => {
+    const key = portablePathKey("template-scripts/" + path);
+    return !installed.has(key) && !bundles.some((dir) => key.startsWith(dir));
+  });
+  return scripts?.length ? { templateScripts: scripts } : {};
+}
+
+async function visibleScripts(release: TemplateDetailRelease, contents: string | null) {
+  if (!release.templateScripts || !contents || !release.manifestPath) return {};
+  const { parseTemplateMarkdownDocument, validateTemplateManifest } =
+    await import("clawhub-schema");
+  const parsed = parseTemplateMarkdownDocument(contents, release.manifestPath);
+  if ("issues" in parsed) return {};
+  const result = validateTemplateManifest(parsed.value);
+  if (!result.ok) return {};
+  const { workspace, skills, plugins } = result.manifest;
+  return separateScriptPaths(
+    release.templateScripts,
+    [
+      release.manifestPath,
+      ...Object.values(workspace?.bootstrapFiles ?? {}).map((file) => file.source),
+      ...(workspace?.files ?? []).map((file) => file.source),
+    ],
+    [...(skills ?? []), ...(plugins ?? [])].flatMap((item) => ("path" in item ? [item.path] : [])),
+  );
+}
+
 type TemplateDetailRelease = {
+  manifestPath?: string;
   templateScripts?: string[];
   version: string;
   llmAnalysis: NonNullable<Release["llmAnalysis"]> | null;
@@ -84,6 +119,7 @@ export function selectTemplateDetailRelease(
   return {
     version: release.version,
     ...templateScriptNames(release),
+    manifestPath: path,
     llmAnalysis: release.llmAnalysis ?? null,
     file: entry ? { size: entry.size, sha256: entry.sha256, storageId: entry.storageId } : null,
   };
@@ -118,7 +154,7 @@ export async function templateDetailViewResponse(
   return json(
     {
       ...metadata,
-      ...(contents && release.templateScripts ? { templateScripts: release.templateScripts } : {}),
+      ...(await visibleScripts(release, contents)),
       templateRelease: { version: release.version, contents, llmAnalysis: release.llmAnalysis },
     },
     200,

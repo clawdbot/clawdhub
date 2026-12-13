@@ -15,7 +15,7 @@ import {
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api } from "../../convex/_generated/api";
 import { sha256Hex } from "../../convex/lib/hash";
-import { fetchPackageFile } from "../lib/packageApi";
+import { fetchPackageFile, fetchTemplateScript } from "../lib/packageApi";
 import { buildPluginDetailHref, parseScopedPackageName } from "../lib/pluginRoutes";
 import { publicApiUrl } from "../lib/publicApiUrl";
 import type { TemplateWorkspaceContents } from "../lib/templateDetail";
@@ -108,7 +108,10 @@ const verifiedSource = type({
 });
 
 async function readReleaseDocument(source: PreviewSource, signal: AbortSignal) {
-  if ("package" in source) return fetchPackageFile(source.package, source.path, source.version);
+  if ("package" in source)
+    return source.script
+      ? fetchTemplateScript(source.package, source.path, source.version, signal)
+      : fetchPackageFile(source.package, source.path, source.version);
   // Bare references lack a publisher pin. Never guess the Template's owner or use latest.
   const ref = /^@([a-z0-9][a-z0-9._-]*)\/([a-z0-9][a-z0-9._-]*)$/.exec(source.skill);
   if (!ref || !source.version.trim()) return null;
@@ -464,8 +467,8 @@ export function TemplateReleaseInventory({
       <CapabilitySection label="Optional scripts" icon={FileCode} rows={scripts} />
       {scripts.length > 0 && (
         <p>
-          Adding this agent leaves scripts out. Review and turn them on in OpenClaw under Settings →
-          Agents → Files.
+          Adding this agent leaves scripts out. If your version of OpenClaw supports optional
+          scripts, review and turn them on in Settings → Agents → Files.
         </p>
       )}
       <CapabilitySection label="Plugins" dialog="metadata" icon={Plug} rows={plugins} />
