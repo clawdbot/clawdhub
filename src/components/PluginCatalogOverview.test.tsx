@@ -24,6 +24,7 @@ const skill = {
 function overview(description: string | undefined = skill.description, publisherHandle?: string) {
   render(
     <PluginCatalogOverview
+      plugin={{ title: "WhatsApp" }}
       manifest={{
         schemaVersion: 1,
         configFields: [],

@@ -75,6 +75,11 @@
   background: var(--catalog-icon-bg);
   color: light-dark(#525252, #8e8e95);
 }
+.catalog-icon > .marketplace-icon,
+.catalog-preview-icon > .marketplace-icon {
+  width: 100%;
+  height: 100%;
+}
 .plugin-catalog-overview .catalog-icon svg {
   width: 16px;
   height: 16px;
