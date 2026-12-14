@@ -265,6 +265,20 @@ describe("SkillDetailPage", () => {
     vi.useRealTimers();
   });
 
+  it("keeps an official shortcut on its public snapshot instead of a viewer or staff replacement", () => {
+    useAuthStatusMock.mockReturnValue({
+      isAuthenticated: true,
+      isLoading: false,
+      me: { role: "moderator" },
+    });
+    render(<SkillDetailPage slug="weather" initialData={makeInitialData()} officialShortcut />);
+    const lookups = useQueryMock.mock.calls.filter(([query]) =>
+      ["skills:getBySlug", "skills:getBySlugForStaff"].includes(getFunctionName(query as never)),
+    );
+    expect(lookups.map(([, args]) => args)).toEqual(["skip", "skip"]);
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
   it("opens on the publisher's SKILL.md and never fetches the archive's generated card", async () => {
     const initialData = makeInitialData();
     initialData.readme = "# Publisher guide\n\nConfigure the weather provider.";

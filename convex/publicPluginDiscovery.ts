@@ -7,7 +7,20 @@ import { packageListScanStatusValidator } from "./lib/packageCatalogRead";
 import { tryNormalizePackageName } from "./lib/packageReadName";
 import { listCuratedPluginCategoryPage } from "./lib/pluginDiscoveryQueries";
 import { withPublicPluginArtwork } from "./lib/publicPluginArtwork";
-import { isSkillShortcutCursor, resolveOfficialSkillShortcut } from "./lib/skills/slugResolution";
+import {
+  isSkillShortcutCursor,
+  readOfficialSkillShortcutMatches,
+  resolveOfficialSkillShortcut,
+} from "./lib/skills/slugResolution";
+
+export const listOfficialSkillShortcutMatches = query({
+  args: {
+    slug: v.string(),
+    source: v.union(v.literal("exact"), v.literal("alias")),
+    cursor: v.union(v.string(), v.null()),
+  },
+  handler: readOfficialSkillShortcutMatches,
+});
 
 export const resolveOfficialShortlinkPage = query({
   args: {

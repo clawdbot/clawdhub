@@ -30,6 +30,13 @@ export async function resolveLegacyPluginShortcut({
     pluginsOnly,
   );
   if (!target || (pluginsOnly && target.kind !== "plugin")) throw notFound();
+  // Bare plugin details render here; scoped, nested and /packages URLs remain redirects.
+  if (
+    pluginsOnly &&
+    target.kind === "plugin" &&
+    location.pathname.split("/").filter(Boolean).length === 2
+  )
+    return { officialPlugin: target };
   const href =
     target.kind === "plugin"
       ? buildPluginDetailHref(target.name, target)

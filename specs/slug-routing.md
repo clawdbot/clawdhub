@@ -57,6 +57,24 @@ Encoded compatibility routes are npm-style package-name routes. They redirect
 with `308` to the readable scoped route so the address bar shows
 `/openclaw/plugins/codex`, not `/plugins/%40openclaw%2Fcodex`.
 
+## Official catalog detail URLs
+
+The short catalog paths render detail **in place**. The address bar retains the
+requested path, query and fragment; canonical and social metadata still point
+to the publisher-qualified detail. A missing, ambiguous or wrong-family match
+returns HTTP 404, with no community fallback or private submission preview.
+
+- `/plugins/<id>` selects the public official plugin by exact runtime ID, not
+  by package basename. Its releases and files use the resolved stored name.
+- `/skills/<slug>` requires one official public skill at that slug. Only if
+  there is no exact official match may a historical alias name one such skill.
+- `/templates/<slug>` uses the official Template namespace: the exact
+  `@openclaw/<slug>` Template from the active, currently Official OpenClaw org.
+
+Static publish routes, scoped package compatibility links, and nested audit
+and scanner redirects retain their existing behavior. These shortcuts do not
+change installation or publication identity.
+
 ## Official OpenClaw aliases
 
 Official OpenClaw extension aliases live in
@@ -105,7 +123,7 @@ The effective precedence is:
    and historical skill aliases. Nested audits and scanner routes follow the
    same selection as their parent, preserving the query string.
 
-For example `/plugins/composio-slack` resolves to `/composio/plugins/slack`;
+For example `/plugins/composio-slack` displays `/composio/plugins/slack` in place;
 `/plugins/slack` names the official `slack` plugin instead. The ID is the
 shortcut, not the package name or an ownership claim. A personal badge does
 not confer official status on its packages. Explicit publisher URLs never

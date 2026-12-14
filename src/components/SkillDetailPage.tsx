@@ -52,6 +52,7 @@ type SkillDetailPageProps = {
   slug: string;
   canonicalOwner?: string;
   redirectToCanonical?: boolean;
+  officialShortcut?: boolean;
   initialData?: SkillPageInitialData | null;
   mode?: "detail" | "settings";
   showPostPublishSuccess?: boolean;
@@ -161,6 +162,7 @@ export function SkillDetailPage({
   slug,
   canonicalOwner,
   redirectToCanonical,
+  officialShortcut = false,
   initialData,
   mode = "detail",
   showPostPublishSuccess = false,
@@ -181,8 +183,16 @@ export function SkillDetailPage({
   const skillLookupArgs = liveLookupOwnerHandle
     ? { slug, ownerHandle: liveLookupOwnerHandle }
     : { slug };
-  const staffResult = useQuery(api.skills.getBySlugForStaff, isStaff ? skillLookupArgs : "skip");
-  const publicResult = useQuery(api.skills.getBySlug, !isStaff ? skillLookupArgs : "skip");
+  // Short catalog routes display their anonymous, ID-checked snapshot. Replacing it with a
+  // viewer lookup could show a pending submission or a different skill that reused the slug.
+  const staffResult = useQuery(
+    api.skills.getBySlugForStaff,
+    !officialShortcut && isStaff ? skillLookupArgs : "skip",
+  );
+  const publicResult = useQuery(
+    api.skills.getBySlug,
+    !officialShortcut && !isStaff ? skillLookupArgs : "skip",
+  );
   const liveResult = isStaff ? staffResult : publicResult;
   const result: SkillBySlugResult | undefined =
     liveResult === undefined ? initialResult : liveResult;

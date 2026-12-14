@@ -53,8 +53,93 @@ async function fixture() {
       }),
     );
   }
-  return { t, publisher, pkg, user };
+  async function skill(
+    slug: string,
+    ownerPublisherId: Doc<"publishers">["_id"],
+    overrides: Partial<Doc<"skills">> = {},
+  ) {
+    return t.run((ctx) =>
+      ctx.db.insert("skills", {
+        ...createActiveSkillSeedDefaults(),
+        slug,
+        displayName: slug,
+        ownerUserId: user,
+        ownerPublisherId,
+        stats: { comments: 0, downloads: 0, stars: 0, versions: 1 },
+        ...overrides,
+      }),
+    );
+  }
+  return { t, publisher, pkg, skill, user };
 }
+
+const skillMatches = api.publicPluginDiscovery.listOfficialSkillShortcutMatches;
+
+it("lists only live official skills, even across a full page of same-slug rows", async () => {
+  const { t, publisher, pkg, skill, user } = await fixture();
+  const community = await publisher("maker");
+  const partner = await publisher("partner", true);
+  const other = await publisher("other", true);
+  const inactive = await publisher("inactive", true);
+  await t.run((ctx) => ctx.db.patch(inactive, { deactivatedAt: 1 }));
+  await pkg("@partner/meta-plugin", partner, "meta");
+  const first = await skill("meta", partner);
+  for (let n = 0; n < 25; n++) await skill("meta", community);
+  await skill("meta", other, { moderationStatus: "hidden" });
+  await skill("meta", other, { moderationVerdict: "malicious" });
+  await skill("meta", other, { softDeletedAt: 1 });
+  const removed = await skill("meta", inactive);
+  await t.run((ctx) =>
+    ctx.db.insert("skillBadges", { skillId: removed, kind: "official", byUserId: user, at: 1 }),
+  );
+  const second = await skill("meta", other);
+  const readPage = (cursor: string | null) =>
+    t.query(skillMatches, { slug: " META ", source: "exact", cursor });
+  const page = await readPage(null);
+  expect(page.matches).toEqual([
+    { kind: "skill", skillId: first, slug: "meta", ownerHandle: "partner" },
+  ]);
+  expect(page.nextCursor).toEqual(expect.any(String));
+  expect(await readPage(page.nextCursor)).toEqual({
+    matches: [{ kind: "skill", skillId: second, slug: "meta", ownerHandle: "other" }],
+    nextCursor: null,
+  });
+});
+
+it("checks the alias target's current visibility and endorsement, not the alias owner", async () => {
+  const { t, publisher, skill, user } = await fixture();
+  const community = await publisher("community");
+  const partner = await publisher("partner", true);
+  const endorsed = await skill("new-name", community);
+  const unendorsed = await skill("unendorsed", community);
+  const hidden = await skill("hidden", partner, { softDeletedAt: 1 });
+  await t.run(async (ctx) => {
+    await ctx.db.insert("skillBadges", {
+      skillId: endorsed,
+      kind: "official",
+      byUserId: user,
+      at: 1,
+    });
+    for (const skillId of [endorsed, unendorsed, hidden]) {
+      await ctx.db.insert("skillSlugAliases", {
+        skillId,
+        slug: "old-name",
+        ownerUserId: user,
+        ownerPublisherId: partner,
+        createdAt: 1,
+        updatedAt: 1,
+      });
+    }
+  });
+  expect(await t.query(skillMatches, { slug: "old-name", source: "exact", cursor: null })).toEqual({
+    matches: [],
+    nextCursor: null,
+  });
+  expect(await t.query(skillMatches, { slug: "old-name", source: "alias", cursor: null })).toEqual({
+    matches: [{ kind: "skill", skillId: endorsed, ownerHandle: "community", slug: "new-name" }],
+    nextCursor: null,
+  });
+});
 
 it.each([
   ["meta", "meta-provider"],
