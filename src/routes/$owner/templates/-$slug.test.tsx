@@ -32,7 +32,8 @@ vi.mock("../../../components/MarkdownPreview", async (importOriginal) => {
   };
 });
 
-import { loadPublisherTemplate, Route } from "./$slug";
+import { loadPublisherTemplate } from "../../-templateDetail";
+import { Route } from "./$slug";
 
 function expectNoTemplateInstallAction() {
   expect(screen.queryByRole("link", { name: "Install in OpenClaw" })).toBeNull();
@@ -124,6 +125,35 @@ describe("publisher Template detail route loader", () => {
     vi.clearAllMocks();
     mocks.fetchPackageVersion.mockResolvedValue(null);
     mocks.fetchPackageFile.mockResolvedValue("# Release Brief");
+  });
+
+  it("keeps hydrated manifest and workspace-file previews anonymous on the short route", async () => {
+    const { Route: shortcut } = await import("../../templates_/$slug");
+    const detail = packageDetail();
+    const inv = publicInventory();
+    mocks.fetchPackageDetail.mockResolvedValue({ ...detail, templateInventory: inv });
+    mocks.fetchPackageFile.mockResolvedValue("# Public workspace document");
+    const data = await loadPublisherTemplate({ owner: "maker", slug: "release-brief" });
+    vi.spyOn(shortcut, "useLoaderData").mockReturnValue(data);
+    const Page = shortcut.options.component!;
+    render(<Page />);
+    await waitFor(() =>
+      expect(mocks.fetchPackageFile).toHaveBeenCalledWith(
+        detail.package!.name,
+        inv.manifestPath,
+        inv.version,
+        "anonymous",
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "review-notes" }));
+    await waitFor(() =>
+      expect(mocks.fetchPackageFile).toHaveBeenCalledWith(
+        detail.package!.name,
+        "workspace/skills/review-notes/SKILL.md",
+        inv.version,
+        "anonymous",
+      ),
+    );
   });
 
   it("returns exact, digest-bound inventory without reading preview bytes", async () => {

@@ -1,4 +1,10 @@
-import { createFileRoute, Outlet, useRouter, useRouterState } from "@tanstack/react-router";
+import {
+  createFileRoute,
+  notFound,
+  Outlet,
+  useRouter,
+  useRouterState,
+} from "@tanstack/react-router";
 import { useMutation, useQueries, useQuery, type RequestForQueries } from "convex/react";
 import {
   AlertTriangle,
@@ -178,6 +184,7 @@ async function buildPromptTryLinks(name: string | null, prompts: readonly string
 export async function loadPluginDetail(
   requestedName: string,
   candidateNames = getOpenClawPackageCandidateNames(requestedName),
+  acceptDetail?: (detail: PackageDetailResponse) => boolean,
 ): Promise<PluginDetailLoaderData> {
   let resolvedName = requestedName;
   let detail: PackageDetailResponse = { package: null, owner: null };
@@ -201,6 +208,7 @@ export async function loadPluginDetail(
       }
       throw error;
     }
+    if (acceptDetail && !acceptDetail(candidateDetail)) throw notFound();
     if (candidateDetail.package) {
       detail = candidateDetail;
       resolvedName = candidateDetail.package.name;
@@ -272,7 +280,37 @@ export function pluginDetailHead(name: string, loaderData?: PluginDetailLoaderDa
 
 export const Route = createFileRoute("/plugins/$name")({
   beforeLoad: resolveLegacyPluginShortcut,
+  loader: ({ params, context }) => {
+    const target = context.officialPlugin;
+    // A bare metadata lookup names a runtime ID, which can differ from the stored name.
+    const lookup = target.name.startsWith("@") ? target.name : params.name;
+    return loadPluginDetail(lookup, [lookup], ({ package: pkg, owner }) =>
+      Boolean(
+        pkg &&
+        (pkg.family === "code-plugin" || pkg.family === "bundle-plugin") &&
+        pkg.name === target.name &&
+        owner?.handle === target.ownerHandle &&
+        pkg.runtimeId === params.name.trim().toLowerCase() &&
+        pkg.isOfficial &&
+        pkg.channel !== "private" &&
+        pkg.scanStatus !== "malicious" &&
+        pkg.barePluginIdAvailable !== false,
+      ),
+    );
+  },
+  head: ({ loaderData }) =>
+    loaderData?.detail.package ? pluginDetailHead(loaderData.detail.package.name, loaderData) : {},
+  pendingComponent: PluginDetailPending,
+  component: OfficialPluginDetailRoute,
 });
+
+function OfficialPluginDetailRoute() {
+  const { name } = Route.useParams();
+  const loaderData = Route.useLoaderData();
+  return (
+    <PluginDetailPage name={loaderData.detail.package?.name ?? name} loaderData={loaderData} />
+  );
+}
 
 function formatArtifactSize(value: number | null | undefined): string | null {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;

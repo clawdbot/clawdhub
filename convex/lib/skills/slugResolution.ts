@@ -376,6 +376,38 @@ async function officialSkillTarget(ctx: DbCtx, skill: Doc<"skills"> | null) {
   return { kind: "skill" as const, ownerHandle: owner.handle, slug: skill.slug };
 }
 
+type OfficialSkillShortcutMatch = NonNullable<Awaited<ReturnType<typeof officialSkillTarget>>> & {
+  skillId: Id<"skills">;
+};
+
+// Each page attests only to the public matches it read, never to uniqueness of
+// a caller-selected range. The web helper reads the entire range at one snapshot.
+export async function readOfficialSkillShortcutMatches(
+  ctx: DbCtx,
+  {
+    slug: rawSlug,
+    source,
+    cursor,
+  }: { slug: string; source: "exact" | "alias"; cursor: string | null },
+) {
+  const slug = normalizeSkillSlugKey(rawSlug);
+  const matches: OfficialSkillShortcutMatch[] = [];
+  if (!slug || slug.includes("/") || slug.startsWith("@")) return { matches, nextCursor: null };
+  const table = source === "exact" ? "skills" : "skillSlugAliases";
+  const page = await ctx.db
+    .query(table)
+    .withIndex("by_slug", (q) => q.eq("slug", slug))
+    .paginate({ cursor, numItems: MAX_LEGACY_OWNER_MATCHES, maximumBytesRead: 512 * 1024 });
+  for (const row of page.page) {
+    const skill = "skillId" in row ? await ctx.db.get(row.skillId) : row;
+    if (!skill || matches.some((match) => match.skillId === skill._id)) continue;
+    const target = await officialSkillTarget(ctx, skill);
+    if (target) matches.push({ ...target, skillId: skill._id });
+    if (matches.length === 2) break; // Already ambiguous; no need to hydrate more candidates.
+  }
+  return { matches, nextCursor: page.isDone ? null : page.continueCursor };
+}
+
 const SKILL_CURSOR_PREFIX = "skill-shortcut:";
 
 export function isSkillShortcutCursor(cursor: string | null) {

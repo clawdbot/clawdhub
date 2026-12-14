@@ -22,6 +22,8 @@ const mocks = vi.hoisted(() => ({
   pending: vi.fn(),
   detail: vi.fn(),
   shortcut: vi.fn(),
+  skillShortcut: vi.fn(),
+  skillDetail: vi.fn(),
   file: vi.fn(),
   version: vi.fn(),
 }));
@@ -55,12 +57,15 @@ vi.mock("convex/react", async (importOriginal) => {
     },
     useConvex: () => null,
     useMutation: () => vi.fn(),
+    useAction: () => vi.fn(),
   };
 });
 vi.mock("../lib/publicPluginBrowse", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/publicPluginBrowse")>()),
   fetchOfficialShortlinkTarget: mocks.shortcut,
+  fetchOfficialSkillShortcut: mocks.skillShortcut,
 }));
+vi.mock("../lib/skillPage", () => ({ fetchSkillPageData: mocks.skillDetail }));
 vi.mock("../lib/packageApi", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/packageApi")>()),
   fetchPackageDetail: mocks.detail,
@@ -78,7 +83,7 @@ const pending = {
   version: "1.2.0",
 };
 
-type Kind = "plugin" | "template";
+type Kind = "plugin" | "template" | "skill";
 function makeRouter(kind: Kind, isServer = false, suffix = "") {
   const root = createRootRoute({ notFoundComponent: GenericNotFoundPage });
   // Use production branches (including the competing legacy skill aliases), without app-shell auth.
@@ -92,7 +97,9 @@ function makeRouter(kind: Kind, isServer = false, suffix = "") {
           "/packages/$scope/$name",
           "/$owner/$slug",
         ]
-      : ["/$owner/templates/$slug"];
+      : kind === "skill"
+        ? ["/skills/$slug", "/$owner/$slug"]
+        : ["/$owner/templates/$slug"];
   const branches = (Object.values(routeTree.children ?? {}) as AnyRoute[])
     .filter((route) => "path" in route.options && paths.includes(route.options.path))
     .map((route) => route.update({ getParentRoute: () => root } as never));
@@ -139,7 +146,6 @@ function requestListing(kind: Kind, path: string) {
 }
 
 it.each([
-  ["/plugins/meta", "/openclaw/plugins/meta-provider"],
   ["/plugins/@acme/meta/security/endor?version=1", "/acme/plugins/meta/security-audit?version=1"],
   [
     "/packages/@acme/meta/security/endor?version=1",
@@ -179,6 +185,126 @@ it.each([
   expect(response.headers.get("location")).toBe(expected);
   expect(mocks.shortcut).toHaveBeenCalledTimes(path.includes("acme") ? 0 : 1);
   expect(mocks.detail).not.toHaveBeenCalled();
+});
+
+it("renders the selected official plugin in place and reads releases by stored name", async () => {
+  mocks.shortcut.mockResolvedValue({
+    kind: "plugin",
+    name: "@openclaw/meta-provider",
+    ownerHandle: "openclaw",
+  });
+  mocks.detail.mockResolvedValue({
+    package: {
+      name: "@openclaw/meta-provider",
+      family: "code-plugin",
+      runtimeId: "meta",
+      isOfficial: true,
+      channel: "official",
+      latestVersion: "1.0.0",
+      displayName: "Official Meta",
+      tags: {},
+      createdAt: 1,
+      updatedAt: 2,
+    },
+    owner: { handle: "openclaw" },
+  });
+  const response = await requestListing("plugin", "/plugins/meta?ref=docs");
+  expect(response.status).toBe(200);
+  expect(response.headers.get("location")).toBeNull();
+  expect(await response.text()).toContain("Official Meta");
+  expect(mocks.detail).toHaveBeenCalledWith("@openclaw/meta-provider");
+  expect(mocks.version).toHaveBeenCalledWith("@openclaw/meta-provider", "1.0.0");
+  expect(mocks.pending).not.toHaveBeenCalled();
+});
+
+it.each([
+  { family: "skill" },
+  { name: "@other/shadow" },
+  { runtimeId: "different-id" },
+  { isOfficial: false },
+  { channel: "private" },
+  { barePluginIdAvailable: false },
+])("fails closed if the selected plugin has changed: %o", async (changed) => {
+  mocks.shortcut.mockResolvedValue({
+    kind: "plugin",
+    name: "obsidian-tools",
+    ownerHandle: "maker",
+  });
+  mocks.detail.mockResolvedValue({
+    package: {
+      name: "obsidian-tools",
+      family: "code-plugin",
+      runtimeId: "obsidian",
+      isOfficial: true,
+      channel: "official",
+      ...changed,
+    },
+    owner: { handle: "maker" },
+  });
+  const response = await requestListing("plugin", "/plugins/obsidian");
+  expect(response.status).toBe(404);
+  expect(response.headers.get("location")).toBeNull();
+  expect(mocks.detail).toHaveBeenCalledWith("obsidian");
+  expect(mocks.version).not.toHaveBeenCalled();
+  expect(mocks.file).not.toHaveBeenCalled();
+});
+
+it("renders an official skill alias using its owner and current slug", async () => {
+  mocks.skillShortcut.mockResolvedValue({
+    kind: "skill",
+    ownerHandle: "maker",
+    slug: "brief",
+    skillId: "skill-1",
+  });
+  mocks.skillDetail.mockResolvedValue({
+    owner: "maker",
+    displayName: "Official brief",
+    initialData: {
+      lookupOwnerHandle: "maker",
+      result: {
+        skill: {
+          _id: "skill-1",
+          slug: "brief",
+          displayName: "Official brief",
+          tags: {},
+          stats: { downloads: 1, stars: 0 },
+          updatedAt: 1,
+        },
+        owner: { handle: "maker" },
+        resolvedSlug: "brief",
+      },
+    },
+  });
+  const response = await requestListing("skill", "/skills/old-brief?ref=docs");
+  expect(response.status).toBe(200);
+  expect(response.headers.get("location")).toBeNull();
+  expect(await response.text()).toContain("Official brief");
+  expect(mocks.skillDetail).toHaveBeenCalledWith("brief", "maker");
+  expect(mocks.shortcut).not.toHaveBeenCalled();
+});
+
+it("does not render another skill that reclaimed the resolved owner and slug", async () => {
+  mocks.skillShortcut.mockResolvedValue({
+    kind: "skill",
+    ownerHandle: "maker",
+    slug: "brief",
+    skillId: "previous",
+  });
+  mocks.skillDetail.mockResolvedValue({
+    initialData: {
+      result: { skill: { _id: "replacement", slug: "brief" }, owner: { handle: "maker" } },
+    },
+  });
+  expect((await requestListing("skill", "/skills/brief")).status).toBe(404);
+});
+
+it("returns a plain 404 for a skill shortcut miss without consulting another registry", async () => {
+  mocks.skillShortcut.mockResolvedValue(null);
+  const response = await requestListing("skill", "/skills/community-only");
+  expect(response.status).toBe(404);
+  expect(response.headers.get("location")).toBeNull();
+  expect(mocks.shortcut).not.toHaveBeenCalled();
+  expect(mocks.skillDetail).not.toHaveBeenCalled();
 });
 
 it("does not redirect a missing plugin to a same-name skill", async () => {
