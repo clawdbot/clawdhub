@@ -125,11 +125,13 @@ describe("publisher-qualified Template references", () => {
     );
   });
 
-  it("does not resolve another publisher's handle or a non-Template package", async () => {
+  it("resolves a qualified plugin only for its own publisher", async () => {
     const { t } = await fixture();
 
     expect((await t.fetch("/api/v1/packages/@reader/solo-brief")).status).toBe(404);
-    expect((await t.fetch("/api/v1/packages/@maker/solo-plugin")).status).toBe(404);
+    const plugin = await t.fetch("/api/v1/packages/@maker/solo-plugin");
+    expect(await plugin.json()).toMatchObject({ package: { name: "solo-plugin" } });
+    expect((await t.fetch("/api/v1/packages/@reader/solo-plugin")).status).toBe(404);
     expect((await t.fetch("/api/v1/packages/@maker/missing")).status).toBe(404);
   });
 

@@ -72,7 +72,7 @@ test("compiled package SSR preserves viewer isolation and rejects revoked tokens
   const owner = await createToken(identities[0]!.id);
   const unrelated = await createToken(identities[1]!.id);
   const headers = (token: string) => ({ Authorization: `Bearer ${token}` });
-  const apiPath = `/api/v1/packages/${privateName}`;
+  const apiPath = `/api/v1/packages/${encodeURIComponent(`@${ownerHandle}/${privateName}`)}`;
   const detailPath = `/${ownerHandle}/plugins/${privateName}`;
   const report: Array<{
     viewer: string;
@@ -87,6 +87,10 @@ test("compiled package SSR preserves viewer isolation and rejects revoked tokens
       { label: "unrelated", token: unrelated.token, allowed: false },
     ]) {
       const options = viewer.token ? { headers: headers(viewer.token) } : {};
+      // Bare IDs are public official shortcuts, even for the private package owner.
+      const bare = await request.get(`/api/v1/packages/${privateName}`, options);
+      expect(bare.status()).toBe(404);
+      expect(await bare.text()).not.toContain(privateMarker);
       const apiResponse = await request.get(apiPath, options);
       expect(apiResponse.status()).toBe(viewer.allowed ? 200 : 404);
       const response = await request.get(detailPath, options);

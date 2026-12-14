@@ -19,6 +19,15 @@ describe("official shortlink rollout compatibility", () => {
     await expect(fetchOfficialShortlinkTarget("deep-research")).resolves.toBeNull();
     expect(query).toHaveBeenCalledTimes(1);
   });
+  it("fails closed if the backend cannot enforce plugin-only routing yet", async () => {
+    query.mockRejectedValueOnce(
+      new Error(
+        "ArgumentValidationError: Object contains extra field `pluginsOnly` that is not in the validator.",
+      ),
+    );
+    await expect(fetchOfficialShortlinkTarget("tool", undefined, true)).resolves.toBeNull();
+    expect(query).toHaveBeenCalledTimes(1);
+  });
   it("does not send users to a different publisher on a failed lookup", async () => {
     query.mockRejectedValueOnce(new Error("unavailable"));
     await expect(fetchOfficialShortlinkTarget("meta")).rejects.toThrow("unavailable");

@@ -6,6 +6,7 @@ import type {
 } from "clawhub-schema";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
+import { pluginOwnerHandle, resolveOfficialPluginId } from "./officialPluginId";
 import { toPublicPublisherWithOfficial } from "./officialPublishers";
 import { packageArtifactSummary } from "./packageArtifacts";
 import {
@@ -321,7 +322,12 @@ export async function readPublishedPackageTags(
 
 export async function readPackageForViewer(
   ctx: QueryCtx,
-  args: { name: string; viewerUserId?: Id<"users">; includeTemplateDetail?: boolean },
+  args: {
+    name: string;
+    viewerUserId?: Id<"users">;
+    includeTemplateDetail?: boolean;
+    resolvePluginRef?: boolean;
+  },
 ) {
   const snapshot = await readPackageSnapshotForViewer(ctx, args);
   if (!snapshot) return null;
@@ -338,8 +344,19 @@ export async function readPackageForViewer(
       },
     };
   }
+  // A scoped listing can be viewed even when its former shortcut is revoked
+  // or ambiguous. Do not offer a command that selects a different distribution.
+  const unavailableShortcut =
+    args.resolvePluginRef &&
+    args.name.startsWith("@") &&
+    (pkg.family === "code-plugin" || pkg.family === "bundle-plugin") &&
+    (pkg.isOfficial || publicPackage.inheritsOfficial) &&
+    pkg.runtimeId &&
+    (await resolveOfficialPluginId(ctx, pkg.runtimeId))?.pkg._id !== pkg._id;
   return {
-    package: publicPackage,
+    package: unavailableShortcut
+      ? { ...publicPackage, barePluginIdAvailable: false as const }
+      : publicPackage,
     latestRelease: isPublishedPackageRelease(latestRelease)
       ? toPublicPackageRelease(latestRelease, pkg.family)
       : null,
@@ -347,11 +364,51 @@ export async function readPackageForViewer(
   };
 }
 
+// Only installation metadata accepts shortcuts. Release, archive, and write paths
+// always operate on the canonical package returned by this lookup.
+async function resolvePluginMetadata(
+  ctx: QueryCtx,
+  name: string,
+  viewerUserId?: Id<"users">,
+  templateDetail = false,
+) {
+  const normalized = normalizePackageName(name);
+  const scoped = /^@([^/]+)\/(.+)$/.exec(normalized);
+  // An explicit Template view keeps its own namespace. Otherwise the install
+  // selector has the same precedence as the web shortcut, even over a skill.
+  if (!scoped && !templateDetail) {
+    const official = await resolveOfficialPluginId(ctx, normalized);
+    if (official) return official.pkg;
+  }
+  const exact = await getReadablePackageByName(ctx, normalized, viewerUserId);
+  if (scoped) {
+    if (exact) return exact;
+    // A hidden scoped package must not route a request to another distribution.
+    const stored = await getPackageByNormalizedName(ctx, normalized);
+    if (stored && stored.softDeletedAt === undefined) return null;
+    const legacy = await getReadablePackageByName(ctx, scoped[2], viewerUserId);
+    if (!legacy || (legacy.family !== "code-plugin" && legacy.family !== "bundle-plugin"))
+      return null;
+    return normalizePublisherHandle(await pluginOwnerHandle(ctx, legacy)) === scoped[1]
+      ? legacy
+      : null;
+  }
+  if (exact && exact.family !== "code-plugin" && exact.family !== "bundle-plugin") return exact;
+  return templateDetail ? ((await resolveOfficialPluginId(ctx, normalized))?.pkg ?? null) : null;
+}
+
 export async function readPackageSnapshotForViewer(
   ctx: QueryCtx,
-  args: { name: string; viewerUserId?: Id<"users"> },
+  args: {
+    name: string;
+    viewerUserId?: Id<"users">;
+    resolvePluginRef?: boolean;
+    includeTemplateDetail?: boolean;
+  },
 ) {
-  const pkg = await getReadablePackageByName(ctx, args.name, args.viewerUserId);
+  const pkg = args.resolvePluginRef
+    ? await resolvePluginMetadata(ctx, args.name, args.viewerUserId, args.includeTemplateDetail)
+    : await getReadablePackageByName(ctx, args.name, args.viewerUserId);
   if (!pkg) return null;
   const latestRelease = pkg.latestReleaseId ? await ctx.db.get(pkg.latestReleaseId) : null;
   const publicPackage = toPublicPackage(pkg, latestRelease);

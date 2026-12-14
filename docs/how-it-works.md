@@ -52,12 +52,11 @@ The explicit ClawHub source works on every OpenClaw version:
 openclaw plugins install clawhub:<package>
 ```
 
-OpenClaw `2026.11.5` and later also accept
-`openclaw plugins install @composio/composio` without a prefix, and ClawHub plugin
-pages show that shorter command. Unscoped package names use `@latest`, such as
-`episodic-claw@latest`, to avoid bundled plugin shortcuts. Keep the explicit
-`clawhub:` form on earlier versions, which send an unprefixed name to npm. Use
-`openclaw plugins install npm:<package>` to install directly from npm.
+On OpenClaw `2026.11.5` and later, use `openclaw plugins install <id>` for
+an official plugin and `openclaw plugins install @publisher/package` for a
+specific publisher. Bundled plugin IDs still take precedence. To explicitly
+select ClawHub, add `clawhub:` before the reference. Earlier versions need
+that prefix because they default to npm. Use `npm:` to select npm explicitly.
 
 ## Publishing
 

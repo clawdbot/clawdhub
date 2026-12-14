@@ -81,6 +81,7 @@ import {
   type PackageVersionDetail,
 } from "../../lib/packageApi";
 import { familyLabel } from "../../lib/packageLabels";
+import { packageNameFromPublisherPluginRoute } from "../../lib/pluginRoutes";
 import { formatValidationFindingMessage } from "../../lib/pluginValidationFormat";
 import { presentationTitle } from "../../lib/presentationTitle";
 import { buildReadmeAssetBaseUrl } from "../../lib/readmeAssetBaseUrl";
@@ -132,18 +133,36 @@ export type PluginDetailLoaderData = {
   promptTryLinks?: Array<{ prompt: string; href: string }>;
 };
 
-function isDesktopPluginName(name: string) {
-  // The desktop app accepts unscoped names and @scope/name, not legacy owner/name.
+function isPluginInstallName(name: string) {
+  // OpenClaw accepts bare IDs and @scope/name, not legacy owner/name.
   return name.length <= 214 && /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name);
 }
 
-async function buildPromptTryLinks(name: string, prompts: readonly string[] | undefined) {
-  // The release can opt back into listing links for older desktop or Gateway versions.
+// Install references differ from stored names used to fetch releases and files.
+function pluginInstallName(
+  pkg: NonNullable<PackageDetailResponse["package"]>,
+  ownerHandle?: string | null,
+) {
   if (
-    import.meta.env.VITE_ENABLE_PLUGIN_PROMPT_DEEP_LINKS === "0" ||
-    !prompts?.length ||
-    !isDesktopPluginName(name)
+    pkg.isOfficial === true &&
+    pkg.barePluginIdAvailable !== false &&
+    pkg.channel !== "private" &&
+    pkg.runtimeId &&
+    !pkg.runtimeId.includes("/") &&
+    isPluginInstallName(pkg.runtimeId)
   ) {
+    return pkg.runtimeId;
+  }
+  // A community listing without a publisher must never advertise a bare official ID.
+  const qualified = pkg.name.startsWith("@")
+    ? pkg.name
+    : packageNameFromPublisherPluginRoute(ownerHandle ?? pkg.ownerHandle ?? "", pkg.name);
+  return qualified && isPluginInstallName(qualified) ? qualified : null;
+}
+
+async function buildPromptTryLinks(name: string | null, prompts: readonly string[] | undefined) {
+  // The release can opt back into listing links for older desktop or Gateway versions.
+  if (import.meta.env.VITE_ENABLE_PLUGIN_PROMPT_DEEP_LINKS === "0" || !prompts?.length || !name) {
     return undefined;
   }
   const encoder = new TextEncoder();
@@ -184,7 +203,7 @@ export async function loadPluginDetail(
     }
     if (candidateDetail.package) {
       detail = candidateDetail;
-      resolvedName = candidateName;
+      resolvedName = candidateDetail.package.name;
       break;
     }
     detail = candidateDetail;
@@ -212,7 +231,7 @@ export async function loadPluginDetail(
     ]);
 
     const promptTryLinks = await buildPromptTryLinks(
-      detail.package.name,
+      pluginInstallName(detail.package, detail.owner?.handle),
       version?.version?.pluginManifestSummary?.recommendedPrompts,
     );
     return {
@@ -989,22 +1008,18 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
     pkg.scanStatus === "malicious" || latestRelease?.verification?.scanStatus === "malicious";
   const skillInstallOwner = owner?.handle ?? pkg.ownerHandle ?? "owner";
   const isPlugin = pkg.family === "code-plugin" || pkg.family === "bundle-plugin";
-  const installTarget = isPlugin
-    ? pkg.name
+  const installName = isPlugin
+    ? pluginInstallName(pkg, owner?.handle)
     : `@${skillInstallOwner.replace(/^@+/, "")}/${pkg.name}`;
-  // OpenClaw installs package specs from ClawHub by default, so no `clawhub:` source
-  // prefix is needed. A bare id such as `discord` selects the bundled plugin instead,
-  // so unscoped targets keep a tag to stay registry packages.
-  // Beta-only listings have a resolved release but no latest tag to install.
-  const cliInstallTarget =
-    isPlugin && !pkg.latestVersion && latestRelease?.version
-      ? `${installTarget}@${latestRelease.version}`
-      : isPlugin && !installTarget.includes("/")
-        ? `${installTarget}@latest`
-        : installTarget;
-  const installCommand = `openclaw ${isPlugin ? "plugins" : "skills"} install ${cliInstallTarget}`;
-  const canInstallInDesktop = isPlugin && Boolean(pkg.latestVersion) && !isDownloadBlocked;
-  const fallbackInstallCard = !canInstallInDesktop && !isDownloadBlocked && (
+  // Beta-only packages have no latest tag: both the CLI and agent prompt must pin the release.
+  const installTarget =
+    installName && isPlugin && !pkg.latestVersion && latestRelease?.version
+      ? `${installName}@${latestRelease.version}`
+      : installName;
+  const installCommand = `openclaw ${isPlugin ? "plugins" : "skills"} install ${installTarget}`;
+  const canInstallInDesktop =
+    isPlugin && installName !== null && Boolean(pkg.latestVersion) && !isDownloadBlocked;
+  const fallbackInstallCard = !canInstallInDesktop && !isDownloadBlocked && installTarget && (
     <InstallCommandCard
       cliCommand={installCommand}
       prompt={formatOpenClawPrompt(installTarget, isPlugin ? "package" : "skill")}
@@ -1017,10 +1032,9 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
   const themePreviews = pluginManifestSummary?.themes?.length ? pluginManifestSummary.themes : null;
   const recommendedPrompts =
     isPlugin && !isDownloadBlocked ? pluginManifestSummary?.recommendedPrompts : undefined;
-  const promptHref =
-    canInstallInDesktop && isDesktopPluginName(pkg.name)
-      ? buildOpenClawInstallHref("plugins", pkg.name)
-      : undefined;
+  const promptHref = canInstallInDesktop
+    ? buildOpenClawInstallHref("plugins", installName)
+    : undefined;
   const verification = latestRelease?.verification ?? pkg.verification;
   const readmeAssetBaseUrl = buildReadmeAssetBaseUrl(
     verification?.sourceRepo,
@@ -1304,7 +1318,7 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
         title={title}
         headerAction={
           canInstallInDesktop && (
-            <OpenClawInstall family="plugins" name={pkg.name} cliCommand={installCommand} />
+            <OpenClawInstall family="plugins" name={installName} cliCommand={installCommand} />
           )
         }
         publisher={

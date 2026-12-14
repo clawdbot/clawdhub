@@ -153,6 +153,7 @@ import type * as lib_moderation from "../lib/moderation.js";
 import type * as lib_moderationEngine from "../lib/moderationEngine.js";
 import type * as lib_moderationReasonCodes from "../lib/moderationReasonCodes.js";
 import type * as lib_observabilityEvents from "../lib/observabilityEvents.js";
+import type * as lib_officialPluginId from "../lib/officialPluginId.js";
 import type * as lib_officialPublishers from "../lib/officialPublishers.js";
 import type * as lib_openClawPublishAuthorization from "../lib/openClawPublishAuthorization.js";
 import type * as lib_openaiResponse from "../lib/openaiResponse.js";
@@ -561,6 +562,7 @@ declare const fullApi: ApiFromModules<{
   "lib/moderationEngine": typeof lib_moderationEngine;
   "lib/moderationReasonCodes": typeof lib_moderationReasonCodes;
   "lib/observabilityEvents": typeof lib_observabilityEvents;
+  "lib/officialPluginId": typeof lib_officialPluginId;
   "lib/officialPublishers": typeof lib_officialPublishers;
   "lib/openClawPublishAuthorization": typeof lib_openClawPublishAuthorization;
   "lib/openaiResponse": typeof lib_openaiResponse;

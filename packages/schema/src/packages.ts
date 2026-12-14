@@ -235,6 +235,7 @@ export const ApiV1PackageResponseSchema = type({
     runtimeId: "string|null?",
     channel: PackageChannelSchema,
     isOfficial: "boolean",
+    barePluginIdAvailable: "boolean?",
     summary: "string|null?",
     icon: "string|null?",
     ownerHandle: "string|null?",

@@ -160,10 +160,7 @@ it.each([
     "/plugins/meta/security/virustotal?version=1.2.3%2Bbuild",
     "/openclaw/plugins/meta-provider/security-audit?version=1.2.3%2Bbuild",
   ],
-  [
-    "/plugins/special/security-audit?version=1.0.0",
-    "/partner/skills/special/security-audit?version=1.0.0",
-  ],
+
   [
     "/plugins/%40acme%2Fmeta/security-audit?version=1.0.0",
     "/acme/plugins/meta/security-audit?version=1.0.0",
@@ -184,6 +181,13 @@ it.each([
   expect(mocks.detail).not.toHaveBeenCalled();
 });
 
+it("does not redirect a missing plugin to a same-name skill", async () => {
+  mocks.shortcut.mockResolvedValue({ kind: "skill", slug: "special", ownerHandle: "partner" });
+  const response = await requestListing("plugin", "/plugins/special/security-audit?version=1.0.0");
+  expect(response.status).toBe(404);
+  expect(response.headers.get("location")).toBeNull();
+});
+
 it.each([
   "/plugins/deep-research",
   "/plugins/deep-research/security-audit?version=1.0.0",
@@ -200,7 +204,11 @@ it.each([
   const response = await requestListing("plugin", path);
   expect(response.status).toBe(404);
   expect(response.headers.get("location")).toBeNull();
-  expect(mocks.shortcut).toHaveBeenCalledWith("deep-research", expect.any(AbortSignal));
+  expect(mocks.shortcut).toHaveBeenCalledWith(
+    "deep-research",
+    expect.any(AbortSignal),
+    path.startsWith("/plugins/"),
+  );
   expect(mocks.detail).not.toHaveBeenCalled();
   expect(mocks.version).not.toHaveBeenCalled();
 });
@@ -305,27 +313,35 @@ it("redirects a publisher-qualified Template link to its published Template page
   expect(mocks.pending).not.toHaveBeenCalled();
 });
 
-it("keeps the explicitly named community publisher’s historical audit", async () => {
-  mocks.detail.mockImplementation(async (name: string) =>
-    name === "deep-research" || name === "@openclaw/deep-research"
-      ? {
-          package: { name, family: "code-plugin", displayName: "Research", latestVersion: "2.0.0" },
-          owner: { handle: name === "deep-research" ? "maker" : "openclaw" },
-        }
-      : { package: null, owner: null },
-  );
-  mocks.version.mockResolvedValue({ version: { version: "1.0.0", files: [] } });
-  const response = await requestListing(
-    "plugin",
-    "/maker/plugins/deep-research/security-audit?version=1.0.0",
-  );
-  expect(response.status).toBe(200);
-  expect(response.headers.get("location")).toBeNull();
-  expect(await response.text()).toContain("Research");
-  expect(mocks.version).toHaveBeenCalledWith("deep-research", "1.0.0");
-  expect(mocks.detail).not.toHaveBeenCalledWith("@openclaw/deep-research");
-  expect(mocks.shortcut).not.toHaveBeenCalled();
-});
+it.each(["deep-research", "@maker/deep-research"])(
+  "loads the historical audit by stored name for %s",
+  async (lookup) => {
+    mocks.detail.mockImplementation(async (name: string) =>
+      name === lookup || name === "@openclaw/deep-research"
+        ? {
+            package: {
+              name: name === lookup ? "deep-research" : name,
+              family: "code-plugin",
+              displayName: "Research",
+              latestVersion: "2.0.0",
+            },
+            owner: { handle: name === lookup ? "maker" : "openclaw" },
+          }
+        : { package: null, owner: null },
+    );
+    mocks.version.mockResolvedValue({ version: { version: "1.0.0", files: [] } });
+    const response = await requestListing(
+      "plugin",
+      "/maker/plugins/deep-research/security-audit?version=1.0.0",
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("location")).toBeNull();
+    expect(await response.text()).toContain("Research");
+    expect(mocks.version).toHaveBeenCalledWith("deep-research", "1.0.0");
+    expect(mocks.detail).not.toHaveBeenCalledWith("@openclaw/deep-research");
+    expect(mocks.shortcut).not.toHaveBeenCalled();
+  },
+);
 
 it("offers sign-in only on a signed-out Template submission link and returns to the clean listing", async () => {
   mocks.auth.isAuthenticated = false;
@@ -473,7 +489,7 @@ describe.each(["plugin", "template"] as const)("canonical pending %s listing", (
       } else expect(notice).toBeNull();
       expectHeaderInstall(
         kind === "plugin"
-          ? "openclaw://plugins/install?name=brief"
+          ? "openclaw://plugins/install?name=%40maker%2Fbrief"
           : "openclaw://templates/install?name=%40maker%2Fbrief",
       );
       expect(screen.queryByRole("dialog")).toBeNull();

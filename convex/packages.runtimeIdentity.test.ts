@@ -54,19 +54,25 @@ async function publish(
   actorUserId: Id<"users">,
   owner: Owner,
   name: string,
-  options: { runtimeId?: string; version?: string; pending?: boolean } = {},
+  options: {
+    runtimeId?: string;
+    version?: string;
+    pending?: boolean;
+    family?: "code-plugin" | "bundle-plugin";
+    tags?: string[];
+  } = {},
 ) {
   return await t.mutation(internal.packages.insertReleaseInternal, {
     actorUserId,
     ...owner,
     name,
     displayName: name,
-    family: "code-plugin",
+    family: options.family ?? "code-plugin",
     version: options.version ?? "1.0.0",
     runtimeId: options.runtimeId ?? "voice",
     publicationStatus: options.pending ? "pending" : "published",
     changelog: "Initial release",
-    tags: ["latest"],
+    tags: options.tags ?? ["latest"],
     summary: "Voice plugin",
     files: [],
     integritySha256: "a".repeat(64),
@@ -363,4 +369,290 @@ describe("owner-scoped package runtime identity", () => {
       });
     },
   );
+});
+
+function grant(t: Backend, admin: Id<"users">, handle: string) {
+  return t.mutation(internal.publishers.addOfficialPublisherInternal, {
+    actorUserId: admin,
+    handle,
+    reason: "Verified publisher",
+  });
+}
+
+const officialConflict =
+  'Plugin id "voice" is already claimed by official plugin "@canonical/voice"';
+
+describe("official plugin runtime identity", () => {
+  it.each(["same org", "different org"])(
+    "rejects a second official bundle in the %s, even if the incumbent is beta-only",
+    async (where) => {
+      const { t, admin, canonical, another, community } = await fixture();
+      await grant(t, admin, "canonical");
+      await grant(t, admin, "another");
+      await publish(t, admin, community, "@community/voice");
+      const beta = await publish(t, admin, canonical, "@canonical/voice", {
+        tags: ["beta"],
+        version: "1.0.0-beta.1",
+      });
+      expect((await t.run((ctx) => ctx.db.get(beta.packageId)))?.latestReleaseId).toBeUndefined();
+      await expect(
+        publish(t, admin, where === "same org" ? canonical : another, "other-bundle", {
+          family: "bundle-plugin",
+        }),
+      ).rejects.toThrow(officialConflict);
+      await expect(
+        publish(t, admin, canonical, "@canonical/voice", { version: "1.0.0" }),
+      ).resolves.toMatchObject({ packageId: beta.packageId });
+    },
+  );
+
+  it("honors inherited org endorsement, but not mere personal verification, and releases an inherited claim on revoke", async () => {
+    const { t, admin, canonical, another, community } = await fixture();
+    await publish(t, admin, community, "@community/voice");
+    await grant(t, admin, "community");
+    const incumbent = await publish(t, admin, canonical, "@canonical/voice");
+    await grant(t, admin, "canonical");
+    expect(await t.run((ctx) => ctx.db.get(incumbent.packageId))).toMatchObject({
+      isOfficial: false,
+    });
+    await grant(t, admin, "another");
+    await expect(publish(t, admin, another, "@another/voice")).rejects.toThrow(officialConflict);
+    await t.mutation(internal.publishers.removeOfficialPublisherInternal, {
+      actorUserId: admin,
+      handle: "canonical",
+      reason: "Retire org endorsement",
+    });
+    await expect(publish(t, admin, another, "@another/voice")).resolves.toMatchObject({ ok: true });
+  });
+
+  it("releases the shortcut for a plugin published while its organization was official", async () => {
+    const { t, admin, canonical, another } = await fixture();
+    await grant(t, admin, "canonical");
+    await publish(t, admin, canonical, "@canonical/voice");
+    const lookup = (name: string) =>
+      t.query(internal.packages.getByNameForViewerInternal, { name, resolvePluginRef: true });
+    expect((await lookup("voice"))?.package.name).toBe("@canonical/voice");
+    await t.mutation(internal.publishers.removeOfficialPublisherInternal, {
+      actorUserId: admin,
+      handle: "canonical",
+      reason: "Revoke organization badge",
+    });
+    expect(await lookup("voice")).toBeNull();
+    expect((await lookup("@canonical/voice"))?.package).toMatchObject({
+      name: "@canonical/voice",
+      barePluginIdAvailable: false,
+    });
+    await grant(t, admin, "another");
+    await publish(t, admin, another, "@another/voice");
+    expect((await lookup("voice"))?.package.name).toBe("@another/voice");
+    await expect(grant(t, admin, "canonical")).rejects.toThrow("@another/voice");
+  });
+
+  it("does not revive revoked publisher status on a non-latest bundle", async () => {
+    const { t, admin, canonical, another } = await fixture();
+    await grant(t, admin, "canonical");
+    await grant(t, admin, "another");
+    await publish(t, admin, another, "bundle", { family: "bundle-plugin", runtimeId: "other" });
+    await t.mutation(internal.publishers.removeOfficialPublisherInternal, {
+      actorUserId: admin,
+      handle: "another",
+      reason: "Revoke organization badge",
+    });
+    await publish(t, admin, canonical, "@canonical/voice");
+    await expect(
+      publish(t, admin, another, "bundle", {
+        family: "bundle-plugin",
+        version: "2.0.0-beta.1",
+        tags: ["beta"],
+      }),
+    ).resolves.toMatchObject({ ok: true });
+  });
+
+  it("accepts only one of two competing official publications", async () => {
+    const { t, admin, canonical, another } = await fixture();
+    await grant(t, admin, "canonical");
+    await grant(t, admin, "another");
+    const results = await Promise.allSettled([
+      publish(t, admin, canonical, "@canonical/voice"),
+      publish(t, admin, another, "@another/voice", { family: "bundle-plugin" }),
+    ]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((r) => r.status === "rejected")).toEqual([
+      {
+        status: "rejected",
+        reason: expect.objectContaining({
+          message: expect.stringContaining("already claimed by official plugin"),
+        }),
+      },
+    ]);
+  });
+
+  it("quarantines an official bundle without promoting another official plugin's historical ID", async () => {
+    const { t, admin, canonical, another } = await fixture();
+    await grant(t, admin, "canonical");
+    await grant(t, admin, "another");
+    const historical = await publish(t, admin, another, "bundle", { family: "bundle-plugin" });
+    const latest = await publish(t, admin, another, "bundle", {
+      family: "bundle-plugin",
+      runtimeId: "different",
+      version: "2.0.0",
+    });
+    await publish(t, admin, canonical, "@canonical/voice");
+    await t.mutation(internal.packages.updateReleaseLlmAnalysisInternal, {
+      releaseId: latest.releaseId,
+      llmAnalysis: {
+        status: "malicious",
+        verdict: "malicious",
+        confidence: "high",
+        summary: "Fixture policy violation",
+        guidance: "Remove unsafe behavior",
+        checkedAt: 100,
+      },
+    });
+    const pkg = await t.run((ctx) => ctx.db.get(historical.packageId));
+    expect(pkg?.runtimeId).not.toBe("voice");
+    expect(pkg?.latestReleaseId).toBeUndefined();
+    expect((await t.run((ctx) => ctx.db.get(latest.releaseId)))?.softDeletedAt).toBeTypeOf(
+      "number",
+    );
+  });
+
+  it("rejects conflicting transfer, repair and normalization", async () => {
+    const { t, admin, canonical, another, community } = await fixture();
+    await grant(t, admin, "canonical");
+    await grant(t, admin, "another");
+    await publish(t, admin, canonical, "@canonical/voice");
+    const contender = await publish(t, admin, community, "voice-suite", {
+      family: "bundle-plugin",
+    });
+    await expect(
+      t.mutation(internal.packages.transferPackageOwnerInternal, {
+        actorUserId: admin,
+        name: "voice-suite",
+        ...another,
+      }),
+    ).rejects.toThrow(officialConflict);
+    const repair = await publish(t, admin, another, "another-suite", {
+      family: "bundle-plugin",
+      runtimeId: "other",
+    });
+    await expect(
+      t.mutation(internal.packages.repairPackageIdentityInternal, {
+        actorUserId: admin,
+        name: "another-suite",
+        nextRuntimeId: "voice",
+        reason: "reassign",
+      }),
+    ).rejects.toThrow(officialConflict);
+    // Existing community rows owned by an official org are not stored endorsements.
+    await t.run((ctx) =>
+      ctx.db.patch(contender.packageId, { ownerPublisherId: another.ownerPublisherId }),
+    );
+    await expect(
+      t.mutation(internal.packages.normalizeOfficialPublisherPackagesInternal, {
+        family: "bundle-plugin",
+        dryRun: false,
+      }),
+    ).rejects.toThrow(officialConflict);
+    expect(await t.run((ctx) => ctx.db.get(contender.packageId))).toMatchObject({
+      isOfficial: false,
+    });
+    expect(await t.run((ctx) => ctx.db.get(repair.packageId))).toMatchObject({
+      runtimeId: "other",
+    });
+  });
+
+  it("rejects restoring a withdrawn official bundle release whose runtime ID was reclaimed", async () => {
+    const { t, admin, canonical, another } = await fixture();
+    await grant(t, admin, "canonical");
+    await grant(t, admin, "another");
+    await t.run((ctx) =>
+      ctx.db.insert("publisherMembers", {
+        publisherId: another.ownerPublisherId,
+        userId: admin,
+        role: "admin",
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+    );
+    const old = await publish(t, admin, another, "bundle", {
+      family: "bundle-plugin",
+      tags: ["beta"],
+    });
+    await publish(t, admin, another, "bundle", {
+      family: "bundle-plugin",
+      runtimeId: "other",
+      version: "2.0.0",
+    });
+    await t.mutation(internal.packages.deleteOwnedReleaseForUserInternal, {
+      actorUserId: admin,
+      name: "bundle",
+      version: "1.0.0",
+    });
+    await publish(t, admin, canonical, "@canonical/voice");
+    await expect(
+      t.mutation(internal.packages.restoreOwnedReleaseForUserInternal, {
+        actorUserId: admin,
+        name: "bundle",
+        version: "1.0.0",
+      }),
+    ).rejects.toThrow(officialConflict);
+    expect((await t.run((ctx) => ctx.db.get(old.releaseId)))?.ownerDeletedAt).toBeTypeOf("number");
+  });
+
+  it("rejects restoring an official bundle after its ID was reclaimed", async () => {
+    const { t, admin, canonical, another } = await fixture();
+    await grant(t, admin, "another");
+    await grant(t, admin, "canonical");
+    const old = await publish(t, admin, another, "old", { family: "bundle-plugin" });
+    await t.mutation(internal.packages.softDeletePackageInternal, { userId: admin, name: "old" });
+    await publish(t, admin, canonical, "@canonical/voice");
+    await expect(
+      t.mutation(internal.packages.restorePackageInternal, { userId: admin, name: "old" }),
+    ).rejects.toThrow(officialConflict);
+    expect((await t.run((ctx) => ctx.db.get(old.packageId)))?.softDeletedAt).toBeTypeOf("number");
+  });
+
+  it("rechecks the prospective official identity at finalization and leaves the release pending", async () => {
+    const { t, admin, canonical, another } = await fixture();
+    await grant(t, admin, "canonical");
+    await grant(t, admin, "another");
+    const pending = await publish(t, admin, another, "other-bundle", {
+      family: "bundle-plugin",
+      pending: true,
+    });
+    await t.mutation(internal.packages.repairPackageIdentityInternal, {
+      actorUserId: admin,
+      name: "other-bundle",
+      nextRuntimeId: "other",
+      reason: "reassign",
+    });
+    await publish(t, admin, canonical, "@canonical/voice");
+    await expect(
+      t.mutation(internal.packages.publishPendingReleaseInternal, { releaseId: pending.releaseId }),
+    ).rejects.toThrow(officialConflict);
+    expect(await t.run((ctx) => ctx.db.get(pending.releaseId))).toMatchObject({
+      publicationStatus: "pending",
+    });
+  });
+
+  it("preflights both incumbent and intra-org collisions before granting an organization", async () => {
+    const { t, admin, canonical, another } = await fixture();
+    await grant(t, admin, "canonical");
+    const incumbent = await publish(t, admin, canonical, "@canonical/voice");
+    await publish(t, admin, another, "@another/one", { family: "bundle-plugin" });
+    await expect(grant(t, admin, "another")).rejects.toThrow(officialConflict);
+    await t.mutation(internal.packages.softDeletePackageInternal, {
+      userId: admin,
+      name: "@canonical/voice",
+    });
+    await publish(t, admin, another, "@another/two", { family: "bundle-plugin" });
+    await expect(grant(t, admin, "another")).rejects.toThrow(/Plugin id "voice"/i);
+    await t.mutation(internal.packages.softDeletePackageInternal, {
+      userId: admin,
+      name: "@another/two",
+    });
+    await expect(grant(t, admin, "another")).resolves.toMatchObject({ added: true });
+    expect((await t.run((ctx) => ctx.db.get(incumbent.packageId)))?.softDeletedAt).toBeDefined();
+  });
 });

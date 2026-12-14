@@ -6794,6 +6794,10 @@ describe("official publisher administration", () => {
           if (table === "officialPublishers" && indexName === "by_created") {
             return { take: vi.fn(async () => []) };
           }
+          if (table === "packages" && indexName === "by_owner_publisher_active_updated") {
+            expect(fields.ownerPublisherId).toBe(publisher._id);
+            return [];
+          }
           throw new Error(`unexpected ${table} index ${indexName}`);
         },
       ),

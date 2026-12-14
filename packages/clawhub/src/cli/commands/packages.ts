@@ -400,6 +400,7 @@ export async function cmdInspectPackage(
       return;
     }
 
+    const storedName = detail.package.name;
     const tags = normalizeTags(detail.package.tags);
     const latestVersion = detail.package.latestVersion ?? tags.latest ?? null;
     const taggedVersion = options.tag ? (tags[options.tag] ?? null) : null;
@@ -413,21 +414,21 @@ export async function cmdInspectPackage(
     if (options.files || options.file || options.version || options.tag) {
       const targetVersion = requestedVersion ?? latestVersion;
       if (!targetVersion) fail("Could not resolve latest version");
-      spinner.text = `Fetching ${trimmed}@${targetVersion}`;
-      versionResult = await apiRequestPackageVersion(registry, trimmed, targetVersion, token);
+      spinner.text = `Fetching ${storedName}@${targetVersion}`;
+      versionResult = await apiRequestPackageVersion(registry, storedName, targetVersion, token);
     }
 
     let versionsList: Awaited<ReturnType<typeof apiRequestPackageVersions>> | null = null;
     if (options.versions) {
       const limit = clampLimit(options.limit ?? 25, 100);
       spinner.text = `Fetching versions (${limit})`;
-      versionsList = await apiRequestPackageVersions(registry, trimmed, limit, token);
+      versionsList = await apiRequestPackageVersions(registry, storedName, limit, token);
     }
 
     let fileContent: string | null = null;
     if (options.file) {
       const url = registryUrl(
-        `${ApiRoutes.packages}/${encodeURIComponent(trimmed)}/file`,
+        `${ApiRoutes.packages}/${encodeURIComponent(storedName)}/file`,
         registry,
       );
       url.searchParams.set("path", options.file);
@@ -1493,22 +1494,31 @@ export async function cmdDownloadPackage(
   const token = await getOptionalAuthToken(registry);
   const spinner = options.json ? null : createCrabLoader("Resolving package artifact");
   return await withLoaderErrorHandling(spinner, async () => {
-    const targetVersion = await resolvePackageVersion(registry, trimmed, {
+    const { name: storedName, version: targetVersion } = await resolvePackageVersion(
+      registry,
+      trimmed,
+      {
+        token,
+        version: options.version,
+        tag: options.tag,
+      },
+    );
+    spinnerText(spinner, `Resolving ${storedName}@${targetVersion}`);
+    const artifactResult = await apiRequestPackageArtifact(
+      registry,
+      storedName,
+      targetVersion,
       token,
-      version: options.version,
-      tag: options.tag,
-    });
-    spinnerText(spinner, `Resolving ${trimmed}@${targetVersion}`);
-    const artifactResult = await apiRequestPackageArtifact(registry, trimmed, targetVersion, token);
-    spinnerText(spinner, `Downloading ${trimmed}@${targetVersion}`);
+    );
+    spinnerText(spinner, `Downloading ${storedName}@${targetVersion}`);
     const bytes = await fetchBinary(registry, {
       url: artifactResult.artifact.downloadUrl,
       token,
     });
     const identity = computeArtifactIdentity(bytes);
-    validateDownloadedArtifact(trimmed, artifactResult, bytes, identity);
+    validateDownloadedArtifact(storedName, artifactResult, bytes, identity);
 
-    const filename = defaultArtifactFilename(trimmed, targetVersion, artifactResult.artifact);
+    const filename = defaultArtifactFilename(storedName, targetVersion, artifactResult.artifact);
     const outputPath = await resolveArtifactOutputPath(opts, options.output, filename);
     await assertOutputWritable(outputPath, Boolean(options.force));
     await writeFile(outputPath, bytes);
@@ -1557,13 +1567,17 @@ export async function cmdVerifyPackage(
       const registry = await getRegistry(opts, { cache: true });
       const token = await getOptionalAuthToken(registry);
       spinnerText(spinner, `Resolving ${packageName}`);
-      const targetVersion = await resolvePackageVersion(registry, packageName, {
-        token,
-        version: options.version,
-        tag: options.tag,
-      });
-      artifactResult = await apiRequestPackageArtifact(registry, packageName, targetVersion, token);
-      validateDownloadedArtifact(packageName, artifactResult, bytes, identity);
+      const { name: storedName, version: targetVersion } = await resolvePackageVersion(
+        registry,
+        packageName,
+        {
+          token,
+          version: options.version,
+          tag: options.tag,
+        },
+      );
+      artifactResult = await apiRequestPackageArtifact(registry, storedName, targetVersion, token);
+      validateDownloadedArtifact(storedName, artifactResult, bytes, identity);
     }
 
     const expectedSha256 =
@@ -2327,18 +2341,19 @@ async function resolvePackageVersion(
   name: string,
   args: { token?: string; version?: string; tag?: string },
 ) {
-  if (args.version?.trim()) return args.version.trim();
   const detail = await apiRequestPackageDetail(registry, name, args.token);
   if (!detail.package) fail("Package not found");
+  const storedName = detail.package.name;
+  if (args.version?.trim()) return { name: storedName, version: args.version.trim() };
   const tags = normalizeTags(detail.package.tags);
   if (args.tag?.trim()) {
     const tagged = tags[args.tag.trim()];
     if (!tagged) fail(`Unknown tag "${args.tag.trim()}"`);
-    return tagged;
+    return { name: storedName, version: tagged };
   }
   const latest = detail.package.latestVersion ?? tags.latest;
   if (!latest) fail("Could not resolve latest version");
-  return latest;
+  return { name: storedName, version: latest };
 }
 
 function normalizePackageNameOrFail(raw: string) {

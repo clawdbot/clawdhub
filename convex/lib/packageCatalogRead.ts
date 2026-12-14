@@ -259,6 +259,24 @@ export function inheritsOrganizationBadge(
   return publisher?.kind === "org" && publisher._id === pkg.ownerPublisherId && ownerOfficial;
 }
 
+// Publication copies the publisher badge to official-channel rows. That historical
+// snapshot must not keep a shortcut alive after the publisher loses its badge.
+// Independent item endorsements and inherited org badges keep the catalog rule.
+export async function hasOfficialPluginClaim(
+  ctx: DbReaderCtx,
+  pkg: Pick<Doc<"packages">, "isOfficial" | "ownerPublisherId" | "channel">,
+  cache: PackageListReadCache,
+) {
+  if (pkg.channel === "official" && pkg.isOfficial && pkg.ownerPublisherId) {
+    return readPublisherOfficial(
+      ctx,
+      await readPackagePublisher(ctx, pkg.ownerPublisherId, cache),
+      cache,
+    );
+  }
+  return matchesCatalogOfficial(ctx, pkg, true, cache);
+}
+
 export async function matchesCatalogOfficial(
   ctx: DbReaderCtx,
   pkg: Pick<PackageDigestLike, "isOfficial" | "ownerPublisherId">,

@@ -321,15 +321,20 @@ describe("plugin detail route", () => {
   });
 
   it.each([
-    { family: "bundle-plugin", name: "discord", href: "openclaw://plugins/install?name=discord" },
+    {
+      family: "bundle-plugin",
+      name: "discord",
+      href: "openclaw://plugins/install?name=%40maker%2Fdiscord",
+    },
     {
       family: "code-plugin",
-      name: "owner/plugin",
-      href: "openclaw://plugins/install?name=owner%2Fplugin",
+      name: "@owner/plugin",
+      href: "openclaw://plugins/install?name=%40owner%2Fplugin",
     },
   ] as const)(
-    "preserves the exact published $family name $name in the Mac link",
+    "qualifies the community $family name $name in the Mac link",
     async ({ family, name, href }) => {
+      loaderDataMock.detail.package!.ownerHandle = "maker";
       loaderDataMock.detail.package = {
         ...loaderDataMock.detail.package!,
         family,
@@ -348,6 +353,7 @@ describe("plugin detail route", () => {
     async (state) => {
       loaderDataMock.detail.package = {
         ...loaderDataMock.detail.package!,
+        ownerHandle: "maker",
         latestVersion: state === "unpublished" || state === "beta-only" ? null : "1.0.0",
         family: state === "skill" ? "skill" : "code-plugin",
         scanStatus: state === "malicious package" ? "malicious" : "clean",
@@ -402,7 +408,7 @@ describe("plugin detail route", () => {
       if (state === "beta-only") {
         // No latest tag exists, so the command pins the resolved release.
         expect(card.querySelector(".skill-install-command")?.textContent).toBe(
-          "openclaw plugins install demo-plugin@1.1.0-beta.1",
+          "openclaw plugins install @maker/demo-plugin@1.1.0-beta.1",
         );
       }
       expect(
@@ -416,16 +422,16 @@ describe("plugin detail route", () => {
   );
 
   it.each([
-    { family: "code-plugin", name: "demo-plugin", target: "demo-plugin@latest" },
-    { family: "code-plugin", name: "discord", target: "discord@latest" },
+    { family: "code-plugin", name: "demo-plugin", target: "@maker/demo-plugin" },
+    { family: "code-plugin", name: "discord", target: "@maker/discord" },
     { family: "code-plugin", name: "@shopify/ai-toolkit", target: "@shopify/ai-toolkit" },
     { family: "code-plugin", name: "@sliekens/voxtral", target: "@sliekens/voxtral" },
-    { family: "code-plugin", name: "owner/plugin", target: "owner/plugin" },
-    { family: "bundle-plugin", name: "demo-bundle", target: "demo-bundle@latest" },
+    { family: "bundle-plugin", name: "demo-bundle", target: "@maker/demo-bundle" },
     { family: "bundle-plugin", name: "@owner/scoped-bundle", target: "@owner/scoped-bundle" },
   ] as const)(
     "shows and copies the exact CLI command for $name",
     async ({ family, name, target }) => {
+      loaderDataMock.detail.package!.ownerHandle = "maker";
       const writeText = vi.fn().mockResolvedValue(undefined);
       vi.stubGlobal("navigator", { clipboard: { writeText } });
       loaderDataMock.detail.package = {
@@ -447,7 +453,101 @@ describe("plugin detail route", () => {
     },
   );
 
+  it.each([
+    { isOfficial: true, target: "composio-slack" },
+    { isOfficial: true, barePluginIdAvailable: false, target: "@composio/slack" },
+    { isOfficial: false, target: "@composio/slack" },
+  ])(
+    "uses a bare runtime ID only for an official package ($isOfficial)",
+    async ({ isOfficial, target, barePluginIdAvailable }) => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      vi.stubGlobal("navigator", { clipboard: { writeText } });
+      loaderDataMock.detail = {
+        package: {
+          ...loaderDataMock.detail.package!,
+          name: "@composio/slack",
+          runtimeId: "composio-slack",
+          isOfficial,
+          barePluginIdAvailable,
+          latestVersion: "1.0.0",
+        },
+        owner: { handle: "composio", official: true },
+      };
+      render(<DetailPage />);
+      const command = `openclaw plugins install ${target}`;
+      expect(
+        getPluginHeader().getByRole("link", { name: "Install in OpenClaw" }).getAttribute("href"),
+      ).toBe(`openclaw://plugins/install?${new URLSearchParams({ name: target })}`);
+      const item = openInstallMenu();
+      expect(item.querySelector("code")?.textContent).toBe(command);
+      fireEvent.click(item);
+      await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(command));
+    },
+  );
+
+  it.each([
+    { isOfficial: true, target: "composio-slack@2.0.0-beta.1" },
+    { isOfficial: false, target: "@composio/slack@2.0.0-beta.1" },
+  ])(
+    "pins the beta release in the install command and prompt ($isOfficial)",
+    async ({ isOfficial, target }) => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      vi.stubGlobal("navigator", { clipboard: { writeText } });
+      loaderDataMock.detail.package = {
+        ...loaderDataMock.detail.package!,
+        name: "@composio/slack",
+        runtimeId: "composio-slack",
+        isOfficial,
+      };
+      loaderDataMock.version = {
+        package: null,
+        version: { version: "2.0.0-beta.1", createdAt: 1, changelog: "", files: [] },
+      };
+      render(<DetailPage />);
+      const card = getInstallCard();
+      expect(card.querySelector("pre")?.textContent).toBe(`openclaw plugins install ${target}`);
+      fireEvent.click(within(card).getByRole("button", { name: "Prompt" }));
+      fireEvent.click(within(card).getByRole("button", { name: "Copy OpenClaw prompt" }));
+      await waitFor(() =>
+        expect(writeText).toHaveBeenCalledExactlyOnceWith(
+          `Install the ${target} package from ClawHub`,
+        ),
+      );
+    },
+  );
+
+  it("does not offer an unqualified community install without publisher information", () => {
+    loaderDataMock.detail.package = {
+      ...loaderDataMock.detail.package!,
+      name: "slack",
+      runtimeId: "slack",
+      latestVersion: "1.0.0",
+    };
+    render(<DetailPage />);
+    expect(screen.queryByRole("link", { name: "Install in OpenClaw" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "More install options" })).toBeNull();
+    expect(screen.queryByRole("article", { name: "Install" })).toBeNull();
+  });
+
+  it.each([undefined, "@composio/slack", "not a bare id"])(
+    "uses the scoped package when its official runtime ID cannot be used (%s)",
+    (runtimeId) => {
+      loaderDataMock.detail.package = {
+        ...loaderDataMock.detail.package!,
+        name: "@composio/slack",
+        isOfficial: true,
+        runtimeId,
+        latestVersion: "1.0.0",
+      };
+      render(<DetailPage />);
+      expect(openInstallMenu().querySelector("code")?.textContent).toBe(
+        "openclaw plugins install @composio/slack",
+      );
+    },
+  );
+
   it("reports a failed CLI copy without claiming success", async () => {
+    loaderDataMock.detail.package!.ownerHandle = "maker";
     const writeText = vi.fn().mockRejectedValue(new Error("Clipboard denied"));
     vi.stubGlobal("navigator", { clipboard: { writeText } });
     loaderDataMock.detail.package!.latestVersion = "1.0.0";
@@ -457,7 +557,7 @@ describe("plugin detail route", () => {
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Could not copy CLI command"));
     expect(writeText).toHaveBeenCalledExactlyOnceWith(
-      "openclaw plugins install demo-plugin@latest",
+      "openclaw plugins install @maker/demo-plugin",
     );
     expect(toast.success).not.toHaveBeenCalled();
   });
@@ -796,7 +896,7 @@ describe("plugin detail route", () => {
   });
 
   it.each([
-    { name: "demo-plugin", expectedHref: "openclaw://plugins/install?name=demo-plugin" },
+    { name: "demo-plugin", expectedHref: "openclaw://plugins/install?name=%40maker%2Fdemo-plugin" },
     {
       name: "@maker/demo-plugin",
       expectedHref: "openclaw://plugins/install?name=%40maker%2Fdemo-plugin",
@@ -805,6 +905,7 @@ describe("plugin detail route", () => {
   ])(
     "only links example prompts for app-supported package names ($name)",
     ({ name, expectedHref }) => {
+      loaderDataMock.detail.package!.ownerHandle = "maker";
       loaderDataMock = {
         ...loaderDataMock,
         detail: {
@@ -2241,6 +2342,7 @@ describe("plugin detail route", () => {
   });
 
   it("renders ClawPack artifact details and uses the artifact download route", async () => {
+    loaderDataMock.detail.package!.ownerHandle = "maker";
     loaderDataMock = {
       detail: {
         package: {
@@ -2304,7 +2406,7 @@ describe("plugin detail route", () => {
     expect(within(dialog).getByText("sha512-demo")).toBeTruthy();
     closeDialog();
     expect(openInstallMenu().querySelector("code")?.textContent).toBe(
-      "openclaw plugins install demo-plugin@latest",
+      "openclaw plugins install @maker/demo-plugin",
     );
   });
 
@@ -2362,6 +2464,7 @@ describe("plugin detail route", () => {
   });
 
   it("hides retirement notices, incompatibility alerts, and validation outputs from visitors", async () => {
+    loaderDataMock.detail.package!.ownerHandle = "maker";
     useAuthStatusMock.mockReturnValue({
       isAuthenticated: false,
       isLoading: false,

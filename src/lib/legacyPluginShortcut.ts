@@ -23,8 +23,13 @@ export async function resolveLegacyPluginShortcut({
       statusCode: 308,
     });
   }
-  const target = await fetchOfficialShortlinkTarget(params.name, abortController.signal);
-  if (!target) throw notFound();
+  const pluginsOnly = location.pathname.startsWith("/plugins/");
+  const target = await fetchOfficialShortlinkTarget(
+    params.name,
+    abortController.signal,
+    pluginsOnly,
+  );
+  if (!target || (pluginsOnly && target.kind !== "plugin")) throw notFound();
   const href =
     target.kind === "plugin"
       ? buildPluginDetailHref(target.name, target)
