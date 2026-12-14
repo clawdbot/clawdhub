@@ -102,7 +102,7 @@ it("rejects a public workspace shebang even with a non-UTF-8 comment", async () 
   await expect(publish()).rejects.toThrow("Move this script");
 });
 
-it.each(["executable", "deep directory"])(
+it.each(["executable", "deep directory", "reserved directory"])(
   "checks the exact script archive (%s)",
   async (scenario) => {
     const { t, actorUserId } = await fixture();
@@ -122,7 +122,11 @@ it.each(["executable", "deep directory"])(
       ["package/research/scripts/README.md", "Guide", 0o755],
       scenario === "executable"
         ? ["package/research/scripts/run", "echo hello", 0o755]
-        : ["package/template-scripts/" + "x/".repeat(17), ""],
+        : [
+            "package/template-scripts/" +
+              (scenario === "deep directory" ? "x/".repeat(17) : "aux/"),
+            "",
+          ],
       ["package/template-scripts/scripts/brief.py", "print(1)"],
     ]);
     const artifactStorageId = await t.run((ctx) =>
@@ -144,7 +148,11 @@ it.each(["executable", "deep directory"])(
         payload: JSON.parse(payloadJson),
       }),
     ).rejects.toThrow(
-      scenario === "executable" ? /scripts\/run: Move this script/ : /directory depth limit/,
+      scenario === "executable"
+        ? /scripts\/run: Move this script/
+        : scenario === "deep directory"
+          ? /directory depth limit/
+          : /folder names/,
     );
   },
 );

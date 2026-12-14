@@ -269,11 +269,12 @@ describe("public Template inventory HTTP view", () => {
   });
 
   it("counts eligible empty directories before offering scripts", async () => {
-    for (const prefix of ["", "node_modules/"]) {
-      const { t } = await fixture({ mappedScript: true, emptyDirectory: prefix + "x/".repeat(17) });
-      expect((await (await t.fetch(scripts)).json()).templateScripts).toEqual(
-        prefix ? ["optional.py"] : [],
-      );
+    const deep = "x/".repeat(17);
+    for (const emptyDirectory of [deep, "aux/", "node_modules/" + deep, ".git/aux/"]) {
+      const { t } = await fixture({ mappedScript: true, emptyDirectory });
+      expect
+        .soft((await (await t.fetch(scripts)).json()).templateScripts, emptyDirectory)
+        .toEqual(["aux/", deep].includes(emptyDirectory) ? [] : ["optional.py"]);
     }
   });
 

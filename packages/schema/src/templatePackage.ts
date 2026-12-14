@@ -189,6 +189,9 @@ export function validateTemplateScriptDirectory(
   files: readonly TemplatePackageFile[],
   directories: readonly string[] = [],
 ) {
+  if (directories.some((path) => !isSafeTemplatePackagePath(path))) {
+    throw new Error("Use folder names that work on all supported systems for optional scripts.");
+  }
   validateTemplateDirectory("template-scripts", [
     ...files,
     ...directories.map((path) => ({ path, size: 0 })),
