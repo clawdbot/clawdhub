@@ -398,6 +398,12 @@ describe("plugin detail route", () => {
       const card = getInstallCard();
       expect(within(card).queryByRole("button", { name: "Desktop" })).toBeNull();
       expect(within(card).getByRole("button", { name: "CLI", pressed: true })).toBeTruthy();
+      if (state === "beta-only") {
+        // No latest tag exists, so the command pins the resolved release.
+        expect(card.querySelector(".skill-install-command")?.textContent).toBe(
+          "openclaw plugins install demo-plugin@1.1.0-beta.1",
+        );
+      }
       expect(
         within(card).getByRole("button", {
           name: `Copy ${state === "skill" ? "skill" : "plugin"} install command`,
@@ -431,7 +437,7 @@ describe("plugin detail route", () => {
       render(<DetailPage />);
 
       const item = openInstallMenu();
-      const command = `openclaw plugins install clawhub:${target}`;
+      const command = `openclaw plugins install ${target}`;
       expect(item.querySelector("code")?.textContent).toBe(command);
       fireEvent.click(item);
       await waitFor(() => expect(toast.success).toHaveBeenCalledWith("CLI command copied"));
@@ -450,7 +456,7 @@ describe("plugin detail route", () => {
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Could not copy CLI command"));
     expect(writeText).toHaveBeenCalledExactlyOnceWith(
-      "openclaw plugins install clawhub:demo-plugin@latest",
+      "openclaw plugins install demo-plugin@latest",
     );
     expect(toast.success).not.toHaveBeenCalled();
   });
@@ -2268,7 +2274,7 @@ describe("plugin detail route", () => {
     expect(within(dialog).getByText("sha512-demo")).toBeTruthy();
     closeDialog();
     expect(openInstallMenu().querySelector("code")?.textContent).toBe(
-      "openclaw plugins install clawhub:demo-plugin@latest",
+      "openclaw plugins install demo-plugin@latest",
     );
   });
 

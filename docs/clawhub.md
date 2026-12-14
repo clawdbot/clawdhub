@@ -62,13 +62,15 @@ state so users can inspect a skill or plugin before installing it.
 Native OpenClaw commands install into the active OpenClaw workspace and persist
 source metadata so later update commands can stay on ClawHub.
 
-Released OpenClaw versions through `2026.10.4` require the `clawhub:<package>`
-prefix to select ClawHub. Updated main/dev builds with ClawHub-default support can
-omit it, for example `openclaw plugins install @composio/composio`. The explicit
-prefix works on both old and updated builds. Use
-`openclaw plugins install npm:<package>` to install directly from npm.
+OpenClaw `2026.11.5` and later install package names from ClawHub by default, so
+the prefix can be omitted, for example
+`openclaw plugins install @composio/composio`. ClawHub plugin pages show this
+shorter command. Earlier OpenClaw versions send an unprefixed name to npm and
+require the `clawhub:<package>` prefix to select ClawHub. The explicit prefix
+works on every version. Use `openclaw plugins install npm:<package>` to install
+directly from npm.
 
-On updated builds, unscoped package commands include `@latest`, such as
+Unscoped package commands include `@latest`, such as
 `openclaw plugins install episodic-claw@latest`, to avoid matching a bundled plugin
 shortcut with the same name.
 

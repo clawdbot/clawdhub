@@ -992,8 +992,9 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
   const installTarget = isPlugin
     ? pkg.name
     : `@${skillInstallOwner.replace(/^@+/, "")}/${pkg.name}`;
-  // Keep unscoped targets distinct from bundled plugin IDs such as `discord`.
-  // The explicit source below also supports released clients that default to npm.
+  // OpenClaw installs package specs from ClawHub by default, so no `clawhub:` source
+  // prefix is needed. A bare id such as `discord` selects the bundled plugin instead,
+  // so unscoped targets keep a tag to stay registry packages.
   // Beta-only listings have a resolved release but no latest tag to install.
   const cliInstallTarget =
     isPlugin && !pkg.latestVersion && latestRelease?.version
@@ -1001,7 +1002,7 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
       : isPlugin && !installTarget.includes("/")
         ? `${installTarget}@latest`
         : installTarget;
-  const installCommand = `openclaw ${isPlugin ? "plugins" : "skills"} install ${isPlugin ? "clawhub:" : ""}${cliInstallTarget}`;
+  const installCommand = `openclaw ${isPlugin ? "plugins" : "skills"} install ${cliInstallTarget}`;
   const canInstallInDesktop = isPlugin && Boolean(pkg.latestVersion) && !isDownloadBlocked;
   const fallbackInstallCard = !canInstallInDesktop && !isDownloadBlocked && (
     <InstallCommandCard
