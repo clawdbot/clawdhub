@@ -70,6 +70,12 @@ describe("validateTemplatePackageContents", () => {
     expect(
       validateTemplatePackageContents({ ...input, files: [...files(), script] }),
     ).toMatchObject({ ok: true });
+    expect(
+      validateTemplatePackageContents({
+        ...input,
+        files: [...files(), { path: "template-scripts", text: "not a directory" }],
+      }).ok,
+    ).toBe(false);
     const embedded = files().map((file) => ({
       ...file,
       text: file.text.replace('"path":"reference.md"', '"path":"check.sh"'),

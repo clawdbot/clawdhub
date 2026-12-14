@@ -285,7 +285,11 @@ import { buildDeterministicPackageZip } from "./lib/skillZip";
 import { matchesStorageSha256 } from "./lib/storageDigests";
 import { readOptionalTextFile, readStorageText } from "./lib/storageText";
 import { classifyTemplateCategories } from "./lib/templateCategoryClassification";
-import { selectTemplateDetailRelease, templateScriptCandidates } from "./lib/templateDetailView";
+import {
+  selectTemplateDetailRelease,
+  selectTemplateScripts,
+  templateScriptHint,
+} from "./lib/templateDetailView";
 import {
   MAX_TEMPLATE_DISPLAY_ARCHIVE_BYTES,
   templateDisplayBindingValidator,
@@ -2485,7 +2489,7 @@ export const getByNameForStaff = query({
 /** Display-only public read. Never inherit manager access from the request. Resolve
  * the effective latest scan, exact release, moderation and tags in one snapshot. */
 export const getPublicTemplateInventoryInternal = internalQuery({
-  args: { name: v.string(), version: v.optional(v.string()) },
+  args: { name: v.string(), version: v.optional(v.string()), scripts: v.optional(v.boolean()) },
   handler: async (ctx, args) => {
     const snapshot = await readPackageSnapshotForViewer(ctx, { name: args.name });
     if (
@@ -2561,7 +2565,8 @@ export const getPublicTemplateInventoryInternal = internalQuery({
         : null;
     return {
       projection,
-      ...templateScriptCandidates(release),
+      ...templateScriptHint(release),
+      scripts: args.scripts ? selectTemplateScripts(pkg.name, release) : null,
       // For an unprojected release, the trusted publication summary and exact manifest
       // envelope are the evidence of supported grammar when bounded inflation cannot finish.
       legacyPreview: unpinnedPreview?.file
@@ -8374,6 +8379,7 @@ async function publishPackageImpl(
   if (family === "code-plugin" && !pluginManifest) {
     throw new ConvexError("openclaw.plugin.json is required for plugin packages");
   }
+  const shebangs = new Set<string>();
   const templateTextByPath = new Map<string, string>();
   const publicTemplate =
     family === "claw" &&
@@ -8387,7 +8393,8 @@ async function publishPackageImpl(
     templateTextByPath.set(templateManifestEntry.file.path, templateManifestEntry.text);
     if (publicTemplate) {
       for (const { path, bytes } of legacyZipEntries) {
-        if (path.startsWith("template-scripts/") || (bytes[0] === 35 && bytes[1] === 33)) {
+        if (bytes[0] === 35 && bytes[1] === 33) shebangs.add(path);
+        if (path.startsWith("template-scripts/")) {
           const text = decodeUtf8Text(bytes);
           if (text !== null) templateTextByPath.set(path, text);
         }
@@ -8426,6 +8433,7 @@ async function publishPackageImpl(
   const templateValidationFiles = files.map((file) => ({
     path: file.path,
     size: file.size,
+    shebang: shebangs.has(file.path),
     ...(templateTextByPath.has(file.path) ? { text: templateTextByPath.get(file.path) } : {}),
   }));
   const templatePackage =

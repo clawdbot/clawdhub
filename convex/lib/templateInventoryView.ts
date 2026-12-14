@@ -3,7 +3,7 @@ import type { ActionCtx } from "../_generated/server";
 import { json, text } from "./httpHeaders";
 import { toPackageMetadataResponse } from "./packageReadProjection";
 import { toPackageReleaseSecurityResponse } from "./packageReleaseSecurityResponse";
-import { separateScriptPaths } from "./templateDetailView";
+import { templateScriptPaths } from "./templateDetailView";
 import { templateDisplayBinding } from "./templateDisplaySnapshot";
 
 export async function templateInventoryViewResponse(
@@ -19,8 +19,11 @@ export async function templateInventoryViewResponse(
     (versions[0] !== undefined && (!versions[0] || versions[0].length > 256))
   )
     return text("Invalid version", 400, headers);
+  const scripts = params.get("section") === "scripts";
+  if (scripts && !versions.length) return text("Missing version", 400, headers);
   const selected = await ctx.runQuery(internal.packages.getPublicTemplateInventoryInternal, {
     name,
+    ...(scripts ? { scripts: true } : {}),
     ...(versions[0] === undefined ? {} : { version: versions[0] }),
   });
   if (!selected) return text("Template not found", 404, headers);
@@ -30,7 +33,15 @@ export async function templateInventoryViewResponse(
   if (!binding) return text("Template inventory unavailable", 422, headers);
   if (selected.projection === "invalid")
     return text("Template inventory integrity mismatch", 422, headers);
-  const metadata = toPackageMetadataResponse(pkg, owner, tags);
+  if (scripts) {
+    const paths = await templateScriptPaths(ctx, selected.scripts, headers);
+    if (paths instanceof Response) return paths;
+    return json({ version: release.version, templateScripts: paths }, 200, headers);
+  }
+  const metadata = {
+    ...toPackageMetadataResponse(pkg, owner, tags),
+    ...(selected.hasTemplateScriptCandidates ? { hasTemplateScriptCandidates: true } : {}),
+  };
   const fallback = params.get("inventoryFallback");
   const allowMetadata =
     selected.capacityMetadataEligible && (fallback === "metadata" || fallback === "website");
@@ -77,14 +88,6 @@ export async function templateInventoryViewResponse(
   });
   const payload = {
     ...metadata,
-    ...(await separateScriptPaths(
-      ctx,
-      selected.scriptCandidates,
-      [data.manifestPath, ...data.contents.instructions.map((file) => file.source)],
-      [...data.contents.skills, ...data.contents.integrations].flatMap((row) =>
-        "path" in row ? [row.path] : [],
-      ),
-    )),
     templateInventory: {
       schemaVersion: 1,
       packageName: pkg.name,

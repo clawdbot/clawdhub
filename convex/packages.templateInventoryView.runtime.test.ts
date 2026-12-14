@@ -9,6 +9,7 @@ import { createPackageSeedDefaults } from "../src/__tests__/helpers/packageSeed"
 import { internal } from "./_generated/api";
 import { parseClawPack } from "./lib/clawpack";
 import { sha256Hex } from "./lib/hash";
+import * as storageText from "./lib/storageText";
 import { hashToken } from "./lib/tokens";
 import schema from "./schema";
 
@@ -113,6 +114,7 @@ async function fixture(
           ? {
               "package/template-scripts/brief.py": "print(1)",
               "package/template-scripts/example.png": new Uint8Array([137, 80, 78, 71, 0]),
+              "package/template-scripts/.notes/brief.py": "print(3)",
               "package/template-scripts/optional.py": "print(2)",
             }
           : {}),
@@ -181,15 +183,38 @@ async function fixture(
 }
 
 describe("public Template inventory HTTP view", () => {
-  it("does not label an older release's automatically installed file as optional", async () => {
+  const scripts = view + "&section=scripts&version=2.0.0";
+
+  it("excludes hidden paths, installed files and binary assets from legacy script previews", async () => {
     const { t } = await fixture({ mappedScript: true });
-    for (const query of [view, base + "?view=template-detail"]) {
-      const response = await t.fetch(query);
-      expect(response.status).toBe(200);
-      const body = await response.json();
-      expect(body.templateInventory ?? body.templateRelease).toBeTruthy();
-      expect.soft(body.templateScripts).toEqual(["optional.py"]);
+    expect((await (await t.fetch(scripts)).json()).templateScripts).toEqual(["optional.py"]);
+  });
+
+  it("keeps script blob reads off both detail responses", async () => {
+    const { t } = await fixture({ mappedScript: true });
+    const read = vi.spyOn(storageText, "readBoundedPackageBlob");
+    try {
+      for (const query of [view, base + "?view=template-detail"]) {
+        const response = await t.fetch(query);
+        const body = await response.json();
+        expect(body.templateInventory ?? body.templateRelease).toBeTruthy();
+        expect.soft(read).toHaveBeenCalledTimes(query === view ? 0 : 1);
+        read.mockClear();
+      }
+    } finally {
+      read.mockRestore();
     }
+  });
+
+  it("keeps script previews on the website capacity fallback", async () => {
+    const { t } = await fixture({ mappedScript: true, capacity: "tar" });
+    const body = await (await t.fetch(view + "&inventoryFallback=website")).json();
+    expect(body.templateInventory).toBeUndefined();
+    expect(body.hasTemplateScriptCandidates).toBe(true);
+    expect(await (await t.fetch(scripts)).json()).toEqual({
+      version: "2.0.0",
+      templateScripts: ["optional.py"],
+    });
   });
 
   it.each(["tar", "archive"] as const)(

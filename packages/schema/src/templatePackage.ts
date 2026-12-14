@@ -8,6 +8,7 @@ import {
 import {
   findTemplatePackagePathHierarchyCollision,
   isSafeTemplatePackagePath,
+  isTemplateScriptDestination,
   portablePathKey,
 } from "./templatePaths.js";
 import {
@@ -20,7 +21,8 @@ import {
   TEMPLATE_DEPENDENCY_INVENTORY_MAX_BYTES,
 } from "./templates.js";
 
-export type TemplatePackageTextFile = TemplatePackageFile;
+export { validateTemplateDirectory };
+export type TemplatePackageTextFile = TemplatePackageFile & { shebang?: boolean };
 export type TemplatePackageValidationIssue = {
   code: string;
   path: string;
@@ -363,7 +365,7 @@ export function validateTemplatePackageContents(input: {
     ),
     ...(validated.manifest.workspace?.files ?? []).map((entry) => entry.source),
   ];
-  const scripts: string[] = [];
+  const scripts: TemplatePackageTextFile[] = [];
   const prefix = "template-scripts/";
   const scriptPath =
     /\.(?:[cm]?[jt]sx?|sh|bash|zsh|fish|ps1|bat|cmd|pyw?|rb|pl|php|lua|swift|r|vbs)$/i;
@@ -378,15 +380,13 @@ export function validateTemplatePackageContents(input: {
     [...workspaceTargets, "CLAW.md", "BOOTSTRAP.md", "SOUL.md"].map(portablePathKey),
   );
   for (const file of input.publicSubmission ? input.files : []) {
-    const script = scriptPath.test(file.path) || file.text?.startsWith("#!");
-    if (portablePathKey(file.path).startsWith(prefix)) {
+    const script = scriptPath.test(file.path) || file.shebang || file.text?.startsWith("#!");
+    const key = portablePathKey(file.path);
+    if (key === "template-scripts" || key.startsWith(prefix)) {
       const path = file.path.slice(prefix.length);
-      const key = portablePathKey(path);
       if (
         !file.path.startsWith(prefix) ||
-        !isSafeTemplatePackagePath(path) ||
-        key.split("/").some((part) => part.startsWith(".") || part === "node_modules") ||
-        targets.has(key) ||
+        !isTemplateScriptDestination(path, targets) ||
         sources.includes(file.path) ||
         bundled.some((dir) => file.path.startsWith(dir)) ||
         file.path === manifestPath ||
@@ -401,10 +401,11 @@ export function validateTemplatePackageContents(input: {
           ),
         );
       }
-      scripts.push(path);
+      scripts.push(file);
     } else if (
+      (script && sources.includes(file.path)) ||
       (validated.manifest.workspace?.files ?? []).some(
-        (row) => row.source === file.path && (scriptPath.test(row.path) || script),
+        (row) => row.source === file.path && scriptPath.test(row.path),
       ) ||
       skills.some((dir) => file.path.startsWith(dir) && file.path !== dir + "SKILL.md" && script)
     ) {
@@ -419,10 +420,7 @@ export function validateTemplatePackageContents(input: {
   }
   if (scripts.length) {
     try {
-      validateTemplateDirectory(
-        "template-scripts",
-        input.files.filter((file) => file.path.startsWith(prefix)),
-      );
+      validateTemplateDirectory("template-scripts", scripts);
     } catch (error) {
       issues.push(
         issue(
@@ -432,11 +430,6 @@ export function validateTemplatePackageContents(input: {
         ),
       );
     }
-  }
-  if (scripts.length && findTemplatePackagePathHierarchyCollision([...targets, ...scripts])) {
-    issues.push(
-      issue("invalid_template_script", prefix, "A script path conflicts with another file."),
-    );
   }
   for (const source of sources) {
     if (!fileByPath.has(source)) {

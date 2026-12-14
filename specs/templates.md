@@ -85,8 +85,10 @@ artifact digest.
 Public submissions keep scripts under `template-scripts/<workspace path>`.
 This directory sits outside all installable folders and workspace mappings.
 The strict version-one manifest stays readable by existing clients. The
-public Template page receives only script paths with the release details. Read code as text from the
-same published version. Only the recipient’s OpenClaw installation can
+release details can flag possible scripts even when the full inventory is too
+large. The page requests verified paths separately for that exact public
+version. Check the manifest, destinations and file bytes before labeling
+a file optional. Read code as text from the same published version. Only the recipient’s OpenClaw installation can
 enable a script. Private copies keep their existing layout.
 
 ## Detail description disclosure

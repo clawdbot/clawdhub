@@ -353,10 +353,7 @@ test("publishes, polls, retries, and downloads the exact Template tarball", asyn
     expect(release.version.artifact.sha256).toBe(artifactSha256);
     for (const view of ["template-detail", "template-inventory"]) {
       const response = await request.get(`${registry}/api/v1/packages/${packagePath}?view=${view}`);
-      expect((await response.json()).templateScripts?.sort(), view).toEqual([
-        "scripts/brief.py",
-        "scripts/long.py",
-      ]);
+      expect((await response.json()).hasTemplateScriptCandidates, view).toBe(true);
     }
 
     const proofDir = process.env.TEMPLATE_CONTRACT_PROOF_DIR;

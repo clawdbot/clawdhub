@@ -15,15 +15,24 @@ const version = "1.0.0";
 const manifest = (label: string) =>
   `---\nschemaVersion: 1\nagent: { id: source-test, name: ${label} }\ncategories: [productivity]\n---\nInternal guide text.\n`;
 
-async function fixture(archiveName = name, largeBundle = false) {
+async function fixture(archiveName = name, largeBundle = false, legacyScript = false) {
   vi.useFakeTimers();
   const t = convexTest(schema, modules);
   const envelope = (packageName: string) =>
     JSON.stringify({ name: packageName, version, openclaw: { template: "CLAW.md" } });
   const bundle = largeBundle ? "x".repeat(8 * 1024 * 1024) : undefined;
+  const script = new Uint8Array([...new TextEncoder().encode("#!/bin/sh\n# caf"), 0xe9]);
+  const document = (label: string) =>
+    legacyScript
+      ? manifest(label).replace(
+          "categories:",
+          "workspace: { files: [{ source: workspace/run, path: run }] }\ncategories:",
+        )
+      : manifest(label);
   const archive = npmPackFixture({
+    ...(legacyScript ? { "package/workspace/run": script } : {}),
     "package/package.json": envelope(archiveName),
-    "package/CLAW.md": manifest("Exact archive"),
+    "package/CLAW.md": document("Exact archive"),
     ...(bundle ? { "package/workspace/bundle.txt": bundle } : {}),
   });
   const parsed = await parseClawPack(archive);
@@ -35,10 +44,11 @@ async function fixture(archiveName = name, largeBundle = false) {
     const files = [];
     for (const [path, body] of Object.entries({
       "package.json": envelope(name),
-      "CLAW.md": manifest(largeBundle ? "Exact archive" : "Staged marker"),
+      ...(legacyScript ? { "workspace/run": script } : {}),
+      "CLAW.md": document(largeBundle ? "Exact archive" : "Staged marker"),
       ...(bundle ? { "workspace/bundle.txt": bundle } : {}),
     })) {
-      const bytes = new TextEncoder().encode(body);
+      const bytes = typeof body === "string" ? new TextEncoder().encode(body) : body;
       files.push({
         path,
         size: bytes.length,
@@ -85,6 +95,11 @@ async function fixture(archiveName = name, largeBundle = false) {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+it("rejects a public workspace shebang even with a non-UTF-8 comment", async () => {
+  const { publish } = await fixture(name, false, true);
+  await expect(publish()).rejects.toThrow("Move this script");
 });
 
 it("binds the stored archive's display data to the pending release without exposing it or rebinding on retry", async () => {

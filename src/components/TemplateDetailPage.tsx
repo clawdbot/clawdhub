@@ -9,6 +9,7 @@ import { formatCompactStat } from "../lib/numberFormat";
 import { buildPublisherProfileHref } from "../lib/ownerRoute";
 import {
   fetchPackageFile,
+  fetchTemplateScripts,
   getPackageArtifactDownloadPath,
   getPackageDownloadPath,
   type PackageDetailResponse,
@@ -57,6 +58,21 @@ export function TemplateDetailPage({
   pendingNotice?: ReactNode;
 }) {
   const pkg = detail.package!;
+  const [scripts, setScripts] = useState<string[] | null>();
+  useEffect(() => {
+    if (!detail.hasTemplateScriptCandidates || !pkg.latestVersion || detail.templateDisplayOnly)
+      return undefined;
+    const controller = new AbortController();
+    void fetchTemplateScripts(pkg.name, pkg.latestVersion, controller.signal).then(
+      (paths) => {
+        if (!controller.signal.aborted) setScripts(paths);
+      },
+      () => {
+        if (!controller.signal.aborted) setScripts(null);
+      },
+    );
+    return () => controller.abort();
+  }, [detail.hasTemplateScriptCandidates, detail.templateDisplayOnly, pkg.name, pkg.latestVersion]);
   const [documentResult, setDocumentResult] = useState<{
     contents: string | null;
     failed?: boolean;
@@ -290,11 +306,14 @@ export function TemplateDetailPage({
             </pre>
           </details>
         )}
+        {scripts === null && (
+          <p role="status">Couldn’t load optional scripts. Refresh and try again.</p>
+        )}
         <TemplateReleaseInventory
           documentLoading={documentLoading}
           packageName={pkg.name}
           releaseVersion={pkg.latestVersion}
-          scriptPaths={detail.templateScripts}
+          scriptPaths={scripts ?? undefined}
           display={display}
           manifest={supportedManifest ? manifest : null}
           dependencies={display || supportedManifest ? (inventory ?? []) : []}

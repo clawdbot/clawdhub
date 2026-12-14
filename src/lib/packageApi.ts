@@ -44,7 +44,7 @@ export type PackageListItem<
 export type PackageDetailResponse = ApiV1PackageResponse & {
   /** Optional wire field. A present but invalid display projection must fail closed. */
   templateInventory?: unknown;
-  templateScripts?: string[];
+  hasTemplateScriptCandidates?: true;
   /** The verified release contains retired v1 grammar: original-file display only. */
   templateDisplayOnly?: true;
   /** Opt-in exact-release projection. Older registries return ordinary metadata. */
@@ -540,6 +540,23 @@ export async function fetchPackageDetail(
   }
   if (!response.ok) throw await createPackageApiError(response);
   return (await response.json()) as PackageDetailResponse;
+}
+
+export async function fetchTemplateScripts(name: string, version: string, signal: AbortSignal) {
+  const url = await packageApiUrl(`${ApiRoutes.packages}/${encodeURIComponent(name)}`);
+  url.search = new URLSearchParams({
+    view: "template-inventory",
+    section: "scripts",
+    version,
+  }).toString();
+  const result = await fetchJson<{ version: string; templateScripts: string[] }>(
+    url,
+    signal,
+    "anonymous",
+  );
+  if (result.version !== version || !Array.isArray(result.templateScripts))
+    throw new Error("Couldn’t load scripts.");
+  return result.templateScripts;
 }
 
 export async function fetchPackageVersions(

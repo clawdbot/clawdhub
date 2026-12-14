@@ -38,6 +38,20 @@ export function isSafeTemplatePackagePath(value: string): boolean {
   return hasPortablePathSegments(normalized);
 }
 
+export function isTemplateScriptDestination(path: string, targets: Set<string>) {
+  const key = portablePathKey(path);
+  if (
+    !isSafeTemplatePackagePath(path) ||
+    key.split("/").some((part) => part.startsWith(".") || part === "node_modules")
+  )
+    return false;
+  for (const target of targets) {
+    if (target === key || target.startsWith(key + "/") || key.startsWith(target + "/"))
+      return false;
+  }
+  return true;
+}
+
 export function findTemplatePackagePathHierarchyCollision(
   paths: readonly string[],
 ): { ancestor: string; descendant: string } | null {
