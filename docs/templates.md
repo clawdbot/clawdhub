@@ -178,7 +178,8 @@ example, use `template-scripts/scripts/brief.py` or
 
 Keep the script extension in the destination name, such as `brief.py`.
 For an extensionless text script, mark the file executable or start it with
-an interpreter line such as `#!/bin/sh`.
+an interpreter line such as `#!/bin/sh`. The `#!` must be the first two bytes.
+Save the file as UTF-8 without a byte order mark.
 
 Open **Optional scripts** to read the code. Adding the agent leaves the
 scripts out. In versions that support optional scripts, open **Settings → Agents** in OpenClaw, choose
@@ -199,8 +200,8 @@ Bundled contents exclude `.git` and `node_modules` segments using portable case
 folding. Eligible contents must be regular files with safe, noncolliding paths:
 at most 1 MiB per file, 20 MiB across dependencies, 4096 files in total, 4096
 entries per directory tree and 16 path levels. Links and nonregular archive entries
-are rejected by the package artifact boundary. Build with OpenClaw so its selected
-directory membership and bytes are preserved in the exact artifact.
+are rejected by the package artifact boundary. Check the contents of the archive
+before publishing it.
 
 The `packages`, `extensions`, and `profiles` fields, package-local `profiles/`
 files, and `metadata.openclaw.config` pointer are retired. Move settings into
@@ -215,20 +216,37 @@ ClawHub includes bootstrap presence, but never its contents, in the bounded summ
 
 ## Validate, build, and publish
 
-Validate the source project and build its deterministic artifact with
-OpenClaw:
+Run `openclaw templates validate .` in the package directory. Then choose the
+build command for your package.
+
+**With optional scripts**, use `npm pack` from a clean directory containing only
+the files you intend to share. The default `openclaw templates build` selects
+declared sources and can leave out the separate `template-scripts/` folder.
 
 ```bash
-openclaw templates validate .
-openclaw templates build . --out ./github-triage-1.0.0.tgz
+archive=$(npm pack --silent --ignore-scripts --pack-destination ..)
+archive="../$archive"
+tar -tzf "$archive"
 ```
 
-Preview that exact artifact without uploading it, then publish it through the
-existing authenticated package flow:
+For the `brief.py` example, look for `package/template-scripts/scripts/brief.py`
+in the listing. Check that the manifest, workspace files and bundled dependencies
+are present and no private files are included. If a script is missing, check the
+`files` list in `package.json` and the `.npmignore` rules, then pack and inspect again.
+
+**Without optional scripts**, use the deterministic OpenClaw build.
 
 ```bash
-clawhub package publish ./github-triage-1.0.0.tgz --family template --dry-run
-clawhub package publish ./github-triage-1.0.0.tgz --family template --wait
+archive=../github-triage-1.0.0.tgz
+openclaw templates build . --out "$archive"
+```
+
+In the same shell, preview the archive you checked. If the preview is correct,
+publish that exact file.
+
+```bash
+clawhub package publish "$archive" --family template --dry-run
+clawhub package publish "$archive" --family template --wait
 ```
 
 The CLI detects `family: template` when `package.json` contains `openclaw.template`, so
