@@ -13,7 +13,11 @@ function createAnonymousBrowseClient(signal?: AbortSignal) {
   });
 }
 
-export async function fetchOfficialShortlinkTarget(slug: string, signal?: AbortSignal) {
+export async function fetchOfficialShortlinkTarget(
+  slug: string,
+  signal?: AbortSignal,
+  pluginsOnly = false,
+) {
   const client = createAnonymousBrowseClient(signal);
   let cursor: string | null = null;
   do {
@@ -22,6 +26,7 @@ export async function fetchOfficialShortlinkTarget(slug: string, signal?: AbortS
       page = await client.query(api.publicPluginDiscovery.resolveOfficialShortlinkPage, {
         slug,
         cursor,
+        ...(pluginsOnly ? { pluginsOnly: true } : {}),
       });
     } catch (error) {
       // An older Convex deploy cannot establish an official target: return a miss
@@ -29,9 +34,10 @@ export async function fetchOfficialShortlinkTarget(slug: string, signal?: AbortS
       if (
         !cursor &&
         error instanceof Error &&
-        error.message.includes(
+        (error.message.includes(
           "Could not find public function for 'publicPluginDiscovery:resolveOfficialShortlinkPage'",
-        )
+        ) ||
+          (pluginsOnly && error.message.includes("Object contains extra field `pluginsOnly`")))
       )
         return null;
       throw error;

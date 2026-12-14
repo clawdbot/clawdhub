@@ -98,27 +98,23 @@ The effective precedence is:
    `/:owner/skills/:slug`. An unsupported `@scope` returns not found.
 5. `/:owner/plugins/:slug` is the canonical publisher plugin route. Explicit
    scopes on `/plugins/@scope/name` and encoded equivalents remain explicit.
-6. Ownerless `/plugins/<name>` and `/packages/<name>` are official-only
-   shortcuts. Look for a public official plugin: check the mapped extension package,
-   `@openclaw/<name>`, the bare package name, then an exact manifest runtime ID.
-   Next check public official skills by exact slug, then historical skill alias.
-   If neither qualifies, return HTTP 404 without loading package details by
-   name. A community listing, even an exact match such as `deep-research`,
-   does not claim the shortcut. When an older Convex backend lacks the
-   resolver, return the same 404 rather than guessing. Other lookup errors
-   propagate. Detail, `/security-audit`, and `/security/:scanner` use the
-   same winner and preserve the query string (including pinned versions).
+6. `/plugins/<id>` resolves only an exact, public official plugin runtime ID.
+   Never select a mapped extension, package basename, skill, or community plugin
+   here. A missing or ambiguous official match returns HTTP 404. The legacy
+   `/packages/<name>` compatibility route also supports official skill slugs
+   and historical skill aliases. Nested audits and scanner routes follow the
+   same selection as their parent, preserving the query string.
 
-Official-only resolution is a compatibility-link rule, not permission to rewrite a
-canonical publisher URL. A user who names the community publisher must still
-reach that publisher’s listing.
+For example `/plugins/composio-slack` resolves to `/composio/plugins/slack`;
+`/plugins/slack` names the official `slack` plugin instead. The ID is the
+shortcut, not the package name or an ownership claim. A personal badge does
+not confer official status on its packages. Explicit publisher URLs never
+follow a different publisher's shortcut.
 
-A runtime ID is a lookup key, not proof of official status. The listing must
-be publicly visible and either explicitly endorsed or owned by an active Official
-organization. A personal publisher’s identity badge alone does not endorse its items.
-For example, `/plugins/meta` finds `@openclaw/meta-provider` by its `meta`
-runtime ID without changing which artifact a bare API or CLI request selects.
-No archive, ownership, or canonical publisher link changes.
+ClawHub install metadata uses the same official lookup. Clients request
+subsequent versions, files, integrity data and downloads by the stored package
+name in the response. Do not use a shortcut for writes. OpenClaw's built-in
+plugin selection still runs before registry resolution.
 
 Publisher handle creation and rename paths reserve the full official alias set.
 This prevents new profiles from taking over those top-level plugin shortcuts.

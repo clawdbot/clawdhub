@@ -70,9 +70,10 @@ require the `clawhub:<package>` prefix to select ClawHub. The explicit prefix
 works on every version. Use `openclaw plugins install npm:<package>` to install
 directly from npm.
 
-Unscoped package commands include `@latest`, such as
-`openclaw plugins install episodic-claw@latest`, to avoid matching a bundled plugin
-shortcut with the same name.
+Official plugins have a short install command using their plugin ID. For example,
+`openclaw plugins install composio-slack` selects `@composio/slack`, not the
+native `slack` plugin. For community plugins, use `@publisher/package`.
+A version selector such as `@1.2.3` goes after the ID or qualified name.
 
 Plugin installs validate advertised `pluginApi` and `minGatewayVersion`
 compatibility before archive install runs. When a package version publishes a

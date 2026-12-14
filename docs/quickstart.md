@@ -67,9 +67,11 @@ openclaw plugins install clawhub:<package>
 
 Use `openclaw plugins install npm:<package>` to install directly from npm.
 
-For an unscoped package, use `openclaw plugins install episodic-claw@latest`.
-ClawHub pages include `@latest` on unscoped names to distinguish registry packages
-from OpenClaw's bundled plugin shortcuts.
+Use the plugin ID for an official shortcut, for example
+`openclaw plugins install composio-slack`. For community plugins include the
+publisher: `openclaw plugins install @publisher/package`. You can also use a
+publisher-qualified name for an official plugin. A bare ID never selects a
+community plugin. OpenClaw still prefers its bundled copy when one exists.
 
 ## Sign in for publishing
 

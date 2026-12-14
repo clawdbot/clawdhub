@@ -1062,9 +1062,19 @@ OpenClaw 2026.11.5 and later install package specs from ClawHub by default, and
 both supported release channels are past that version. OpenClaw 2026.11.4 and
 earlier route an unprefixed spec to npm, which is why the prefix was shown until
 those releases aged out (see #4491); the public docs keep the explicit form for
-them. Unscoped names retain `@latest` (`discord@latest`) because a bare id selects
-OpenClaw's bundled or official plugin instead of the registry package; scoped
-names and beta-only pins (`<package-name>@<version>`) are shown as-is.
+them. Bundled IDs continue to select bundled plugins first.
+
+The plugin detail Install card uses the official plugin runtime ID for a bare
+shortcut, and `@publisher/package` for community plugins. Keep the explicit
+version for a beta-only release. CLI copy, prompt and desktop install must target
+the same distribution. Keep canonical publisher URLs based on package names.
+
+A live official plugin ID belongs to one package across publishers, including
+code and bundle plugins. Reject new conflicting official publications, restores,
+transfers and official grants. Community publishers can use the same ID in their
+own namespaces. No automatic replacement, fallback to a community package or
+separate shortcut registration is allowed.
+
 OpenClaw also checks an unprefixed argument as a local path before it defaults to
 ClawHub, so a same-named file or folder in the working directory is selected
 instead and OpenClaw stops at its non-ClawHub source warning. That is accepted for
@@ -1072,7 +1082,7 @@ the shorter command: it needs a matching path, it fails at a visible prompt rath
 than installing something else silently, and `docs/troubleshooting.md` gives the
 explicit `clawhub:` form as the recovery. Removing the collision is an OpenClaw
 CLI change, not something the page can do without the prefix.
-The Prompt tab shows only `Install the <package-name> package from ClawHub`. Do not add
+The Prompt tab shows only `Install the <install-reference> package from ClawHub`. Do not add
 version labels or explanatory subtext to this card. Skill commands and prompts
 remain unchanged. Keep additional CLI compatibility guidance in the public docs.
 
