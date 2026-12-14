@@ -116,15 +116,20 @@ describe("validateTemplatePackageContents", () => {
           path: "research/SKILL.md",
           text: "---\nname: research\ndescription: Read sources.\n---\nRead sources.",
         },
-        { path: "research/scripts/README.md", text: "Read me." },
+        { path: "research/scripts/README.md", text: "Read me.", executable: true },
         { path: "research/scripts/example.png", size: 64 },
       ],
     };
     expect(validateTemplatePackageContents(input).ok).toBe(true);
-    const script = { path: "research/scripts/summary.awk", text: "END { print NR }" };
-    expect(validateTemplatePackageContents({ ...input, files: [...input.files, script] }).ok).toBe(
-      false,
-    );
+    for (const path of ["summary.awk", "report.groovy", "setup.psm1"]) {
+      const script = { path: "research/scripts/" + path, text: "print(1)" };
+      expect
+        .soft(
+          validateTemplatePackageContents({ ...input, files: [...input.files, script] }).ok,
+          path,
+        )
+        .toBe(false);
+    }
   });
 
   it("bounds projected native names before persisting dependency inventory", () => {

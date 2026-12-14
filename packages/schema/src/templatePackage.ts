@@ -22,7 +22,10 @@ import {
 } from "./templates.js";
 
 export { validateTemplateDirectory };
-export type TemplatePackageTextFile = TemplatePackageFile & { shebang?: boolean };
+export type TemplatePackageTextFile = TemplatePackageFile & {
+  shebang?: boolean;
+  executable?: boolean;
+};
 export type TemplatePackageValidationIssue = {
   code: string;
   path: string;
@@ -396,9 +399,15 @@ export function validateTemplatePackageContents(input: {
 
   const scripts: TemplatePackageTextFile[] = [];
   const scriptPath =
-    /\.(?:[cm]?[jt]sx?|sh|bash|zsh|fish|ksh|csh|tcsh|awk|tcl|applescript|ps1|bat|cmd|pyw?|rb|pl|php|lua|swift|r|vbs)$/i;
+    /\.(?:[cm]?[jt]sx?|sh|bash|zsh|fish|ksh|csh|tcsh|awk|tcl|applescript|groovy|psm1|ps1|bat|cmd|pyw?|rb|pl|php|lua|swift|r|vbs)$/i;
   for (const file of input.publicSubmission ? input.files : []) {
     const script = scriptPath.test(file.path) || file.shebang || file.text?.startsWith("#!");
+    const executableScript = (path: string) =>
+      file.executable &&
+      file.text !== undefined &&
+      !file.text.includes("\0") &&
+      !/\.(?:mdx?|rst|txt|csv|json|ya?ml|toml|svg|xml|html|css)$/i.test(path) &&
+      !/(?:^|\/)(?:readme|license|notice|changelog)$/i.test(path);
     const key = portablePathKey(file.path);
     if (key === "template-scripts" || key.startsWith(scriptPrefix)) {
       if (!scriptDestination(file.path) || file.text === undefined || file.text.includes("\0")) {
@@ -414,9 +423,15 @@ export function validateTemplatePackageContents(input: {
     } else if (
       (script && sources.includes(file.path)) ||
       (validated.manifest.workspace?.files ?? []).some(
-        (row) => row.source === file.path && scriptPath.test(row.path),
+        (row) =>
+          row.source === file.path && (scriptPath.test(row.path) || executableScript(row.path)),
       ) ||
-      skills.some((dir) => file.path.startsWith(dir) && file.path !== dir + "SKILL.md" && script)
+      skills.some(
+        (dir) =>
+          file.path.startsWith(dir) &&
+          file.path !== dir + "SKILL.md" &&
+          (script || executableScript(file.path)),
+      )
     ) {
       issues.push(
         issue(

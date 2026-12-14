@@ -2,7 +2,7 @@
 /* @vitest-environment edge-runtime */
 import { convexTest } from "convex-test";
 import { afterEach, expect, it, vi } from "vitest";
-import { npmPackFixture } from "../packages/clawhub/test/npmPack";
+import { npmPackFixture, npmPackFixtureEntries } from "../packages/clawhub/test/npmPack";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { parseClawPack } from "./lib/clawpack";
@@ -100,6 +100,42 @@ afterEach(() => {
 it("rejects a public workspace shebang even with a non-UTF-8 comment", async () => {
   const { publish } = await fixture(name, false, true);
   await expect(publish()).rejects.toThrow("Move this script");
+});
+
+it("checks executable text from the exact tarball while keeping skill documents", async () => {
+  const { t, actorUserId } = await fixture();
+  const bytes = npmPackFixtureEntries([
+    ["package/package.json", JSON.stringify({ name, version, openclaw: { template: "CLAW.md" } })],
+    [
+      "package/CLAW.md",
+      manifest("Script").replace("categories:", "skills: [{path: research}]\ncategories:"),
+    ],
+    [
+      "package/research/SKILL.md",
+      "---\nname: research\ndescription: Read sources.\n---\nRead sources.",
+    ],
+    ["package/research/scripts/README.md", "Guide", 0o755],
+    ["package/research/scripts/run", "echo hello", 0o755],
+  ]);
+  const artifactStorageId = await t.run((ctx) =>
+    ctx.storage.store(new Blob([Uint8Array.from(bytes)])),
+  );
+  const { payloadJson } = await t.action(internal.packageClawpackNode.prepareClawPackInternal, {
+    artifactStorageId,
+    metadataJson: JSON.stringify({
+      name,
+      family: "template",
+      version,
+      changelog: "First",
+      expectedArtifactSha256: await sha256Hex(bytes),
+    }),
+  });
+  await expect(
+    t.action(internal.packages.publishPackageForUserInternal, {
+      actorUserId,
+      payload: JSON.parse(payloadJson),
+    }),
+  ).rejects.toThrow(/scripts\/run: Move this script/);
 });
 
 it("binds the stored archive's display data to the pending release without exposing it or rebinding on retry", async () => {

@@ -11,11 +11,11 @@ function writeString(target: Uint8Array, offset: number, width: number, value: s
   target.set(encoded.subarray(0, width), offset);
 }
 
-function tarFile(path: string, content: string | Uint8Array) {
+function tarFile(path: string, content: string | Uint8Array, mode = 0o644) {
   const bytes = typeof content === "string" ? new TextEncoder().encode(content) : content;
   const header = new Uint8Array(BLOCK_SIZE);
   writeString(header, 0, 100, path);
-  writeString(header, 100, 8, octal(0o644, 8));
+  writeString(header, 100, 8, octal(mode, 8));
   writeString(header, 108, 8, octal(0, 8));
   writeString(header, 116, 8, octal(0, 8));
   writeString(header, 124, 12, octal(bytes.byteLength, 12));
@@ -35,10 +35,10 @@ function tarFile(path: string, content: string | Uint8Array) {
   return [header, body];
 }
 
-export function npmPackFixtureEntries(files: Array<[string, string | Uint8Array]>) {
+export function npmPackFixtureEntries(files: Array<[string, string | Uint8Array, number?]>) {
   const parts: Uint8Array[] = [];
-  for (const [path, content] of files) {
-    parts.push(...tarFile(path, content));
+  for (const [path, content, mode] of files) {
+    parts.push(...tarFile(path, content, mode));
   }
   parts.push(new Uint8Array(BLOCK_SIZE), new Uint8Array(BLOCK_SIZE));
   const size = parts.reduce((sum, part) => sum + part.byteLength, 0);

@@ -165,7 +165,16 @@ export async function buildPackagePublishRequestFromClawPack(
     npmFileCount: parsed.fileCount,
   };
   const files = await storePackageArchiveFiles(ctx, parsed.entries, requestStorageIds);
-  return { ...metadata, files, artifact };
+  const templateExecutablePaths =
+    metadata.family === "template"
+      ? parsed.entries.filter((entry) => entry.executable).map((entry) => entry.path)
+      : [];
+  return {
+    ...metadata,
+    files,
+    artifact,
+    ...(templateExecutablePaths.length ? { templateExecutablePaths } : {}),
+  };
 }
 
 export function assertClawPackPublicationIdentity(

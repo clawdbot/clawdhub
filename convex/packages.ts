@@ -8380,6 +8380,7 @@ async function publishPackageImpl(
     throw new ConvexError("openclaw.plugin.json is required for plugin packages");
   }
   const shebangs = new Set<string>();
+  const executables = new Set(payload.templateExecutablePaths);
   const templateTextByPath = new Map<string, string>();
   const publicTemplate =
     family === "claw" &&
@@ -8394,7 +8395,7 @@ async function publishPackageImpl(
     if (publicTemplate) {
       for (const { path, bytes } of legacyZipEntries) {
         if (bytes[0] === 35 && bytes[1] === 33) shebangs.add(path);
-        if (path.startsWith("template-scripts/")) {
+        if (path.startsWith("template-scripts/") || executables.has(path)) {
           const text = decodeUtf8Text(bytes);
           if (text !== null) templateTextByPath.set(path, text);
         }
@@ -8434,6 +8435,7 @@ async function publishPackageImpl(
     path: file.path,
     size: file.size,
     shebang: shebangs.has(file.path),
+    executable: executables.has(file.path),
     ...(templateTextByPath.has(file.path) ? { text: templateTextByPath.get(file.path) } : {}),
   }));
   const templatePackage =

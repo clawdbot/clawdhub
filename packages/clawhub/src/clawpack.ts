@@ -2,6 +2,7 @@ import { Gunzip } from "fflate";
 import { findTemplatePackagePathHierarchyCollision } from "./schema/templatePackage.js";
 
 type ClawPackEntry = {
+  executable?: true;
   path: string;
   bytes: Uint8Array;
 };
@@ -148,6 +149,9 @@ function parseTarEntries(bytes: Uint8Array): ClawPackEntry[] {
       if (entries.length >= MAX_FILE_COUNT) throw new Error("ClawPack exceeds 10000 file limit");
       entries.push({
         path: relPath,
+        ...((Number.parseInt(readTarString(header, 100, 8), 8) & 0o111) !== 0
+          ? { executable: true as const }
+          : {}),
         bytes: bytes.subarray(payloadOffset, payloadEnd),
       });
     } else if (typeflag !== "5") {
