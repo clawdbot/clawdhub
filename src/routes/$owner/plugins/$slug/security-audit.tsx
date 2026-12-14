@@ -1,4 +1,5 @@
 import { createFileRoute, notFound, redirect } from "@tanstack/react-router";
+import { isAmbiguousSkillSlugPackageApiError } from "../../../../lib/packageApi";
 import {
   buildPluginSecurityAuditHref,
   packageNameFromPublisherPluginRoute,
@@ -28,11 +29,18 @@ async function loadPublisherPluginSecurityAudit(
   const scopedData = await loadPluginSecurityAudit(scopedName, version);
   if (scopedData.detail.package) return scopedData;
 
-  const unscopedData = await loadPluginSecurityAudit(
-    params.slug,
-    version,
-    params.owner === "openclaw" ? undefined : [params.slug],
-  );
+  let unscopedData: PluginSecurityAuditLoaderData;
+  try {
+    unscopedData = await loadPluginSecurityAudit(
+      params.slug,
+      version,
+      params.owner === "openclaw" ? undefined : [params.slug],
+    );
+  } catch (error) {
+    // Skills from several publishers share this bare slug, so it names no plugin of this owner.
+    if (isAmbiguousSkillSlugPackageApiError(error)) return scopedData;
+    throw error;
+  }
   if (unscopedData.detail.package?.name && unscopedData.detail.owner?.handle === params.owner) {
     return unscopedData;
   }
