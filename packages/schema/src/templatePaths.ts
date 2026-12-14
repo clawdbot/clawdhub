@@ -38,6 +38,15 @@ export function isSafeTemplatePackagePath(value: string): boolean {
   return hasPortablePathSegments(normalized);
 }
 
+export function isTemplateDirectoryFile(path: string, prefix: string) {
+  return (
+    path.startsWith(prefix) &&
+    !portablePathKey(path.slice(prefix.length))
+      .split("/")
+      .some((part) => part === ".git" || part === "node_modules")
+  );
+}
+
 export function isTemplateScriptDestination(path: string, targets: Set<string>) {
   const key = portablePathKey(path);
   if (

@@ -6,7 +6,7 @@ import {
   selectPluginManifest,
   PLUGIN_BUNDLE_MANIFESTS,
 } from "./pluginInput.js";
-import { portablePathKey } from "./templatePaths.js";
+import { isTemplateDirectoryFile, portablePathKey } from "./templatePaths.js";
 import type { TemplateManifest } from "./templates.js";
 
 export type TemplatePackageFile = { path: string; text?: string; size?: number };
@@ -77,13 +77,7 @@ export function validateTemplateBundledSources(
     for (const declaration of manifest[collection] ?? []) {
       if (!("path" in declaration)) continue;
       const path = declaration.path;
-      const selected = files.filter(
-        (file) =>
-          file.path.startsWith(`${path}/`) &&
-          !portablePathKey(file.path.slice(path.length + 1))
-            .split("/")
-            .some((part) => part === ".git" || part === "node_modules"),
-      );
+      const selected = files.filter((file) => isTemplateDirectoryFile(file.path, path + "/"));
       if (!selected.length || files.some((file) => file.path === path))
         throw new Error(`Bundled dependency ${path} must be a non-empty package directory.`);
       validateTemplateDirectory(path, selected, totals);

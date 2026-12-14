@@ -1,4 +1,4 @@
-import { isSafeTemplatePackagePath } from "clawhub-schema/templatePaths";
+import { isSafeTemplatePackagePath, isTemplateDirectoryFile } from "clawhub-schema/templatePaths";
 import { decodeUtf8Text } from "clawhub-schema/textFiles";
 import type { Doc } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
@@ -13,7 +13,7 @@ import { MAX_RAW_FILE_BYTES, readBoundedPackageBlob } from "./storageText";
 type Release = Doc<"packageReleases">;
 const prefix = "template-scripts/";
 export function templateScriptHint(release: Release): { hasTemplateScriptCandidates?: true } {
-  return release.files.some((file) => file.path.startsWith(prefix))
+  return release.files.some((file) => isTemplateDirectoryFile(file.path, prefix))
     ? { hasTemplateScriptCandidates: true }
     : {};
 }
@@ -21,7 +21,10 @@ export function templateScriptHint(release: Release): { hasTemplateScriptCandida
 export function selectTemplateScripts(name: string, release: Release) {
   const document = templateDocument(name, release);
   if (!document?.file) return null;
-  return { ...document, files: release.files.filter((file) => file.path.startsWith(prefix)) };
+  return {
+    ...document,
+    files: release.files.filter((file) => isTemplateDirectoryFile(file.path, prefix)),
+  };
 }
 
 export async function templateScriptPaths(
@@ -33,6 +36,7 @@ export async function templateScriptPaths(
   const {
     MAX_TEMPLATE_MANIFEST_BYTES,
     templateScriptLayout,
+    isTemplateSupportFile,
     parseTemplateMarkdownDocument,
     validateTemplateManifest,
     validateTemplateDirectory,
@@ -63,6 +67,7 @@ export async function templateScriptPaths(
     if (result.status !== 200 || result.blob.size !== file.size) continue;
     const bytes = new Uint8Array(await result.blob.arrayBuffer());
     if (
+      (!isTemplateSupportFile(path) || (bytes[0] === 35 && bytes[1] === 33)) &&
       !bytes.includes(0) &&
       decodeUtf8Text(bytes) !== null &&
       (await sha256Hex(bytes)) === file.sha256

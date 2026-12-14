@@ -9,6 +9,7 @@ import {
   findTemplatePackagePathHierarchyCollision,
   isSafeTemplatePackagePath,
   isTemplateScriptDestination,
+  isTemplateDirectoryFile,
   portablePathKey,
 } from "./templatePaths.js";
 import {
@@ -164,6 +165,13 @@ export function templateBundledMetadataPaths(
       }
     }),
   ];
+}
+
+export function isTemplateSupportFile(path: string) {
+  return (
+    /\.(?:mdx?|rst|txt|csv|json|ya?ml|toml|svg|xml|html|css)$/i.test(path) ||
+    /(?:^|\/)(?:readme|license|notice|changelog)$/i.test(path)
+  );
 }
 
 const scriptPrefix = "template-scripts/";
@@ -406,8 +414,7 @@ export function validateTemplatePackageContents(input: {
       file.executable &&
       file.text !== undefined &&
       !file.text.includes("\0") &&
-      !/\.(?:mdx?|rst|txt|csv|json|ya?ml|toml|svg|xml|html|css)$/i.test(path) &&
-      !/(?:^|\/)(?:readme|license|notice|changelog)$/i.test(path);
+      !isTemplateSupportFile(path);
     const key = portablePathKey(file.path);
     if (key === "template-scripts" || key.startsWith(scriptPrefix)) {
       if (!scriptDestination(file.path) || file.text === undefined || file.text.includes("\0")) {
@@ -428,7 +435,7 @@ export function validateTemplatePackageContents(input: {
       ) ||
       skills.some(
         (dir) =>
-          file.path.startsWith(dir) &&
+          isTemplateDirectoryFile(file.path, dir) &&
           file.path !== dir + "SKILL.md" &&
           (script || executableScript(file.path)),
       )

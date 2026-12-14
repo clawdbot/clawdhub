@@ -118,6 +118,8 @@ describe("validateTemplatePackageContents", () => {
         },
         { path: "research/scripts/README.md", text: "Read me.", executable: true },
         { path: "research/scripts/example.png", size: 64 },
+        { path: "research/node_modules/tool/run", text: "echo hello", executable: true },
+        { path: "research/.git/hooks/check.sh", text: "echo hello" },
       ],
     };
     expect(validateTemplatePackageContents(input).ok).toBe(true);

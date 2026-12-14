@@ -23,6 +23,7 @@ const marker = "body-not-on-the-wire";
 async function fixture(
   options: {
     mappedScript?: boolean;
+    ignoredAsset?: boolean;
     largeManifest?: boolean;
     declaredName?: string;
     schemaVersion?: number;
@@ -111,9 +112,17 @@ async function fixture(
         ].join("\n"),
         "package/BOOTSTRAP.md": marker,
         "package/workspace/file.md": marker,
+        ...(options.ignoredAsset
+          ? {
+              "package/template-scripts/node_modules/tool/data.bin": new Uint8Array(
+                2 * 1024 * 1024,
+              ),
+            }
+          : {}),
         ...(options.mappedScript
           ? {
               "package/template-scripts/brief.py": "print(1)",
+              "package/template-scripts/README.md": "Read me",
               "package/template-scripts/example.png": new Uint8Array([137, 80, 78, 71, 0]),
               "package/template-scripts/.notes/brief.py": "print(3)",
               "package/template-scripts/optional.py": "print(2)",
@@ -203,6 +212,11 @@ describe("public Template inventory HTTP view", () => {
 
   it("excludes hidden paths, installed files and binary assets from legacy script previews", async () => {
     const { t } = await fixture({ mappedScript: true });
+    expect((await (await t.fetch(scripts)).json()).templateScripts).toEqual(["optional.py"]);
+  });
+
+  it("ignores dependency assets before bounding legacy scripts", async () => {
+    const { t } = await fixture({ mappedScript: true, ignoredAsset: true });
     expect((await (await t.fetch(scripts)).json()).templateScripts).toEqual(["optional.py"]);
   });
 
