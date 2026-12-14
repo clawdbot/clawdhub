@@ -274,6 +274,7 @@ jobs:
           - name: template-artifacts
             specs: |
               e2e/local-auth/admin-download-analytics.pw.test.ts
+              e2e/local-auth/admin-install-sources.pw.test.ts
               e2e/local-auth/exact-template-artifact.pw.test.ts
               e2e/local-auth/pending-template-listing.pw.test.ts
               e2e/local-auth/template-official-boundary.pw.test.ts

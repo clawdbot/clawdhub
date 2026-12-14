@@ -1626,7 +1626,10 @@ describe("Management", () => {
     ["settings", "Settings"],
   ])("preserves the %s URL and breadcrumb label", async (view, label) => {
     if (view === "downloads") {
-      convexClientMock.watchQuery.mockReturnValueOnce({ onUpdate: () => () => {} });
+      // The Template summary and the install sources section each start one read.
+      convexClientMock.watchQuery
+        .mockReturnValueOnce({ onUpdate: () => () => {} })
+        .mockReturnValueOnce({ onUpdate: () => () => {} });
     }
     if (view === "search-insights") {
       useMutationMock.mockReturnValue(
@@ -1640,9 +1643,9 @@ describe("Management", () => {
     const { container } = render(<Management />);
 
     if (view === "downloads") {
-      expect(getFunctionName(convexClientMock.watchQuery.mock.lastCall?.[0])).toBe(
-        "downloadAnalytics:getSummary",
-      );
+      expect(
+        convexClientMock.watchQuery.mock.calls.map(([query]) => getFunctionName(query)).sort(),
+      ).toEqual(["downloadAnalytics:getInstallSourceSummary", "downloadAnalytics:getSummary"]);
     }
     await waitFor(() =>
       expect(container.querySelector(".management-breadcrumb strong")?.textContent).toBe(label),
