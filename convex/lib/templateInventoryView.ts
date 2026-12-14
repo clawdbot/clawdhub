@@ -3,7 +3,6 @@ import type { ActionCtx } from "../_generated/server";
 import { json, text } from "./httpHeaders";
 import { toPackageMetadataResponse } from "./packageReadProjection";
 import { toPackageReleaseSecurityResponse } from "./packageReleaseSecurityResponse";
-import { templateScriptPaths } from "./templateDetailView";
 import { templateDisplayBinding } from "./templateDisplaySnapshot";
 
 export async function templateInventoryViewResponse(
@@ -33,12 +32,17 @@ export async function templateInventoryViewResponse(
   if (!binding) return text("Template inventory unavailable", 422, headers);
   if (selected.projection === "invalid")
     return text("Template inventory integrity mismatch", 422, headers);
-  let data = selected.projection;
-  const scriptResponse = async () => {
-    const paths = await templateScriptPaths(ctx, selected.scripts, headers, data?.contents.skills);
-    if (paths instanceof Response) return paths;
+  if (scripts) {
+    const paths = selected.scripts?.files.length
+      ? await ctx.runAction(internal.packageClawpackNode.readTemplateScriptsInternal, {
+          binding,
+          ...selected.scripts,
+        })
+      : [];
+    if (!paths) return text("Template inventory integrity mismatch", 422, headers);
     return json({ version: release.version, templateScripts: paths }, 200, headers);
-  };
+  }
+  let data = selected.projection;
   const metadata = {
     ...toPackageMetadataResponse(pkg, owner, tags),
     ...(selected.hasTemplateScriptCandidates ? { hasTemplateScriptCandidates: true } : {}),
@@ -67,12 +71,11 @@ export async function templateInventoryViewResponse(
       // possible only after verifying the archive digests, envelope and release identity.
       if (recognizeLegacy && parsed.retiredV1)
         return json({ ...metadata, templateDisplayOnly: true }, 200, headers);
-      if (parsed.status === 413) return scripts ? scriptResponse() : capacityResponse();
+      if (parsed.status === 413) return capacityResponse();
       return text(parsed.message, parsed.status, headers);
     }
     data = parsed.data;
   }
-  if (scripts) return scriptResponse();
   const { version, sha256, npmIntegrity, npmShasum } = binding;
   const artifact = {
     kind: "npm-pack" as const,

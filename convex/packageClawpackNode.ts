@@ -1,6 +1,14 @@
 "use node";
 
-import { parseArk, PackagePublishMetadataSchema } from "clawhub-schema";
+import {
+  parseArk,
+  PackagePublishMetadataSchema,
+  hasTemplateScriptMarker,
+  templateScriptLayout,
+  validateTemplateDirectory,
+} from "clawhub-schema";
+import { templateSkillFileLookup } from "clawhub-schema/templatePaths";
+import { decodeUtf8Text } from "clawhub-schema/textFiles";
 import { ConvexError, v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { internalAction } from "./_generated/server";
@@ -16,6 +24,8 @@ import {
 } from "./lib/packageClawpackPublish";
 import { inspectPluginPortalArchive } from "./lib/pluginPortalArchive";
 import { pluginPortalFormat } from "./lib/pluginPortalContract";
+import { verifiedTemplatePackage } from "./lib/templateDisplayArchive";
+import { templateDisplayBindingValidator } from "./lib/templateDisplayData";
 
 export const preparePluginPortalInternal = internalAction({
   args: { storageId: v.id("_storage"), format: pluginPortalFormat, metadataJson: v.string() },
@@ -122,6 +132,61 @@ export const prepareClawPackInternal = internalAction({
       // The original staged archive remains available; only extracted blobs are ours.
       await Promise.allSettled([...requestStorageIds].map((id) => ctx.storage.delete(id)));
       throw error;
+    }
+  },
+});
+
+export const readTemplateScriptsInternal = internalAction({
+  args: {
+    binding: templateDisplayBindingValidator,
+    manifestPath: v.string(),
+    manifestSha256: v.string(),
+    files: v.array(v.object({ path: v.string(), sha256: v.string() })),
+  },
+  returns: v.union(v.null(), v.array(v.string())),
+  handler: async (
+    ctx,
+    { binding, manifestPath, manifestSha256, files },
+  ): Promise<string[] | null> => {
+    try {
+      const bytes = await readStoredPackageTarball(ctx, binding.storageId);
+      if (bytes.byteLength !== binding.size) return null;
+      const pack = await parseClawPack(bytes, { expected: binding });
+      const checked = await verifiedTemplatePackage(pack, binding);
+      const entries = new Map(pack.entries.map((entry) => [entry.path, entry]));
+      const manifest = entries.get(manifestPath);
+      if (
+        !manifest ||
+        checked.manifestPath !== manifestPath ||
+        (await sha256Hex(manifest.bytes)) !== manifestSha256
+      )
+        return null;
+      const { scriptDestination } = templateScriptLayout(checked.manifest, manifestPath);
+      const occupied = templateSkillFileLookup(
+        [...entries.keys()],
+        checked.bundledSources.filter((item) => item.kind === "skill"),
+      );
+      validateTemplateDirectory(
+        "template-scripts",
+        files.map(({ path }) => ({ path, size: entries.get(path)?.bytes.length })),
+      );
+      const scripts: string[] = [];
+      for (const file of files) {
+        const entry = entries.get(file.path);
+        if (!entry || (await sha256Hex(entry.bytes)) !== file.sha256) return null;
+        const path = scriptDestination(file.path);
+        if (!path || occupied(path)) continue;
+        const content = entry.bytes;
+        if (
+          hasTemplateScriptMarker(path, content[0] === 35 && content[1] === 33, entry.executable) &&
+          !content.includes(0) &&
+          decodeUtf8Text(content) !== null
+        )
+          scripts.push(path);
+      }
+      return scripts;
+    } catch {
+      return null;
     }
   },
 });

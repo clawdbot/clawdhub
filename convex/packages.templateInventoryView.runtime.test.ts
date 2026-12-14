@@ -4,7 +4,7 @@ import { register as registerRateLimiter } from "@convex-dev/rate-limiter/test";
 import { convexTest } from "convex-test";
 import { gunzipSync, gzipSync } from "fflate";
 import { describe, expect, it, vi } from "vitest";
-import { npmPackFixture } from "../packages/clawhub/test/npmPack";
+import { npmPackFixtureEntries } from "../packages/clawhub/test/npmPack";
 import { createPackageSeedDefaults } from "../src/__tests__/helpers/packageSeed";
 import { internal } from "./_generated/api";
 import { parseClawPack } from "./lib/clawpack";
@@ -25,6 +25,7 @@ async function fixture(
     mappedScript?: boolean;
     ignoredAsset?: boolean;
     skillCollision?: boolean;
+    executable?: boolean;
     largeManifest?: boolean;
     declaredName?: string;
     schemaVersion?: number;
@@ -55,7 +56,7 @@ async function fixture(
     });
     const add = async (version: string) => {
       const capacity = version === "2.0.0" ? options.capacity : undefined;
-      const packed = npmPackFixture({
+      const packageFiles: Record<string, string | Uint8Array> = {
         ...(capacity
           ? {
               "package/workspace/large.txt": new Uint8Array(
@@ -128,6 +129,10 @@ async function fixture(
                 : {}),
               ...(options.skillCollision
                 ? {
+                    "package/skills/real/references": "support",
+                    "package/template-scripts/skills/cite/References/brief.py": "print(3)",
+                    "package/skills/real/guide.py/notes.txt": "support",
+                    "package/template-scripts/skills/cite/Guide.py": "print(4)",
                     "package/skills/real/brief.py": "print(1)",
                     "package/template-scripts/skills/cite/brief.py": "print(2)",
                   }
@@ -144,7 +149,11 @@ async function fixture(
           (options.skillCollision ? "cite" : "Verified skill") +
           "\ndescription: Real example\n---\n" +
           marker,
-      });
+      };
+      const entries: Parameters<typeof npmPackFixtureEntries>[0] = Object.entries(packageFiles);
+      if (options.executable)
+        entries.push(["package/template-scripts/skills/real/run", "echo hello", 0o755]);
+      const packed = npmPackFixtureEntries(entries);
       // Stored (uncompressed) gzip blocks cross the compressed-size cap deterministically.
       const pack = capacity === "archive" ? gzipSync(gunzipSync(packed), { level: 0 }) : packed;
       const artifact = await parseClawPack(pack);
@@ -223,10 +232,33 @@ describe("public Template inventory HTTP view", () => {
     expect((await t.fetch(scripts)).status).toBe(422);
   });
 
+  it("rejects script files absent from the exact release archive", async () => {
+    const { t, latest } = await fixture({ mappedScript: true });
+    await t.run(async (ctx) => {
+      const release = await ctx.db.get(latest.release);
+      const script = release!.files.find((file) => file.path === "template-scripts/optional.py")!;
+      await ctx.db.patch(latest.release, {
+        files: [...release!.files, { ...script, path: "template-scripts/extra.py" }],
+      });
+    });
+    expect((await t.fetch(scripts)).status).toBe(422);
+  });
+
   it("excludes hidden paths, installed files and binary assets from legacy script previews", async () => {
     const { t } = await fixture({ mappedScript: true });
     expect((await (await t.fetch(scripts)).json()).templateScripts).toEqual(["optional.py"]);
   });
+
+  it.each([undefined, "tar"] as const)(
+    "uses verified executable bits for extensionless scripts (%s)",
+    async (capacity) => {
+      const { t } = await fixture({ mappedScript: true, executable: true, capacity });
+      expect((await (await t.fetch(scripts)).json()).templateScripts.sort()).toEqual([
+        "optional.py",
+        "skills/real/run",
+      ]);
+    },
+  );
 
   it("omits a different script at an installed skill destination", async () => {
     const { t } = await fixture({ mappedScript: true, skillCollision: true });

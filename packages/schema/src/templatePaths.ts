@@ -76,3 +76,23 @@ export function findTemplatePackagePathHierarchyCollision(
   }
   return null;
 }
+
+export function templateSkillFileLookup(
+  paths: readonly string[],
+  skills: readonly { path?: string; name?: string }[],
+) {
+  const targets = new Set<string>();
+  for (const item of skills) {
+    if (!item.path) continue;
+    const id =
+      item.name && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(item.name)
+        ? item.name
+        : item.path.split("/").at(-1)!;
+    const prefix = item.path + "/";
+    for (const source of paths) {
+      if (isTemplateDirectoryFile(source, prefix))
+        targets.add(portablePathKey("skills/" + id + "/" + source.slice(prefix.length)));
+    }
+  }
+  return (path: string) => !isTemplateScriptDestination(path, targets);
+}

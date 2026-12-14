@@ -189,7 +189,9 @@ function ReleaseDocument({ source }: { source: PreviewSource }) {
   if (read.contents === null)
     return (
       <p>
-        {script ? "This script is unavailable." : "Skill preview is unavailable for this release."}
+        {script
+          ? "This script is unavailable. Close the preview and refresh the page to check again."
+          : "Skill preview is unavailable for this release."}
       </p>
     );
   if (script)

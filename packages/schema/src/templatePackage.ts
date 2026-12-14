@@ -10,6 +10,7 @@ import {
   isSafeTemplatePackagePath,
   isTemplateScriptDestination,
   isTemplateDirectoryFile,
+  templateSkillFileLookup,
   portablePathKey,
 } from "./templatePaths.js";
 import {
@@ -170,8 +171,8 @@ export function templateBundledMetadataPaths(
 const scriptPath =
   /\.(?:[cm]?[jt]sx?|sh|bash|zsh|fish|ksh|csh|tcsh|awk|tcl|applescript|groovy|psm1|ps1|bat|cmd|pyw?|rb|pl|php|lua|swift|r|vbs)$/i;
 
-export function hasTemplateScriptMarker(path: string, shebang: boolean) {
-  return shebang || scriptPath.test(path);
+export function hasTemplateScriptMarker(path: string, shebang: boolean, executable = false) {
+  return shebang || scriptPath.test(path) || (executable && !isTemplateSupportFile(path));
 }
 
 function isTemplateSupportFile(path: string) {
@@ -426,7 +427,7 @@ export function validateTemplatePackageContents(input: {
     const key = portablePathKey(file.path);
     if (key === "template-scripts" || key.startsWith(scriptPrefix)) {
       if (
-        !script ||
+        (!script && !executableScript(file.path)) ||
         !scriptDestination(file.path) ||
         file.text === undefined ||
         file.text.includes("\0")
@@ -437,7 +438,7 @@ export function validateTemplatePackageContents(input: {
             file.path,
             script
               ? "Use a separate text file for each optional script."
-              : "Keep the script extension or start the file with an interpreter line (#!).",
+              : "Use a script extension, add an interpreter line (#!), or mark the file executable.",
           ),
         );
       }
@@ -503,6 +504,26 @@ export function validateTemplatePackageContents(input: {
         ),
       ],
     };
+  }
+  if (scripts.length) {
+    const occupied = templateSkillFileLookup(
+      [...fileByPath.keys()],
+      bundledSources.filter((item) => item.kind === "skill"),
+    );
+    for (const file of scripts) {
+      if (occupied(file.path.slice(scriptPrefix.length))) {
+        return {
+          ok: false,
+          issues: [
+            issue(
+              "invalid_template_script",
+              file.path,
+              "A bundled skill already uses this file name. Choose another name for the script.",
+            ),
+          ],
+        };
+      }
+    }
   }
   const summary = summarizeTemplateManifest(validated.manifest, {
     templateMarkdownBody: hasTemplateMarkdownBody,

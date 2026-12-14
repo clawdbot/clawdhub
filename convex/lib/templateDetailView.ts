@@ -1,8 +1,4 @@
-import {
-  isSafeTemplatePackagePath,
-  isTemplateDirectoryFile,
-  portablePathKey,
-} from "clawhub-schema/templatePaths";
+import { isSafeTemplatePackagePath, isTemplateDirectoryFile } from "clawhub-schema/templatePaths";
 import { decodeUtf8Text } from "clawhub-schema/textFiles";
 import type { Doc } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
@@ -26,80 +22,12 @@ export function selectTemplateScripts(name: string, release: Release) {
   const document = templateDocument(name, release);
   if (!document?.file) return null;
   return {
-    ...document,
-    paths: release.files.map((file) => file.path),
-    skills:
-      release.templateInventory?.flatMap((item) =>
-        item.kind === "skill" && item.source === "bundled"
-          ? [{ path: item.path, name: item.name }]
-          : [],
-      ) ?? [],
-    files: release.files.filter((file) => isTemplateDirectoryFile(file.path, prefix)),
+    manifestPath: document.manifestPath,
+    manifestSha256: document.file.sha256,
+    files: release.files
+      .filter((file) => isTemplateDirectoryFile(file.path, prefix))
+      .map(({ path, sha256 }) => ({ path, sha256 })),
   };
-}
-
-export async function templateScriptPaths(
-  ctx: ActionCtx,
-  selection: ReturnType<typeof selectTemplateScripts>,
-  headers: HeadersInit,
-  verifiedSkills?: readonly { path?: string; name: string }[],
-) {
-  if (!selection?.file || !selection.files.length) return [];
-  const {
-    MAX_TEMPLATE_MANIFEST_BYTES,
-    templateScriptLayout,
-    hasTemplateScriptMarker,
-    parseTemplateMarkdownDocument,
-    validateTemplateManifest,
-    validateTemplateDirectory,
-  } = await import("clawhub-schema");
-  try {
-    validateTemplateDirectory("template-scripts", selection.files);
-  } catch {
-    return [];
-  }
-  const contents = await readTemplateContents(
-    ctx,
-    selection.file,
-    headers,
-    MAX_TEMPLATE_MANIFEST_BYTES,
-  );
-  if (contents instanceof Response) return contents;
-  if (!contents) return [];
-  const parsed = parseTemplateMarkdownDocument(contents, selection.manifestPath);
-  if ("issues" in parsed) return [];
-  const validated = validateTemplateManifest(parsed.value);
-  if (!validated.ok) return [];
-  const { scriptDestination } = templateScriptLayout(validated.manifest, selection.manifestPath);
-  const sources = new Set(selection.paths.map(portablePathKey));
-  const skillRoots = new Map<string, string>();
-  for (const item of verifiedSkills ?? selection.skills) {
-    if (!item.path) continue;
-    const id =
-      item.name && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(item.name)
-        ? item.name
-        : item.path.split("/").at(-1)!;
-    skillRoots.set(portablePathKey(id), item.path);
-  }
-  const scripts: string[] = [];
-  for (const file of selection.files) {
-    const path = scriptDestination(file.path);
-    if (!path) continue;
-    const [folder, id, ...rest] = portablePathKey(path).split("/");
-    const root = folder === "skills" && id ? skillRoots.get(id) : undefined;
-    if (root && sources.has(portablePathKey(root) + "/" + rest.join("/"))) continue;
-    const result = await readBoundedPackageBlob(ctx, file, 1024 * 1024);
-    if (result.status !== 200 || result.blob.size !== file.size) continue;
-    const bytes = new Uint8Array(await result.blob.arrayBuffer());
-    if (
-      hasTemplateScriptMarker(path, bytes[0] === 35 && bytes[1] === 33) &&
-      !bytes.includes(0) &&
-      decodeUtf8Text(bytes) !== null &&
-      (await sha256Hex(bytes)) === file.sha256
-    )
-      scripts.push(path);
-  }
-  return scripts;
 }
 
 type TemplateDetailRelease = {
@@ -209,11 +137,10 @@ async function readTemplateContents(
   ctx: ActionCtx,
   file: TemplateDetailRelease["file"],
   headers: HeadersInit,
-  maxBytes = MAX_RAW_FILE_BYTES,
 ) {
   let contents: string | null = null;
   if (file) {
-    const result = await readBoundedPackageBlob(ctx, file, maxBytes);
+    const result = await readBoundedPackageBlob(ctx, file, MAX_RAW_FILE_BYTES);
     if (result.status === 413) return text(result.message, result.status, headers);
     if (result.status === 200) {
       if (result.blob.size !== file.size)

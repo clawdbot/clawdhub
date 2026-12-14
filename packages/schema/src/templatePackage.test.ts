@@ -86,6 +86,12 @@ describe("validateTemplatePackageContents", () => {
         files: [...files(), { ...renamed, text: "#!/bin/sh\necho hello" }],
       }).ok,
     ).toBe(true);
+    expect(
+      validateTemplatePackageContents({
+        ...input,
+        files: [...files(), { ...renamed, executable: true }],
+      }).ok,
+    ).toBe(true);
     const embedded = files().map((file) => ({
       ...file,
       text: file.text.replace('"path":"reference.md"', '"path":"check.sh"'),
@@ -133,6 +139,34 @@ describe("validateTemplatePackageContents", () => {
       ],
     };
     expect(validateTemplatePackageContents(input).ok).toBe(true);
+    expect(
+      validateTemplatePackageContents({
+        ...input,
+        files: [
+          ...input.files,
+          { path: "research/scripts/run", text: "ordinary resource" },
+          { path: "template-scripts/skills/research/scripts/run", text: "#!/bin/sh\necho hello" },
+        ],
+      }).ok,
+    ).toBe(false);
+    for (const [support, script] of [
+      ["references", "References/brief.py"],
+      ["Guide.py/notes.txt", "guide.py"],
+    ] as const) {
+      expect
+        .soft(
+          validateTemplatePackageContents({
+            ...input,
+            files: [
+              ...input.files,
+              { path: "research/" + support, text: "Notes" },
+              { path: "template-scripts/skills/research/" + script, text: "print(1)" },
+            ],
+          }).ok,
+          script,
+        )
+        .toBe(false);
+    }
     for (const path of ["summary.awk", "report.groovy", "setup.psm1"]) {
       const script = { path: "research/scripts/" + path, text: "print(1)" };
       expect

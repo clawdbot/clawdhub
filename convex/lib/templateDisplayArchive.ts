@@ -17,13 +17,12 @@ class InventorySizeLimitError extends Error {}
 class RetiredTemplateGrammarError extends Error {}
 type LegacyPreview = { profileCount: number; size: number; sha256: string };
 const tooLarge = { ok: false, status: 413, message: "Template inventory too large" } as const;
-async function verifiedInventory(
-  bytes: Uint8Array,
+export async function verifiedTemplatePackage(
+  pack: Awaited<ReturnType<typeof parseClawPack>>,
   binding: TemplateDisplayBinding,
   legacyPreview?: LegacyPreview,
 ) {
   const { packageName, version } = binding;
-  const pack = await parseClawPack(bytes, { maxTarBytes: 8 * 1024 * 1024, expected: binding });
   if (pack.packageName !== packageName || pack.packageVersion !== version)
     throw Error("Invalid artifact");
   const openclaw = pack.packageJson.openclaw;
@@ -81,12 +80,23 @@ async function verifiedInventory(
     }
     throw Error("Invalid Template");
   }
+  return checked.value;
+}
+
+async function verifiedInventory(
+  bytes: Uint8Array,
+  binding: TemplateDisplayBinding,
+  legacyPreview?: LegacyPreview,
+) {
+  const pack = await parseClawPack(bytes, { maxTarBytes: 8 * 1024 * 1024, expected: binding });
+  const checked = await verifiedTemplatePackage(pack, binding, legacyPreview);
   const {
+    manifestPath,
     manifest,
     summary: templateManifestSummary,
     inventory,
     hasTemplateMarkdownBody,
-  } = checked.value;
+  } = checked;
   const instructions = [
     ...TEMPLATE_BOOTSTRAP_FILE_NAMES.flatMap((name) => {
       const file = manifest.workspace?.bootstrapFiles?.[name];
@@ -101,8 +111,8 @@ async function verifiedInventory(
     d.source === "bundled"
       ? {
           name:
-            checked.value.bundledSources.find((s) => s.kind === d.kind && s.path === d.path)
-              ?.name ?? d.path,
+            checked.bundledSources.find((s) => s.kind === d.kind && s.path === d.path)?.name ??
+            d.path,
           source: d.source,
           path: d.path,
         }

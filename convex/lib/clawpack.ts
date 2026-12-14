@@ -46,11 +46,19 @@ export async function describePortalNpmPack(
 export function parseClawPack(
   bytes: Uint8Array,
   options?: {
-    maxTarBytes: number;
+    maxTarBytes?: number;
     expected?: { sha256: string; npmIntegrity: string; npmShasum?: string };
   },
 ): Promise<ParsedClawPack> {
-  return describeClawPack(() => parseClawPackContents(bytes, options), bytes, options?.expected);
+  return describeClawPack(
+    () =>
+      parseClawPackContents(
+        bytes,
+        options?.maxTarBytes === undefined ? undefined : { maxTarBytes: options.maxTarBytes },
+      ),
+    bytes,
+    options?.expected,
+  );
 }
 
 async function describeClawPack(

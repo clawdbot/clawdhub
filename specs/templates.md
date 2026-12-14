@@ -87,9 +87,12 @@ This directory sits outside all installable folders and workspace mappings.
 The strict version-one manifest stays readable by existing clients. The
 release details can flag possible scripts even when the full inventory is too
 large. The page requests verified paths separately for that exact public
-version. Check the manifest, destinations and file bytes before labeling
-a file optional. Read code as text from the same published version. Only the recipient’s OpenClaw installation can
-enable a script. Private copies keep their existing layout.
+version. The separate request uses the package reader in Node to verify
+archive identity, file digests and executable bits under the existing package
+limits. Ordinary detail reads keep their smaller display limits. Reject paths
+that conflict with an installed file, including its parent or child paths.
+Read code as text from the same published version. Only the recipient’s
+OpenClaw installation can enable a script. Private copies keep their existing layout.
 
 ## Detail description disclosure
 

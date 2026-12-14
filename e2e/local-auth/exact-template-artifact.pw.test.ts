@@ -410,6 +410,22 @@ test("publishes, polls, retries, and downloads the exact Template tarball", asyn
     const large = page.getByRole("dialog", { name: /long.py/ });
     await expect(large).toContainText("End of script");
     await large.getByRole("button", { name: "Close" }).click();
+    await page.route(
+      (url) =>
+        url.pathname.endsWith("/file") &&
+        url.searchParams.get("path") === "template-scripts/scripts/brief.py",
+      (route) => route.fulfill({ status: 410 }),
+      { times: 1 },
+    );
+    await scripts.getByRole("button", { name: /brief.py/ }).click();
+    await expect(script).toContainText("This script is unavailable.");
+    if (proofDir)
+      await page.screenshot({
+        path: path.join(proofDir, "clawhub-unavailable.png"),
+        animations: "disabled",
+      });
+    await expect(script).toContainText("Close the preview and refresh the page");
+    await script.getByRole("button", { name: "Close" }).click();
     const skills = included.getByRole("region", { name: "Skills" });
     await skills.scrollIntoViewIfNeeded();
     const research = skills
