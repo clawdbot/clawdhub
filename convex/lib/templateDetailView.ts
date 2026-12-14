@@ -1,8 +1,4 @@
-import {
-  isSafeTemplatePackagePath,
-  isTemplateScriptDestination,
-  portablePathKey,
-} from "clawhub-schema/templatePaths";
+import { isSafeTemplatePackagePath } from "clawhub-schema/templatePaths";
 import { decodeUtf8Text } from "clawhub-schema/textFiles";
 import type { Doc } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
@@ -34,50 +30,35 @@ export async function templateScriptPaths(
   headers: HeadersInit,
 ) {
   if (!selection?.file || !selection.files.length) return [];
-  const { parseTemplateMarkdownDocument, validateTemplateManifest, validateTemplateDirectory } =
-    await import("clawhub-schema");
+  const {
+    MAX_TEMPLATE_MANIFEST_BYTES,
+    templateScriptLayout,
+    parseTemplateMarkdownDocument,
+    validateTemplateManifest,
+    validateTemplateDirectory,
+  } = await import("clawhub-schema");
   try {
     validateTemplateDirectory("template-scripts", selection.files);
   } catch {
     return [];
   }
-  const contents = await readTemplateContents(ctx, selection.file, headers);
+  const contents = await readTemplateContents(
+    ctx,
+    selection.file,
+    headers,
+    MAX_TEMPLATE_MANIFEST_BYTES,
+  );
   if (contents instanceof Response) return contents;
   if (!contents) return [];
   const parsed = parseTemplateMarkdownDocument(contents, selection.manifestPath);
   if ("issues" in parsed) return [];
   const validated = validateTemplateManifest(parsed.value);
   if (!validated.ok) return [];
-  const { workspace, skills, plugins } = validated.manifest;
-  const installed = new Set(
-    [
-      selection.manifestPath,
-      ...Object.values(workspace?.bootstrapFiles ?? {}).map((file) => file.source),
-      ...(workspace?.files ?? []).map((file) => file.source),
-    ].map(portablePathKey),
-  );
-  const targets = new Set(
-    [
-      "CLAW.md",
-      "BOOTSTRAP.md",
-      "SOUL.md",
-      ...Object.keys(workspace?.bootstrapFiles ?? {}),
-      ...(workspace?.files ?? []).map((file) => file.path),
-    ].map(portablePathKey),
-  );
-  const bundles = [...(skills ?? []), ...(plugins ?? [])].flatMap((item) =>
-    "path" in item ? [portablePathKey(item.path) + "/"] : [],
-  );
+  const { scriptDestination } = templateScriptLayout(validated.manifest, selection.manifestPath);
   const scripts: string[] = [];
   for (const file of selection.files) {
-    const key = portablePathKey(file.path);
-    const path = file.path.slice(prefix.length);
-    if (
-      installed.has(key) ||
-      bundles.some((dir) => key.startsWith(dir)) ||
-      !isTemplateScriptDestination(path, targets)
-    )
-      continue;
+    const path = scriptDestination(file.path);
+    if (!path) continue;
     const result = await readBoundedPackageBlob(ctx, file, 1024 * 1024);
     if (result.status !== 200 || result.blob.size !== file.size) continue;
     const bytes = new Uint8Array(await result.blob.arrayBuffer());
@@ -198,10 +179,11 @@ async function readTemplateContents(
   ctx: ActionCtx,
   file: TemplateDetailRelease["file"],
   headers: HeadersInit,
+  maxBytes = MAX_RAW_FILE_BYTES,
 ) {
   let contents: string | null = null;
   if (file) {
-    const result = await readBoundedPackageBlob(ctx, file, MAX_RAW_FILE_BYTES);
+    const result = await readBoundedPackageBlob(ctx, file, maxBytes);
     if (result.status === 413) return text(result.message, result.status, headers);
     if (result.status === 200) {
       if (result.blob.size !== file.size)

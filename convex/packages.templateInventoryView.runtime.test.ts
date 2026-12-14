@@ -23,6 +23,7 @@ const marker = "body-not-on-the-wire";
 async function fixture(
   options: {
     mappedScript?: boolean;
+    largeManifest?: boolean;
     declaredName?: string;
     schemaVersion?: number;
     capacity?: "tar" | "archive";
@@ -106,7 +107,7 @@ async function fixture(
             ],
           }),
           "---",
-          marker,
+          options.largeManifest ? "x".repeat(256 * 1024) : marker,
         ].join("\n"),
         "package/BOOTSTRAP.md": marker,
         "package/workspace/file.md": marker,
@@ -184,6 +185,21 @@ async function fixture(
 
 describe("public Template inventory HTTP view", () => {
   const scripts = view + "&section=scripts&version=2.0.0";
+
+  it("discovers scripts for a published manifest larger than a raw preview", async () => {
+    const { t } = await fixture({ mappedScript: true, largeManifest: true });
+    expect((await t.fetch(view)).status).toBe(200);
+    const response = await t.fetch(scripts);
+    expect(response.status).toBe(200);
+    expect((await response.json()).templateScripts).toEqual(["optional.py"]);
+  });
+
+  it("rejects script discovery when the legacy archive fails verification", async () => {
+    const { t, latest } = await fixture({ mappedScript: true });
+    await t.run((ctx) => ctx.db.patch(latest.release, { clawpackSha256: "f".repeat(64) }));
+    expect((await t.fetch(view)).status).toBe(422);
+    expect((await t.fetch(scripts)).status).toBe(422);
+  });
 
   it("excludes hidden paths, installed files and binary assets from legacy script previews", async () => {
     const { t } = await fixture({ mappedScript: true });

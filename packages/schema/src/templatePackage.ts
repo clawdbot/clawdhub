@@ -163,6 +163,41 @@ export function templateBundledMetadataPaths(
   ];
 }
 
+const scriptPrefix = "template-scripts/";
+
+export function templateScriptLayout(manifest: TemplateManifest, manifestPath: string) {
+  const workspaceTargets = [
+    ...Object.keys(manifest.workspace?.bootstrapFiles ?? {}),
+    ...(manifest.workspace?.files ?? []).map((entry) => entry.path),
+  ];
+  const sources = [
+    ...Object.values(manifest.workspace?.bootstrapFiles ?? {}).map((entry) => entry.source),
+    ...(manifest.workspace?.files ?? []).map((entry) => entry.source),
+  ];
+  const skills = (manifest.skills ?? []).flatMap((row) => ("path" in row ? [row.path + "/"] : []));
+  const bundled = [
+    ...skills,
+    ...(manifest.plugins ?? []).flatMap((row) => ("path" in row ? [row.path + "/"] : [])),
+  ];
+  const targets = new Set(
+    [...workspaceTargets, "CLAW.md", "BOOTSTRAP.md", "SOUL.md"].map(portablePathKey),
+  );
+  const installed = new Set([manifestPath, ...sources].map(portablePathKey));
+  const folders = bundled.map(portablePathKey);
+  const scriptDestination = (source: string) => {
+    const key = portablePathKey(source);
+    if (
+      !source.startsWith(scriptPrefix) ||
+      installed.has(key) ||
+      folders.some((folder) => key.startsWith(folder))
+    )
+      return undefined;
+    const path = source.slice(scriptPrefix.length);
+    return isTemplateScriptDestination(path, targets) ? path : undefined;
+  };
+  return { workspaceTargets, sources, skills, scriptDestination };
+}
+
 export function validateTemplatePackageContents(input: {
   packageName: string;
   version: string;
@@ -289,10 +324,10 @@ export function validateTemplatePackageContents(input: {
   }
   const hasTemplateMarkdownBody = (parsed.templateMarkdownBody?.trim().length ?? 0) > 0;
   const implicitSoulPath = "SOUL.md";
-  const workspaceTargets = [
-    ...Object.keys(validated.manifest.workspace?.bootstrapFiles ?? {}),
-    ...(validated.manifest.workspace?.files ?? []).map((entry) => entry.path),
-  ];
+  const { workspaceTargets, sources, skills, scriptDestination } = templateScriptLayout(
+    validated.manifest,
+    manifestPath,
+  );
   const hasImplicitSoulConflict =
     workspaceTargets.some((path) => portablePathKey(path) === portablePathKey(implicitSoulPath)) ||
     findTemplatePackagePathHierarchyCollision([implicitSoulPath, ...workspaceTargets]) !== null;
@@ -359,40 +394,14 @@ export function validateTemplatePackageContents(input: {
     }
   }
 
-  const sources = [
-    ...Object.values(validated.manifest.workspace?.bootstrapFiles ?? {}).map(
-      (entry) => entry.source,
-    ),
-    ...(validated.manifest.workspace?.files ?? []).map((entry) => entry.source),
-  ];
   const scripts: TemplatePackageTextFile[] = [];
-  const prefix = "template-scripts/";
   const scriptPath =
-    /\.(?:[cm]?[jt]sx?|sh|bash|zsh|fish|ps1|bat|cmd|pyw?|rb|pl|php|lua|swift|r|vbs)$/i;
-  const skills = (validated.manifest.skills ?? []).flatMap((row) =>
-    "path" in row ? [row.path + "/"] : [],
-  );
-  const bundled = [
-    ...skills,
-    ...(validated.manifest.plugins ?? []).flatMap((row) => ("path" in row ? [row.path + "/"] : [])),
-  ];
-  const targets = new Set(
-    [...workspaceTargets, "CLAW.md", "BOOTSTRAP.md", "SOUL.md"].map(portablePathKey),
-  );
+    /\.(?:[cm]?[jt]sx?|sh|bash|zsh|fish|ksh|csh|tcsh|awk|tcl|applescript|ps1|bat|cmd|pyw?|rb|pl|php|lua|swift|r|vbs)$/i;
   for (const file of input.publicSubmission ? input.files : []) {
     const script = scriptPath.test(file.path) || file.shebang || file.text?.startsWith("#!");
     const key = portablePathKey(file.path);
-    if (key === "template-scripts" || key.startsWith(prefix)) {
-      const path = file.path.slice(prefix.length);
-      if (
-        !file.path.startsWith(prefix) ||
-        !isTemplateScriptDestination(path, targets) ||
-        sources.includes(file.path) ||
-        bundled.some((dir) => file.path.startsWith(dir)) ||
-        file.path === manifestPath ||
-        file.text === undefined ||
-        file.text.includes("\0")
-      ) {
+    if (key === "template-scripts" || key.startsWith(scriptPrefix)) {
+      if (!scriptDestination(file.path) || file.text === undefined || file.text.includes("\0")) {
         issues.push(
           issue(
             "invalid_template_script",
@@ -425,7 +434,7 @@ export function validateTemplatePackageContents(input: {
       issues.push(
         issue(
           "invalid_template_script",
-          prefix,
+          scriptPrefix,
           error instanceof Error ? error.message : "Invalid script directory.",
         ),
       );

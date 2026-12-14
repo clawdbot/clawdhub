@@ -33,11 +33,11 @@ export async function templateInventoryViewResponse(
   if (!binding) return text("Template inventory unavailable", 422, headers);
   if (selected.projection === "invalid")
     return text("Template inventory integrity mismatch", 422, headers);
-  if (scripts) {
+  const scriptResponse = async () => {
     const paths = await templateScriptPaths(ctx, selected.scripts, headers);
     if (paths instanceof Response) return paths;
     return json({ version: release.version, templateScripts: paths }, 200, headers);
-  }
+  };
   const metadata = {
     ...toPackageMetadataResponse(pkg, owner, tags),
     ...(selected.hasTemplateScriptCandidates ? { hasTemplateScriptCandidates: true } : {}),
@@ -67,12 +67,12 @@ export async function templateInventoryViewResponse(
       // possible only after verifying the archive digests, envelope and release identity.
       if (recognizeLegacy && parsed.retiredV1)
         return json({ ...metadata, templateDisplayOnly: true }, 200, headers);
-      return parsed.status === 413
-        ? capacityResponse()
-        : text(parsed.message, parsed.status, headers);
+      if (parsed.status === 413) return scripts ? scriptResponse() : capacityResponse();
+      return text(parsed.message, parsed.status, headers);
     }
     data = parsed.data;
   }
+  if (scripts) return scriptResponse();
   const { version, sha256, npmIntegrity, npmShasum } = binding;
   const artifact = {
     kind: "npm-pack" as const,

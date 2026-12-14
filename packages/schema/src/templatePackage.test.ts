@@ -103,9 +103,9 @@ describe("validateTemplatePackageContents", () => {
     expect(result.ok).toBe(false);
   });
 
-  it("keeps supporting files beside bundled skill scripts", () => {
+  it("keeps supporting files but rejects bundled skill scripts without a shebang", () => {
     const skill = { ...manifest, skills: [{ path: "research" }] };
-    const result = validateTemplatePackageContents({
+    const input = {
       packageName: packageJson().name,
       version: "1.0.0",
       packageJson: packageJson(),
@@ -119,8 +119,12 @@ describe("validateTemplatePackageContents", () => {
         { path: "research/scripts/README.md", text: "Read me." },
         { path: "research/scripts/example.png", size: 64 },
       ],
-    });
-    expect(result.ok).toBe(true);
+    };
+    expect(validateTemplatePackageContents(input).ok).toBe(true);
+    const script = { path: "research/scripts/summary.awk", text: "END { print NR }" };
+    expect(validateTemplatePackageContents({ ...input, files: [...input.files, script] }).ok).toBe(
+      false,
+    );
   });
 
   it("bounds projected native names before persisting dependency inventory", () => {
