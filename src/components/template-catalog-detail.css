@@ -29,11 +29,25 @@
 .template-catalog-category {
   display: inline-flex;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
   padding: 0 10px;
   height: 26px;
   border-radius: calc(8px * var(--detail-radius-scale));
   background: var(--detail-tone);
   font-size: 12.5px;
+  white-space: nowrap;
+}
+/* A chip is one line tall, so its label must never wrap. A flex container cannot
+   show an ellipsis for its own text, so the label is its own element: one wider
+   than the sidebar is cut off there instead of spilling out of the chip. The
+   padding, cancelled by the margin, keeps that clip edge off the last letter. */
+.template-catalog-category > span {
+  min-width: 0;
+  margin-inline: -1px;
+  overflow: hidden;
+  padding-inline: 1px;
+  text-overflow: ellipsis;
 }
 .template-catalog-detail .template-catalog-panel {
   display: grid;
@@ -313,11 +327,6 @@
 .template-catalog-detail :is(summary, button, a):focus-visible {
   outline: 2px solid var(--oc-focus-ring);
   outline-offset: 2px;
-}
-@container (max-width: 768px) {
-  .template-catalog-detail .catalog-detail__fact:has(.template-catalog-category) {
-    grid-column: 1/-1;
-  }
 }
 @container (max-width: 560px) {
   .template-catalog-detail .catalog-detail__icon {

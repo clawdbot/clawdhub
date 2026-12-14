@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -702,6 +703,28 @@ describe("Template detail composition and interactions", () => {
         (chip) => chip.textContent,
       ).join(" · ") || undefined,
     ).toBe(shown);
+  });
+
+  it("keeps category labels on one line in the metadata sidebar", () => {
+    const sheet = document.createElement("style");
+    sheet.textContent = readFileSync("src/components/template-catalog-detail.css", "utf8");
+    document.head.append(sheet);
+    try {
+      renderTemplate({ categories: ["productivity", "people"] });
+
+      const chip = document.querySelector(".template-catalog-category")!;
+      expect(chip.closest(".catalog-detail__fact")?.className).toContain(
+        "catalog-detail__fact--wide",
+      );
+      expect(getComputedStyle(chip).whiteSpace).toBe("nowrap");
+      expect(getComputedStyle(chip).maxWidth).toBe("100%");
+      // The label, not the chip, is what gets cut off when it cannot fit.
+      const label = getComputedStyle(within(chip as HTMLElement).getByText("Productivity"));
+      expect(label.overflow).toBe("hidden");
+      expect(label.textOverflow).toBe("ellipsis");
+    } finally {
+      sheet.remove();
+    }
   });
 
   it.each([

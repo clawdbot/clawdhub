@@ -1,6 +1,7 @@
 /* @vitest-environment jsdom */
 
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
@@ -517,6 +518,35 @@ describe("plugin detail route", () => {
       expect(
         metadata.getByRole("link", { name: new RegExp(topic, "i") }).getAttribute("href"),
       ).toContain(topic);
+    }
+  });
+
+  it("keeps a long category label on one line in the metadata sidebar", () => {
+    loaderDataMock.detail.package = {
+      ...loaderDataMock.detail.package!,
+      categories: ["inbox-collaboration"],
+    };
+    const sheet = document.createElement("style");
+    sheet.textContent = readFileSync("src/routes/plugins/-plugin-catalog-detail.css", "utf8");
+    document.head.append(sheet);
+    try {
+      render(<DetailPage />);
+
+      const chip = within(screen.getByLabelText("Plugin metadata")).getByRole("link", {
+        name: "View Inbox & collaboration plugins",
+      });
+      // Half of the 248px sidebar is narrower than this label, so it needs the full row.
+      expect(chip.closest(".catalog-detail__fact")?.className).toContain(
+        "catalog-detail__fact--wide",
+      );
+      expect(getComputedStyle(chip).whiteSpace).toBe("nowrap");
+      expect(getComputedStyle(chip).maxWidth).toBe("100%");
+      // The label, not the chip, is what gets cut off when it cannot fit.
+      const label = getComputedStyle(within(chip).getByText("Inbox & collaboration"));
+      expect(label.overflow).toBe("hidden");
+      expect(label.textOverflow).toBe("ellipsis");
+    } finally {
+      sheet.remove();
     }
   });
 
