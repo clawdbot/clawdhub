@@ -328,7 +328,10 @@ test("seeded public plugin detail supports versions navigation", async ({
 }, testInfo) => {
   const name = "local-scanned-runtime-plugin";
   const response = await request.get(
-    new URL(`/api/v1/packages/${name}`, process.env.VITE_CONVEX_SITE_URL).toString(),
+    new URL(
+      `/api/v1/packages/${encodeURIComponent(`@local/${name}`)}`,
+      process.env.VITE_CONVEX_SITE_URL,
+    ).toString(),
   );
   expect(response.status()).toBe(200);
   const payload = await response.json();
