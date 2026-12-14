@@ -144,6 +144,7 @@ import type * as lib_httpUtils from "../lib/httpUtils.js";
 import type * as lib_indexCursor from "../lib/indexCursor.js";
 import type * as lib_initialPluginFamilyRead from "../lib/initialPluginFamilyRead.js";
 import type * as lib_installResolver from "../lib/installResolver.js";
+import type * as lib_installSource from "../lib/installSource.js";
 import type * as lib_lazyHttpAction from "../lib/lazyHttpAction.js";
 import type * as lib_leaderboardEntry from "../lib/leaderboardEntry.js";
 import type * as lib_leaderboards from "../lib/leaderboards.js";
@@ -553,6 +554,7 @@ declare const fullApi: ApiFromModules<{
   "lib/indexCursor": typeof lib_indexCursor;
   "lib/initialPluginFamilyRead": typeof lib_initialPluginFamilyRead;
   "lib/installResolver": typeof lib_installResolver;
+  "lib/installSource": typeof lib_installSource;
   "lib/lazyHttpAction": typeof lib_lazyHttpAction;
   "lib/leaderboardEntry": typeof lib_leaderboardEntry;
   "lib/leaderboards": typeof lib_leaderboards;

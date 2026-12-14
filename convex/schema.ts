@@ -15,6 +15,7 @@ import { EMBEDDING_DIMENSIONS } from "./lib/embeddings";
 import { endorAnalysisValidator } from "./lib/endorAnalysis";
 import { editorialSelection, featuredPublication } from "./lib/featuredSelections";
 import { storedFilesValidator } from "./lib/fileValidators";
+import { installSource } from "./lib/installSource";
 import {
   packageLeaderboardEntryValidator,
   skillLeaderboardEntryValidator,
@@ -4035,6 +4036,70 @@ const packageInstallMetricDedupes = defineTable({
   ])
   .index("by_day", ["dayStart"]);
 
+const packageInstallSourceMetricDedupes = defineTable({
+  source: installSource,
+  packageId: v.id("packages"),
+  identityKind: downloadMetricIdentityKind,
+  identityHash: v.string(),
+  dayStart: v.number(),
+  createdAt: v.number(),
+})
+  // Identity fields lead so one prefix answers "has this identity counted for the source today?".
+  .index("by_source_identity_day_package", [
+    "source",
+    "identityKind",
+    "identityHash",
+    "dayStart",
+    "packageId",
+  ])
+  .index("by_day", ["dayStart"]);
+
+// The aggregates below hold counts only: no identity kind, hash, user or IP.
+const installSourceHourlyStats = defineTable({
+  source: installSource,
+  dayStart: v.number(),
+  hourStart: v.number(),
+  identities: v.number(),
+  downloads: v.number(),
+  updatedAt: v.number(),
+})
+  .index("by_source_hour", ["source", "hourStart"])
+  .index("by_day", ["dayStart"]);
+
+const installSourceDailyStats = defineTable({
+  source: installSource,
+  dayStart: v.number(),
+  identities: v.number(),
+  downloads: v.number(),
+  updatedAt: v.number(),
+}).index("by_source_day", ["source", "dayStart"]);
+
+const installSourceTotals = defineTable({
+  source: installSource,
+  identities: v.number(),
+  downloads: v.number(),
+  updatedAt: v.number(),
+}).index("by_source", ["source"]);
+
+const packageInstallSourceDailyStats = defineTable({
+  source: installSource,
+  dayStart: v.number(),
+  packageId: v.id("packages"),
+  downloads: v.number(),
+  updatedAt: v.number(),
+}).index("by_source_day_package", ["source", "dayStart", "packageId"]);
+
+const packageInstallSourceTotals = defineTable({
+  source: installSource,
+  packageId: v.id("packages"),
+  // Stored so reports never hydrate package documents, which can be large.
+  packageName: v.string(),
+  downloads: v.number(),
+  updatedAt: v.number(),
+})
+  .index("by_source_package", ["source", "packageId"])
+  .index("by_source_downloads", ["source", "downloads"]);
+
 const installTelemetryDedupes = defineTable({
   userId: v.id("users"),
   skillId: v.id("skills"),
@@ -4396,6 +4461,12 @@ export default defineSchema({
   httpRateLimitKeysV2: httpRateLimitKeys,
   downloadMetricDedupes,
   packageInstallMetricDedupes,
+  packageInstallSourceMetricDedupes,
+  installSourceHourlyStats,
+  installSourceDailyStats,
+  installSourceTotals,
+  packageInstallSourceDailyStats,
+  packageInstallSourceTotals,
   installTelemetryDedupes,
   reservedSlugs,
   reservedHandles,
