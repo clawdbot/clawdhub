@@ -109,7 +109,13 @@ async function fixture(
         ].join("\n"),
         "package/BOOTSTRAP.md": marker,
         "package/workspace/file.md": marker,
-        ...(options.mappedScript ? { "package/template-scripts/brief.py": "print(1)" } : {}),
+        ...(options.mappedScript
+          ? {
+              "package/template-scripts/brief.py": "print(1)",
+              "package/template-scripts/example.png": new Uint8Array([137, 80, 78, 71, 0]),
+              "package/template-scripts/optional.py": "print(2)",
+            }
+          : {}),
         "package/workspace/system.md": marker,
         "package/skills/real/SKILL.md":
           "---\nname: Verified skill\ndescription: Real example\n---\n" + marker,
@@ -182,7 +188,7 @@ describe("public Template inventory HTTP view", () => {
       expect(response.status).toBe(200);
       const body = await response.json();
       expect(body.templateInventory ?? body.templateRelease).toBeTruthy();
-      expect.soft(body).not.toHaveProperty("templateScripts");
+      expect.soft(body.templateScripts).toEqual(["optional.py"]);
     }
   });
 

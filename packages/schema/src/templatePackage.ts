@@ -1,6 +1,7 @@
 import { isScalar, parseDocument, visit } from "yaml";
 import {
   validateTemplateBundledSources,
+  validateTemplateDirectory,
   selectTemplateBundledPluginManifest,
   type TemplatePackageFile,
 } from "./templateBundled.js";
@@ -389,7 +390,6 @@ export function validateTemplatePackageContents(input: {
         sources.includes(file.path) ||
         bundled.some((dir) => file.path.startsWith(dir)) ||
         file.path === manifestPath ||
-        (file.size ?? 0) > MAX_TEMPLATE_MANIFEST_BYTES ||
         file.text === undefined ||
         file.text.includes("\0")
       ) {
@@ -413,6 +413,22 @@ export function validateTemplatePackageContents(input: {
           "embedded_template_script",
           file.path,
           "Move this script to template-scripts/ before publishing.",
+        ),
+      );
+    }
+  }
+  if (scripts.length) {
+    try {
+      validateTemplateDirectory(
+        "template-scripts",
+        input.files.filter((file) => file.path.startsWith(prefix)),
+      );
+    } catch (error) {
+      issues.push(
+        issue(
+          "invalid_template_script",
+          prefix,
+          error instanceof Error ? error.message : "Invalid script directory.",
         ),
       );
     }

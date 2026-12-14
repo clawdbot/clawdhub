@@ -285,7 +285,7 @@ import { buildDeterministicPackageZip } from "./lib/skillZip";
 import { matchesStorageSha256 } from "./lib/storageDigests";
 import { readOptionalTextFile, readStorageText } from "./lib/storageText";
 import { classifyTemplateCategories } from "./lib/templateCategoryClassification";
-import { selectTemplateDetailRelease, templateScriptNames } from "./lib/templateDetailView";
+import { selectTemplateDetailRelease, templateScriptCandidates } from "./lib/templateDetailView";
 import {
   MAX_TEMPLATE_DISPLAY_ARCHIVE_BYTES,
   templateDisplayBindingValidator,
@@ -2561,7 +2561,7 @@ export const getPublicTemplateInventoryInternal = internalQuery({
         : null;
     return {
       projection,
-      ...templateScriptNames(release),
+      ...templateScriptCandidates(release),
       // For an unprojected release, the trusted publication summary and exact manifest
       // envelope are the evidence of supported grammar when bounded inflation cannot finish.
       legacyPreview: unpinnedPreview?.file

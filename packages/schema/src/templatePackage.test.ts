@@ -80,6 +80,23 @@ describe("validateTemplatePackageContents", () => {
     ).toBe(true);
   });
 
+  it("rejects an optional script folder larger than Add accepts", () => {
+    const text = "x".repeat(1024 * 1024);
+    const scripts = Array.from({ length: 21 }, (_, i) => ({
+      path: "template-scripts/scripts/" + i + ".py",
+      text,
+      size: text.length,
+    }));
+    const result = validateTemplatePackageContents({
+      packageName: packageJson().name,
+      version: "1.0.0",
+      packageJson: packageJson(),
+      publicSubmission: true,
+      files: [...files(), ...scripts],
+    });
+    expect(result.ok).toBe(false);
+  });
+
   it("keeps supporting files beside bundled skill scripts", () => {
     const skill = { ...manifest, skills: [{ path: "research" }] };
     const result = validateTemplatePackageContents({

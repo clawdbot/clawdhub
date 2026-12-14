@@ -30,14 +30,49 @@ export function selectTemplateBundledPluginManifest(paths: readonly string[]) {
   return selectPluginManifest({ family: "code-plugin", paths: [...paths] });
 }
 
+export function validateTemplateDirectory(
+  path: string,
+  selected: readonly TemplatePackageFile[],
+  totals = { bytes: 0, files: 0 },
+) {
+  const entries = new Map<string, string>();
+  for (const file of selected) {
+    const segments = file.path.slice(path.length + 1).split("/");
+    if (segments.length > MAX_DEPTH)
+      throw new Error(`Bundled dependency ${path} exceeds its directory depth limit.`);
+    for (let index = 1; index <= segments.length; index++) {
+      const entryPath = segments.slice(0, index).join("/");
+      const key = portablePathKey(entryPath);
+      const existing = entries.get(key);
+      if (existing !== undefined && existing !== entryPath)
+        throw new Error(`Bundled dependency ${path} has colliding directory paths.`);
+      entries.set(key, entryPath);
+    }
+    const size =
+      file.size ??
+      (file.text === undefined ? undefined : new TextEncoder().encode(file.text).byteLength);
+    if (size === undefined || !Number.isSafeInteger(size) || size < 0 || size > MAX_FILE_BYTES)
+      throw new Error(
+        `Bundled dependency file ${file.path} is missing its verified size or exceeds ${MAX_FILE_BYTES} bytes.`,
+      );
+    totals.bytes += size;
+    totals.files++;
+  }
+  if (
+    entries.size > MAX_ENTRIES ||
+    totals.files > MAX_ENTRIES ||
+    totals.bytes > MAX_DIRECTORY_BYTES
+  )
+    throw new Error("Bundled dependencies exceed their file count or total byte limit.");
+}
+
 /** Only artifact-selected metadata is interpreted; binary support files retain their verified size. */
 export function validateTemplateBundledSources(
   manifest: TemplateManifest,
   files: readonly TemplatePackageFile[],
 ) {
   const sources: Array<{ kind: "skill" | "plugin"; path: string; name?: string }> = [];
-  let totalBytes = 0;
-  let totalFiles = 0;
+  const totals = { bytes: 0, files: 0 };
   for (const collection of ["skills", "plugins"] as const) {
     for (const declaration of manifest[collection] ?? []) {
       if (!("path" in declaration)) continue;
@@ -51,35 +86,7 @@ export function validateTemplateBundledSources(
       );
       if (!selected.length || files.some((file) => file.path === path))
         throw new Error(`Bundled dependency ${path} must be a non-empty package directory.`);
-      const entries = new Map<string, string>();
-      for (const file of selected) {
-        const segments = file.path.slice(path.length + 1).split("/");
-        if (segments.length > MAX_DEPTH)
-          throw new Error(`Bundled dependency ${path} exceeds its directory depth limit.`);
-        for (let index = 1; index <= segments.length; index++) {
-          const entryPath = segments.slice(0, index).join("/");
-          const key = portablePathKey(entryPath);
-          const existing = entries.get(key);
-          if (existing !== undefined && existing !== entryPath)
-            throw new Error(`Bundled dependency ${path} has colliding directory paths.`);
-          entries.set(key, entryPath);
-        }
-        const size =
-          file.size ??
-          (file.text === undefined ? undefined : new TextEncoder().encode(file.text).byteLength);
-        if (size === undefined || !Number.isSafeInteger(size) || size < 0 || size > MAX_FILE_BYTES)
-          throw new Error(
-            `Bundled dependency file ${file.path} is missing its verified size or exceeds ${MAX_FILE_BYTES} bytes.`,
-          );
-        totalBytes += size;
-        totalFiles++;
-      }
-      if (
-        entries.size > MAX_ENTRIES ||
-        totalFiles > MAX_ENTRIES ||
-        totalBytes > MAX_DIRECTORY_BYTES
-      )
-        throw new Error("Bundled dependencies exceed their file count or total byte limit.");
+      validateTemplateDirectory(path, selected, totals);
       const relative = selected.map((file) => ({
         ...file,
         path: file.path.slice(path.length + 1),

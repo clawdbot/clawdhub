@@ -11,31 +11,47 @@ import type { PublicPublisher } from "./public";
 import { MAX_RAW_FILE_BYTES, readBoundedPackageBlob } from "./storageText";
 
 type Release = Doc<"packageReleases">;
-export function templateScriptNames(release: Release): { templateScripts?: string[] } {
-  const paths = release.files.flatMap(({ path, size }) =>
-    size <= 1024 * 1024 && path.startsWith("template-scripts/") && isSafeTemplatePackagePath(path)
-      ? [path.slice("template-scripts/".length)]
-      : [],
+type ScriptFile = Pick<Release["files"][number], "path" | "size" | "sha256" | "storageId">;
+const prefix = "template-scripts/";
+export function templateScriptCandidates(release: Release): { scriptCandidates?: ScriptFile[] } {
+  const files = release.files.filter(
+    (file) => file.path.startsWith(prefix) && isSafeTemplatePackagePath(file.path),
   );
-  return paths.length ? { templateScripts: paths } : {};
+  return files.length ? { scriptCandidates: files } : {};
 }
 
-export function separateScriptPaths(
-  paths: string[] | undefined,
+export async function separateScriptPaths(
+  ctx: ActionCtx,
+  candidates: ScriptFile[] | undefined,
   sources: string[],
   directories: string[],
 ) {
+  if (!candidates?.length) return {};
   const installed = new Set(sources.map(portablePathKey));
   const bundles = directories.map((dir) => portablePathKey(dir) + "/");
-  const scripts = paths?.filter((path) => {
-    const key = portablePathKey("template-scripts/" + path);
-    return !installed.has(key) && !bundles.some((dir) => key.startsWith(dir));
-  });
-  return scripts?.length ? { templateScripts: scripts } : {};
+  const scripts: string[] = [];
+  for (const file of candidates) {
+    const key = portablePathKey(file.path);
+    if (installed.has(key) || bundles.some((dir) => key.startsWith(dir))) continue;
+    const result = await readBoundedPackageBlob(ctx, file, 1024 * 1024);
+    if (result.status !== 200 || result.blob.size !== file.size) continue;
+    const bytes = new Uint8Array(await result.blob.arrayBuffer());
+    if (
+      !bytes.includes(0) &&
+      decodeUtf8Text(bytes) !== null &&
+      (await sha256Hex(bytes)) === file.sha256
+    )
+      scripts.push(file.path.slice(prefix.length));
+  }
+  return scripts.length ? { templateScripts: scripts } : {};
 }
 
-async function visibleScripts(release: TemplateDetailRelease, contents: string | null) {
-  if (!release.templateScripts || !contents || !release.manifestPath) return {};
+async function visibleScripts(
+  ctx: ActionCtx,
+  release: TemplateDetailRelease,
+  contents: string | null,
+) {
+  if (!release.scriptCandidates || !contents || !release.manifestPath) return {};
   const { parseTemplateMarkdownDocument, validateTemplateManifest } =
     await import("clawhub-schema");
   const parsed = parseTemplateMarkdownDocument(contents, release.manifestPath);
@@ -44,7 +60,8 @@ async function visibleScripts(release: TemplateDetailRelease, contents: string |
   if (!result.ok) return {};
   const { workspace, skills, plugins } = result.manifest;
   return separateScriptPaths(
-    release.templateScripts,
+    ctx,
+    release.scriptCandidates,
     [
       release.manifestPath,
       ...Object.values(workspace?.bootstrapFiles ?? {}).map((file) => file.source),
@@ -56,7 +73,7 @@ async function visibleScripts(release: TemplateDetailRelease, contents: string |
 
 type TemplateDetailRelease = {
   manifestPath?: string;
-  templateScripts?: string[];
+  scriptCandidates?: ScriptFile[];
   version: string;
   llmAnalysis: NonNullable<Release["llmAnalysis"]> | null;
   file: Pick<Release["files"][number], "size" | "sha256" | "storageId"> | null;
@@ -118,7 +135,7 @@ export function selectTemplateDetailRelease(
   const entry = release.files.find((file) => file.path === path);
   return {
     version: release.version,
-    ...templateScriptNames(release),
+    ...templateScriptCandidates(release),
     manifestPath: path,
     llmAnalysis: release.llmAnalysis ?? null,
     file: entry ? { size: entry.size, sha256: entry.sha256, storageId: entry.storageId } : null,
@@ -154,7 +171,7 @@ export async function templateDetailViewResponse(
   return json(
     {
       ...metadata,
-      ...(await visibleScripts(release, contents)),
+      ...(await visibleScripts(ctx, release, contents)),
       templateRelease: { version: release.version, contents, llmAnalysis: release.llmAnalysis },
     },
     200,

@@ -77,13 +77,14 @@ export async function templateInventoryViewResponse(
   });
   const payload = {
     ...metadata,
-    ...separateScriptPaths(
-      selected.templateScripts,
+    ...(await separateScriptPaths(
+      ctx,
+      selected.scriptCandidates,
       [data.manifestPath, ...data.contents.instructions.map((file) => file.source)],
       [...data.contents.skills, ...data.contents.integrations].flatMap((row) =>
         "path" in row ? [row.path] : [],
       ),
-    ),
+    )),
     templateInventory: {
       schemaVersion: 1,
       packageName: pkg.name,
