@@ -167,7 +167,14 @@ export function templateBundledMetadataPaths(
   ];
 }
 
-export function isTemplateSupportFile(path: string) {
+const scriptPath =
+  /\.(?:[cm]?[jt]sx?|sh|bash|zsh|fish|ksh|csh|tcsh|awk|tcl|applescript|groovy|psm1|ps1|bat|cmd|pyw?|rb|pl|php|lua|swift|r|vbs)$/i;
+
+export function hasTemplateScriptMarker(path: string, shebang: boolean) {
+  return shebang || scriptPath.test(path);
+}
+
+function isTemplateSupportFile(path: string) {
   return (
     /\.(?:mdx?|rst|txt|csv|json|ya?ml|toml|svg|xml|html|css)$/i.test(path) ||
     /(?:^|\/)(?:readme|license|notice|changelog)$/i.test(path)
@@ -406,10 +413,11 @@ export function validateTemplatePackageContents(input: {
   }
 
   const scripts: TemplatePackageTextFile[] = [];
-  const scriptPath =
-    /\.(?:[cm]?[jt]sx?|sh|bash|zsh|fish|ksh|csh|tcsh|awk|tcl|applescript|groovy|psm1|ps1|bat|cmd|pyw?|rb|pl|php|lua|swift|r|vbs)$/i;
   for (const file of input.publicSubmission ? input.files : []) {
-    const script = scriptPath.test(file.path) || file.shebang || file.text?.startsWith("#!");
+    const script = hasTemplateScriptMarker(
+      file.path,
+      Boolean(file.shebang || file.text?.startsWith("#!")),
+    );
     const executableScript = (path: string) =>
       file.executable &&
       file.text !== undefined &&
@@ -417,12 +425,19 @@ export function validateTemplatePackageContents(input: {
       !isTemplateSupportFile(path);
     const key = portablePathKey(file.path);
     if (key === "template-scripts" || key.startsWith(scriptPrefix)) {
-      if (!scriptDestination(file.path) || file.text === undefined || file.text.includes("\0")) {
+      if (
+        !script ||
+        !scriptDestination(file.path) ||
+        file.text === undefined ||
+        file.text.includes("\0")
+      ) {
         issues.push(
           issue(
             "invalid_template_script",
             file.path,
-            "Use a separate text file for each optional script.",
+            script
+              ? "Use a separate text file for each optional script."
+              : "Keep the script extension or start the file with an interpreter line (#!).",
           ),
         );
       }

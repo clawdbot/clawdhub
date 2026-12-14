@@ -76,6 +76,16 @@ describe("validateTemplatePackageContents", () => {
         files: [...files(), { path: "template-scripts", text: "not a directory" }],
       }).ok,
     ).toBe(false);
+    const renamed = { path: "template-scripts/tools/run", text: "print(1)" };
+    expect(validateTemplatePackageContents({ ...input, files: [...files(), renamed] }).ok).toBe(
+      false,
+    );
+    expect(
+      validateTemplatePackageContents({
+        ...input,
+        files: [...files(), { ...renamed, text: "#!/bin/sh\necho hello" }],
+      }).ok,
+    ).toBe(true);
     const embedded = files().map((file) => ({
       ...file,
       text: file.text.replace('"path":"reference.md"', '"path":"check.sh"'),

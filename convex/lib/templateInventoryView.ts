@@ -33,8 +33,9 @@ export async function templateInventoryViewResponse(
   if (!binding) return text("Template inventory unavailable", 422, headers);
   if (selected.projection === "invalid")
     return text("Template inventory integrity mismatch", 422, headers);
+  let data = selected.projection;
   const scriptResponse = async () => {
-    const paths = await templateScriptPaths(ctx, selected.scripts, headers);
+    const paths = await templateScriptPaths(ctx, selected.scripts, headers, data?.contents.skills);
     if (paths instanceof Response) return paths;
     return json({ version: release.version, templateScripts: paths }, 200, headers);
   };
@@ -51,7 +52,6 @@ export async function templateInventoryViewResponse(
     if (allowMetadata) return json(metadata, 200, headers);
     return text("Template inventory too large", 413, headers);
   }
-  let data = selected.projection;
   if (!data) {
     // Read-only compatibility for old and unsupported releases. Never populate a row from a GET.
     const { readVerifiedTemplateDisplayArchive } = await import("./templateDisplayArchive");

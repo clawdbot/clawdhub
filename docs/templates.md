@@ -176,6 +176,10 @@ example, use `template-scripts/scripts/brief.py` or
 `template-scripts/skills/research/scripts/search.py`. Leave these files out of
 `workspace.files` and the bundled skill folders. Older clients ignore them.
 
+Keep the script extension in the destination name, such as `brief.py`.
+For a name without an extension, start the file with an interpreter line
+such as `#!/bin/sh`. This lets OpenClaw recognize the script after import.
+
 Open **Optional scripts** to read the code. Adding the agent leaves the
 scripts out. In versions that support optional scripts, open **Settings → Agents** in OpenClaw, choose
 the agent and open **Files**. Review each script before turning it on.

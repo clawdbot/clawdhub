@@ -24,6 +24,7 @@ async function fixture(
   options: {
     mappedScript?: boolean;
     ignoredAsset?: boolean;
+    skillCollision?: boolean;
     largeManifest?: boolean;
     declaredName?: string;
     schemaVersion?: number;
@@ -122,6 +123,15 @@ async function fixture(
         ...(options.mappedScript
           ? {
               "package/template-scripts/brief.py": "print(1)",
+              ...(!options.skillCollision
+                ? { "package/template-scripts/unmarked": "not a script" }
+                : {}),
+              ...(options.skillCollision
+                ? {
+                    "package/skills/real/brief.py": "print(1)",
+                    "package/template-scripts/skills/cite/brief.py": "print(2)",
+                  }
+                : {}),
               "package/template-scripts/README.md": "Read me",
               "package/template-scripts/example.png": new Uint8Array([137, 80, 78, 71, 0]),
               "package/template-scripts/.notes/brief.py": "print(3)",
@@ -130,7 +140,10 @@ async function fixture(
           : {}),
         "package/workspace/system.md": marker,
         "package/skills/real/SKILL.md":
-          "---\nname: Verified skill\ndescription: Real example\n---\n" + marker,
+          "---\nname: " +
+          (options.skillCollision ? "cite" : "Verified skill") +
+          "\ndescription: Real example\n---\n" +
+          marker,
       });
       // Stored (uncompressed) gzip blocks cross the compressed-size cap deterministically.
       const pack = capacity === "archive" ? gzipSync(gunzipSync(packed), { level: 0 }) : packed;
@@ -212,6 +225,11 @@ describe("public Template inventory HTTP view", () => {
 
   it("excludes hidden paths, installed files and binary assets from legacy script previews", async () => {
     const { t } = await fixture({ mappedScript: true });
+    expect((await (await t.fetch(scripts)).json()).templateScripts).toEqual(["optional.py"]);
+  });
+
+  it("omits a different script at an installed skill destination", async () => {
+    const { t } = await fixture({ mappedScript: true, skillCollision: true });
     expect((await (await t.fetch(scripts)).json()).templateScripts).toEqual(["optional.py"]);
   });
 
