@@ -114,7 +114,7 @@ test("admin sees recorded zeros before any labelled install", async ({ page }) =
   await openDownloads(page);
   const section = page.getByRole("region", { name: "Install sources" });
   await expect(
-    section.getByText("No plugin installs with a source have been recorded yet."),
+    section.getByText("No plugin downloads with a source have been recorded yet."),
   ).toBeVisible();
   await expect(
     section.getByRole("heading", { name: "Welcome chat · lifetime" }).locator("+ p"),

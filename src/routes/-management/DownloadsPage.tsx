@@ -277,10 +277,10 @@ export function DownloadsPage() {
         {summary?.counterLagNote ? <p>{summary.counterLagNote}</p> : null}
         {summary?.consistencyNote ? <p>{summary.consistencyNote}</p> : null}
         <p>
-          Install sources count each new setup about once per source per UTC day, so a setup that
-          installs three plugins from the welcome chat counts once there that day, and once for each
-          plugin in the breakdown. Counts are anonymous, and installs made with telemetry disabled
-          are not included.
+          Install sources count a signed-in user or a signed-out IP address once per source per UTC
+          day. Downloading three different plugins from the welcome chat on one day counts as one
+          downloader and three plugin downloads. The report shows only totals; downloads made with
+          telemetry disabled are not included.
         </p>
       </section>
     </div>

@@ -541,8 +541,8 @@ describe("install sources section", () => {
     expect(within(section()).queryByText("@proof/plugin-5")).toBeNull();
     fireEvent.click(within(section()).getByRole("button", { name: "Show top 7 plugins" }));
     expect(within(section()).getByText("@proof/plugin-6")).toBeTruthy();
-    expect(screen.getByText(/about once per source per UTC day/)).toBeTruthy();
-    expect(screen.getByText(/installs made with telemetry disabled are not included/)).toBeTruthy();
+    expect(screen.getByText(/signed-out IP address once per source per UTC day/)).toBeTruthy();
+    expect(screen.getByText(/telemetry disabled are not included/)).toBeTruthy();
   });
 
   it("asks for the current UTC hour and reads again after a manual refresh", async () => {
@@ -568,7 +568,7 @@ describe("install sources section", () => {
     render(<DownloadsPage />);
     expect(
       await within(await screen.findByRole("region", { name: "Install sources" })).findByText(
-        "No plugin installs with a source have been recorded yet.",
+        "No plugin downloads with a source have been recorded yet.",
       ),
     ).toBeTruthy();
     expect(within(section()).getAllByText("0")).toHaveLength(10);

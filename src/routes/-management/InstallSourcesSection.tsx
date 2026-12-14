@@ -155,7 +155,8 @@ export function InstallSourcesSection({ reloadKey }: { reloadKey: number }) {
           Install sources
         </h2>
         <p className="text-muted-foreground">
-          Plugin installs by the OpenClaw surface where they started.
+          Plugin downloads by the OpenClaw surface where an install started. A download does not
+          confirm that installation finished.
         </p>
       </div>
       {readFailed ? (
@@ -180,7 +181,7 @@ export function InstallSourcesSection({ reloadKey }: { reloadKey: number }) {
       {summary?.countingPaused ? (
         <Card>
           <p>
-            Install source counting is paused. New installs may not be recorded; totals can contain
+            Install source counting is paused. New downloads may not be recorded; totals can contain
             gaps.
           </p>
         </Card>
@@ -193,8 +194,8 @@ export function InstallSourcesSection({ reloadKey }: { reloadKey: number }) {
             {count(welcome?.identitiesLast24h)}
           </p>
           <p className="text-sm text-muted-foreground">
-            Setups that started a plugin install in the welcome chat during the current UTC hour or
-            the previous 23 hours.
+            Welcome-chat downloaders first counted for that UTC day in the current hour or the
+            previous 23 hours.
           </p>
         </Card>
         <Card>
@@ -203,12 +204,16 @@ export function InstallSourcesSection({ reloadKey }: { reloadKey: number }) {
             {count(welcome?.identitiesAllTime)}
           </p>
           <p className="text-sm text-muted-foreground">
-            Durable totals since install source counting began.
+            Sum of daily welcome-chat downloaders since counting began. A downloader can count again
+            on another day.
           </p>
         </Card>
       </div>
       <Card>
         <h3 className="text-base font-semibold">All sources</h3>
+        <p className="text-sm text-muted-foreground">
+          Downloaders, counted once per source per UTC day.
+        </p>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[320px] border-collapse text-left text-sm">
             <thead className="text-muted-foreground">
@@ -249,10 +254,10 @@ export function InstallSourcesSection({ reloadKey }: { reloadKey: number }) {
       <Card>
         <h3 className="text-base font-semibold">Plugins by source</h3>
         <p className="text-sm text-muted-foreground">
-          Lifetime installs per plugin, most installed first.
+          Lifetime attributed downloads per plugin, most downloaded first.
         </p>
         {summary && plugins.length === 0 ? (
-          <p role="status">No plugin installs with a source have been recorded yet.</p>
+          <p role="status">No plugin downloads with a source have been recorded yet.</p>
         ) : null}
         {plugins.length > 0 ? (
           <div className="overflow-x-auto">
@@ -320,7 +325,7 @@ export function InstallSourcesSection({ reloadKey }: { reloadKey: number }) {
         ) : null}
         {packagesTruncated ? (
           <p className="text-sm text-muted-foreground">
-            Some sources list only their most installed plugins. A plugin outside such a list shows
+            Some sources list only their most downloaded plugins. A plugin outside such a list shows
             — for that source and its total is a minimum, marked +. Plugins below every source’s
             list are not shown, so this ranking may be incomplete.
           </p>
