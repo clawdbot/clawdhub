@@ -113,7 +113,9 @@ export function PluginCatalogRail({
       ) : null}
       <WorkflowPublicationFact version={release?.version} publication={release?.publication} />
       {categories.length ? (
-        <CatalogDetailFact label="Categories">
+        // Full row like Topics: half of the 248px sidebar is narrower than labels such as
+        // "Documents & files", which used to wrap inside their fixed-height chip.
+        <CatalogDetailFact label="Categories" wide>
           <span className="plugin-catalog-chips" aria-label="Categories">
             {categories.map((category) => (
               <a

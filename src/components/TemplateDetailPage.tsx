@@ -254,7 +254,7 @@ export function TemplateDetailPage({
                 publication={pkg.latestVersionPublication}
               />
               {categories.length > 0 && (
-                <CatalogDetailFact label="Categories">
+                <CatalogDetailFact label="Categories" wide>
                   {categories.map((category) => (
                     <span key={category} className="template-catalog-category">
                       {category}
