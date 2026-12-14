@@ -47,6 +47,13 @@ Choose `full`, `backend`, or `frontend`:
   SHA, then run HTTP and UI smoke checks. The workflow does not call
   `vercel deploy`.
 
+Leave `active_rollout_deploy_confirm` empty for ordinary releases. The shared
+production queue waits for skills.sh sync cleanup. An enabled skills.sh rollout
+alone does not require maintenance; verify its mode and capabilities stay unchanged.
+If GitHub Skill Sync is active or the operator requests a rollout pause, use
+`backend` with `-f active_rollout_deploy_confirm=pause-and-restore-active-rollouts`
+and check restoration before smoke. See `specs/deploy.md`.
+
 Set `allow_deleting_large_indexes=true` only after reviewing the Convex index
 deletion and explicitly accepting it.
 
