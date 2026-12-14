@@ -257,7 +257,7 @@ export function TemplateDetailPage({
                 <CatalogDetailFact label="Categories" wide>
                   {categories.map((category) => (
                     <span key={category} className="template-catalog-category">
-                      {category}
+                      <span>{category}</span>
                     </span>
                   ))}
                 </CatalogDetailFact>

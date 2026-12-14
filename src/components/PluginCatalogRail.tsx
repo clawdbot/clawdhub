@@ -123,7 +123,7 @@ export function PluginCatalogRail({
                 href={buildPluginCategoryBrowseHref(category)}
                 aria-label={`View ${category.label} plugins`}
               >
-                {category.label}
+                <span>{category.label}</span>
               </a>
             ))}
           </span>
@@ -143,7 +143,7 @@ export function PluginCatalogRail({
                 href={buildPluginTopicBrowseHref(topic)}
                 aria-label={`View plugins tagged ${formatCatalogTopicLabel(topic)}`}
               >
-                {formatCatalogTopicLabel(topic)}
+                <span>{formatCatalogTopicLabel(topic)}</span>
               </a>
             ))}
             {onEditTopics ? (

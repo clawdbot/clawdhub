@@ -539,11 +539,12 @@ describe("plugin detail route", () => {
       expect(chip.closest(".catalog-detail__fact")?.className).toContain(
         "catalog-detail__fact--wide",
       );
-      const style = getComputedStyle(chip);
-      expect(style.whiteSpace).toBe("nowrap");
-      expect(style.overflow).toBe("hidden");
-      expect(style.textOverflow).toBe("ellipsis");
-      expect(style.maxWidth).toBe("100%");
+      expect(getComputedStyle(chip).whiteSpace).toBe("nowrap");
+      expect(getComputedStyle(chip).maxWidth).toBe("100%");
+      // The label, not the chip, is what gets cut off when it cannot fit.
+      const label = getComputedStyle(within(chip).getByText("Inbox & collaboration"));
+      expect(label.overflow).toBe("hidden");
+      expect(label.textOverflow).toBe("ellipsis");
     } finally {
       sheet.remove();
     }

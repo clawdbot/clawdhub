@@ -26,20 +26,28 @@
 .template-catalog-detail .catalog-detail__publisher a:hover {
   text-decoration: underline;
 }
-/* One line tall: the label never wraps, and one wider than the sidebar ends in an
-   ellipsis instead of spilling out of the chip. */
 .template-catalog-category {
-  display: block;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
   max-width: 100%;
-  overflow: hidden;
   padding: 0 10px;
   height: 26px;
   border-radius: calc(8px * var(--detail-radius-scale));
   background: var(--detail-tone);
   font-size: 12.5px;
-  line-height: 26px;
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* A chip is one line tall, so its label must never wrap. A flex container cannot
+   show an ellipsis for its own text, so the label is its own element: one wider
+   than the sidebar is cut off there instead of spilling out of the chip. The
+   padding, cancelled by the margin, keeps that clip edge off the last letter. */
+.template-catalog-category > span {
+  min-width: 0;
+  margin-inline: -1px;
+  overflow: hidden;
+  padding-inline: 1px;
+  text-overflow: ellipsis;
 }
 .template-catalog-detail .template-catalog-panel {
   display: grid;
