@@ -44,7 +44,8 @@ OpenClaw labels the package download of a plugin install with the surface where 
 started: `installSource=openclaw-control-ui | openclaw-chat | openclaw-cli | openclaw-welcome`.
 The label is analytics attribution only. It is not authorization, grants no access, and changes
 no response. A missing or unrecognized value is ignored, the same as an unrecognized
-`searchSource`, so OpenClaw and ClawHub can ship in either order.
+`searchSource`, so OpenClaw and ClawHub can ship in either order. Count only code and bundle
+plugins downloaded through the package download routes, never Templates or npm mirror requests.
 
 Source counts are a separate measurement, not a breakdown of the existing counters. The label
 never reaches `recordDownloadMetricInternal` or `recordPackageInstallInternal`: a labelled and an

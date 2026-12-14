@@ -1,3 +1,4 @@
+import type { PackageFamily } from "clawhub-schema";
 import { v, type Infer } from "convex/values";
 
 const INSTALL_SOURCES = [
@@ -17,7 +18,11 @@ export type InstallSource = Infer<typeof installSource>;
 export const installSources: readonly InstallSource[] = INSTALL_SOURCES;
 
 /** The label is analytics attribution only: missing or unknown values are ignored. */
-export function parseInstallSource(request: Request): InstallSource | undefined {
+export function parseInstallSource(
+  request: Request,
+  family: PackageFamily,
+): InstallSource | undefined {
+  if (family !== "code-plugin" && family !== "bundle-plugin") return undefined;
   const value = new URL(request.url).searchParams.get("installSource");
   return INSTALL_SOURCES.find((source) => source === value);
 }

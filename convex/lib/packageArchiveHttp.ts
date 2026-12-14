@@ -13,10 +13,10 @@ import { getPackageDownloadSecurityBlock } from "./packageSecurity";
 export async function recordInstallSourceMetric(
   ctx: Pick<ActionCtx, "runMutation">,
   request: Request,
-  pkg: { _id: Id<"packages">; name: string },
+  pkg: Pick<PublicPackageDocLike, "_id" | "name" | "family">,
   viewerUserId: Id<"users"> | null,
 ) {
-  const source = parseInstallSource(request);
+  const source = parseInstallSource(request, pkg.family);
   if (!source || areDownloadMetricsPaused()) return;
   try {
     const identity = getDownloadIdentity(request, viewerUserId ? String(viewerUserId) : null);
@@ -86,7 +86,7 @@ export async function streamClawPackRelease(
   } catch {
     // Best-effort metric path; never fail package downloads.
   }
-  await recordInstallSourceMetric(ctx, request, pkg, viewerUserId);
+  if (statKind === "download") await recordInstallSourceMetric(ctx, request, pkg, viewerUserId);
   const headers: Record<string, string> = {
     "Content-Type": "application/octet-stream",
     "Content-Disposition": contentDispositionAttachment(

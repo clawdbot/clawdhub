@@ -4071,7 +4071,7 @@ export async function packagesGetRouterV1Handler(ctx: ActionCtx, request: Reques
         request.url,
       );
       url.searchParams.set("version", release.version);
-      const installSource = parseInstallSource(request);
+      const installSource = parseInstallSource(request, publicPackage!.family);
       if (installSource) url.searchParams.set("installSource", installSource);
       return new Response(null, {
         status: 307,

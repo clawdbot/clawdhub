@@ -1287,7 +1287,9 @@ Query params:
 - `installSource` (optional): analytics attribution for where an OpenClaw plugin install started.
   Recognized values are `openclaw-control-ui`, `openclaw-chat`, `openclaw-cli`, and
   `openclaw-welcome`. A missing or unrecognized value is ignored and the download is served
-  unchanged. The value grants no access. See [Telemetry](/telemetry#install-source-labels).
+  unchanged. Only plugin downloads on the two package download routes are attributed; Template
+  downloads and npm mirror requests do not contribute. The value grants no access. See
+  [Telemetry](/telemetry#install-source-labels).
 
 Notes:
 
