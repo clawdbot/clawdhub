@@ -24,7 +24,8 @@ import {
   TEMPLATE_DEPENDENCY_INVENTORY_MAX_BYTES,
 } from "./templates.js";
 
-export { isTemplateDirectoryFile, MAX_TEMPLATE_DIRECTORY_ENTRIES };
+export { MAX_TEMPLATE_DIRECTORY_ENTRIES };
+export { templateDirectoryMember } from "./templatePaths.js";
 export type TemplatePackageTextFile = TemplatePackageFile & {
   shebang?: boolean;
   executable?: boolean;
@@ -191,6 +192,15 @@ export function validateTemplateScriptDirectory(
 ) {
   if (directories.some((path) => !isSafeTemplatePackagePath(path))) {
     throw new Error("Use folder names that work on all supported systems for optional scripts.");
+  }
+  if (
+    directories.length &&
+    findTemplatePackagePathHierarchyCollision(
+      files.map((file) => file.path),
+      directories.map((path) => path + "/"),
+    )
+  ) {
+    throw new Error("An optional script cannot also be a folder.");
   }
   validateTemplateDirectory("template-scripts", [
     ...files,
@@ -430,19 +440,16 @@ export function validateTemplatePackageContents(input: {
 
   const scripts: TemplatePackageTextFile[] = [];
   for (const file of input.publicSubmission ? input.files : []) {
+    const executable = file.executable && file.text !== undefined && !file.text.includes("\0");
     const script = hasTemplateScriptMarker(
       file.path,
       Boolean(file.shebang || file.text?.startsWith("#!")),
+      executable,
     );
-    const executableScript = (path: string) =>
-      file.executable &&
-      file.text !== undefined &&
-      !file.text.includes("\0") &&
-      !isTemplateSupportFile(path);
     const key = portablePathKey(file.path);
-    if (key === "template-scripts" || key.startsWith(scriptPrefix)) {
+    if (key === "template-scripts" || isTemplateDirectoryFile(key, scriptPrefix)) {
       if (
-        (!script && !executableScript(file.path)) ||
+        !script ||
         !scriptDestination(file.path) ||
         file.text === undefined ||
         file.text.includes("\0")
@@ -461,14 +468,11 @@ export function validateTemplatePackageContents(input: {
     } else if (
       (script && sources.includes(file.path)) ||
       (validated.manifest.workspace?.files ?? []).some(
-        (row) =>
-          row.source === file.path && (scriptPath.test(row.path) || executableScript(row.path)),
+        (row) => row.source === file.path && hasTemplateScriptMarker(row.path, false, executable),
       ) ||
       skills.some(
         (dir) =>
-          isTemplateDirectoryFile(file.path, dir) &&
-          file.path !== dir + "SKILL.md" &&
-          (script || executableScript(file.path)),
+          isTemplateDirectoryFile(file.path, dir) && file.path !== dir + "SKILL.md" && script,
       )
     ) {
       issues.push(

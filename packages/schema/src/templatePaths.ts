@@ -38,13 +38,18 @@ export function isSafeTemplatePackagePath(value: string): boolean {
   return hasPortablePathSegments(normalized);
 }
 
+export function templateDirectoryMember(path: string, prefix: string) {
+  if (!path.startsWith(prefix)) return undefined;
+  const relative = path.slice(prefix.length);
+  const ignored = portablePathKey(relative)
+    .split("/")
+    .findIndex((part) => part === ".git" || part === "node_modules");
+  if (ignored < 0) return path;
+  return ignored ? prefix + relative.split("/").slice(0, ignored).join("/") : undefined;
+}
+
 export function isTemplateDirectoryFile(path: string, prefix: string) {
-  return (
-    path.startsWith(prefix) &&
-    !portablePathKey(path.slice(prefix.length))
-      .split("/")
-      .some((part) => part === ".git" || part === "node_modules")
-  );
+  return templateDirectoryMember(path, prefix) === path;
 }
 
 export function isTemplateScriptDestination(path: string, targets: Set<string>) {
@@ -63,9 +68,10 @@ export function isTemplateScriptDestination(path: string, targets: Set<string>) 
 
 export function findTemplatePackagePathHierarchyCollision(
   paths: readonly string[],
+  descendants: readonly string[] = paths,
 ): { ancestor: string; descendant: string } | null {
   const pathByKey = new Map(paths.map((path) => [portablePathKey(path), path]));
-  for (const descendant of paths) {
+  for (const descendant of descendants) {
     const segments = portablePathKey(descendant).split("/");
     for (let length = 1; length < segments.length; length += 1) {
       const ancestor = pathByKey.get(segments.slice(0, length).join("/"));

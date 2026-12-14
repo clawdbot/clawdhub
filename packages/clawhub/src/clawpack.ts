@@ -1,7 +1,7 @@
 import { Gunzip } from "fflate";
 import {
   findTemplatePackagePathHierarchyCollision,
-  isTemplateDirectoryFile,
+  templateDirectoryMember,
   MAX_TEMPLATE_DIRECTORY_ENTRIES,
 } from "./schema/templatePackage.js";
 
@@ -159,16 +159,14 @@ function parseTarEntries(bytes: Uint8Array, scriptDirectories: Set<string>): Cla
           : {}),
         bytes: bytes.subarray(payloadOffset, payloadEnd),
       });
-    } else if (typeflag === "5") {
-      const dir = path.replace(/\/$/, "");
-      if (
-        scriptDirectories.size <= MAX_TEMPLATE_DIRECTORY_ENTRIES &&
-        isTemplateDirectoryFile(dir, "package/template-scripts/")
-      ) {
-        scriptDirectories.add(dir.slice("package/".length));
-      }
-    } else {
+    } else if (typeflag !== "5") {
       throw new Error("ClawPack may only contain regular files and directories");
+    }
+    if (scriptDirectories.size <= MAX_TEMPLATE_DIRECTORY_ENTRIES) {
+      const member = templateDirectoryMember(path.replace(/\/$/, ""), "package/template-scripts/");
+      if (member && (typeflag === "5" || member !== path)) {
+        scriptDirectories.add(member.slice("package/".length));
+      }
     }
 
     offset = nextTarOffset(payloadOffset, size);

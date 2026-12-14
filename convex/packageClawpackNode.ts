@@ -7,7 +7,7 @@ import {
   templateScriptLayout,
   validateTemplateScriptDirectory,
 } from "clawhub-schema";
-import { templateSkillFileLookup } from "clawhub-schema/templatePaths";
+import { isTemplateDirectoryFile, templateSkillFileLookup } from "clawhub-schema/templatePaths";
 import { decodeUtf8Text } from "clawhub-schema/textFiles";
 import { ConvexError, v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
@@ -166,10 +166,11 @@ export const readTemplateScriptsInternal = internalAction({
         [...entries.keys()],
         checked.bundledSources.filter((item) => item.kind === "skill"),
       );
-      if (files.some((file) => !entries.has(file.path))) return null;
       try {
         validateTemplateScriptDirectory(
-          files.map(({ path }) => ({ path, size: entries.get(path)?.bytes.length })),
+          pack.entries
+            .filter(({ path }) => isTemplateDirectoryFile(path, "template-scripts/"))
+            .map((entry) => ({ path: entry.path, size: entry.bytes.length })),
           pack.scriptDirectories,
         );
       } catch {

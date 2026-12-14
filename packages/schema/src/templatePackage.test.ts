@@ -97,9 +97,29 @@ describe("validateTemplatePackageContents", () => {
       text: file.text.replace('"path":"reference.md"', '"path":"check.sh"'),
     }));
     expect(validateTemplatePackageContents({ ...input, files: embedded }).ok).toBe(false);
+    const mapped = embedded.map(({ path, text }) => ({
+      path: path.replace("workspace/reference.md", "template-scripts/.git/note.md"),
+      text: text.replace("workspace/reference.md", "template-scripts/.git/note.md"),
+    }));
+    expect(validateTemplatePackageContents({ ...input, files: mapped }).ok).toBe(false);
     expect(
       validateTemplatePackageContents({ ...input, publicSubmission: false, files: embedded }).ok,
     ).toBe(true);
+  });
+
+  it("rejects an executable helper used as public instructions", () => {
+    const workspace = { bootstrapFiles: { "AGENTS.md": { source: "helper" } } };
+    const result = validateTemplatePackageContents({
+      packageName: packageJson().name,
+      version: "1.0.0",
+      packageJson: packageJson(),
+      publicSubmission: true,
+      files: [
+        ...files(`---\n${JSON.stringify({ ...manifest, workspace })}\n---\n`),
+        { path: "helper", text: "echo hello", executable: true },
+      ],
+    });
+    expect(result).toMatchObject({ ok: false, issues: [{ code: "embedded_template_script" }] });
   });
 
   it("rejects an optional script folder larger than Add accepts", () => {

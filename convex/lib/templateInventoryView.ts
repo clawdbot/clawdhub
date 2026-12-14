@@ -42,7 +42,6 @@ export async function templateInventoryViewResponse(
     if (!paths) return text("Template inventory integrity mismatch", 422, headers);
     return json({ version: release.version, templateScripts: paths }, 200, headers);
   }
-  let data = selected.projection;
   const metadata = {
     ...toPackageMetadataResponse(pkg, owner, tags),
     ...(selected.hasTemplateScriptCandidates ? { hasTemplateScriptCandidates: true } : {}),
@@ -56,6 +55,7 @@ export async function templateInventoryViewResponse(
     if (allowMetadata) return json(metadata, 200, headers);
     return text("Template inventory too large", 413, headers);
   }
+  let data = selected.projection;
   if (!data) {
     // Read-only compatibility for old and unsupported releases. Never populate a row from a GET.
     const { readVerifiedTemplateDisplayArchive } = await import("./templateDisplayArchive");
@@ -71,8 +71,9 @@ export async function templateInventoryViewResponse(
       // possible only after verifying the archive digests, envelope and release identity.
       if (recognizeLegacy && parsed.retiredV1)
         return json({ ...metadata, templateDisplayOnly: true }, 200, headers);
-      if (parsed.status === 413) return capacityResponse();
-      return text(parsed.message, parsed.status, headers);
+      return parsed.status === 413
+        ? capacityResponse()
+        : text(parsed.message, parsed.status, headers);
     }
     data = parsed.data;
   }

@@ -120,26 +120,9 @@ export async function templateDetailViewResponse(
   const metadata = toPackageMetadataResponse(pkg, owner, selection.tags);
   const { release } = selection;
   if (!release) return json(metadata, 200, headers);
-  const contents = await readTemplateContents(ctx, release.file, headers);
-  if (contents instanceof Response) return contents;
-  return json(
-    {
-      ...metadata,
-      ...(release.hasTemplateScriptCandidates ? { hasTemplateScriptCandidates: true } : {}),
-      templateRelease: { version: release.version, contents, llmAnalysis: release.llmAnalysis },
-    },
-    200,
-    headers,
-  );
-}
-
-async function readTemplateContents(
-  ctx: ActionCtx,
-  file: TemplateDetailRelease["file"],
-  headers: HeadersInit,
-) {
   let contents: string | null = null;
-  if (file) {
+  if (release.file) {
+    const file = release.file;
     const result = await readBoundedPackageBlob(ctx, file, MAX_RAW_FILE_BYTES);
     if (result.status === 413) return text(result.message, result.status, headers);
     if (result.status === 200) {
@@ -151,5 +134,13 @@ async function readTemplateContents(
       contents = decodeUtf8Text(bytes);
     }
   }
-  return contents;
+  return json(
+    {
+      ...metadata,
+      ...(release.hasTemplateScriptCandidates ? { hasTemplateScriptCandidates: true } : {}),
+      templateRelease: { version: release.version, contents, llmAnalysis: release.llmAnalysis },
+    },
+    200,
+    headers,
+  );
 }
