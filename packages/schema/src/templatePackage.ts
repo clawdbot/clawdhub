@@ -443,7 +443,7 @@ export function validateTemplatePackageContents(input: {
     const executable = file.executable && file.text !== undefined && !file.text.includes("\0");
     const script = hasTemplateScriptMarker(
       file.path,
-      Boolean(file.shebang || file.text?.startsWith("#!")),
+      file.shebang ?? file.text?.startsWith("#!") ?? false,
       executable,
     );
     const key = portablePathKey(file.path);
@@ -466,7 +466,7 @@ export function validateTemplatePackageContents(input: {
       }
       scripts.push(file);
     } else if (
-      (script && sources.includes(file.path)) ||
+      (script && (file.path === "BOOTSTRAP.md" || sources.includes(file.path))) ||
       (validated.manifest.workspace?.files ?? []).some(
         (row) => row.source === file.path && hasTemplateScriptMarker(row.path, false, executable),
       ) ||

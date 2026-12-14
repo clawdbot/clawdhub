@@ -103,12 +103,24 @@ it("rejects a public workspace shebang even with a non-UTF-8 comment", async () 
 });
 
 it.each([
-  ["executable", "", /scripts\/run: Move this script/],
-  ["deep directory", "x/".repeat(17), /directory depth limit/],
-  ["reserved directory", "aux/", /folder names/],
-  ["file as folder", "scripts/brief.py/empty/", /cannot also be a folder/],
-  ["ignored asset", "node_modules/tool/data.bin", null],
-] as const)("checks the exact script archive (%s)", async (_scenario, directory, error) => {
+  ["executable", ["research/scripts/run", "echo hello", 0o755], /scripts\/run: Move this script/],
+  ["deep directory", ["template-scripts/" + "x/".repeat(17), ""], /directory depth limit/],
+  ["first-run instructions", ["BOOTSTRAP.md", "#!/bin/sh\necho hello"], /Move this script/],
+  ["first-run byte order mark", ["BOOTSTRAP.md", "\uFEFF#!/bin/sh\necho hello"], null],
+  ["reserved directory", ["template-scripts/aux/", ""], /folder names/],
+  ["file as folder", ["template-scripts/scripts/brief.py/empty/", ""], /cannot also be a folder/],
+  [
+    "ignored asset",
+    ["template-scripts/node_modules/tool/data.bin", new Uint8Array([0, 255])],
+    null,
+  ],
+  [
+    "byte order mark",
+    ["template-scripts/scripts/brief", "\uFEFF#!/bin/sh\necho hello"],
+    /Use a script extension/,
+  ],
+] as const)("checks the exact script archive (%s)", async (_scenario, entry, error) => {
+  const [path, content, mode] = entry;
   const { t, actorUserId } = await fixture();
   const bytes = npmPackFixtureEntries([
     ["package/package.json", JSON.stringify({ name, version, openclaw: { template: "CLAW.md" } })],
@@ -121,9 +133,7 @@ it.each([
       "---\nname: research\ndescription: Read sources.\n---\nRead sources.",
     ],
     ["package/research/scripts/README.md", "Guide", 0o755],
-    directory
-      ? ["package/template-scripts/" + directory, error ? "" : new Uint8Array([0, 255])]
-      : ["package/research/scripts/run", "echo hello", 0o755],
+    ["package/" + path, content, mode],
     ["package/template-scripts/scripts/brief.py", "print(1)"],
   ]);
   const artifactStorageId = await t.run((ctx) =>

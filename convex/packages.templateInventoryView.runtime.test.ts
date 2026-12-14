@@ -139,6 +139,7 @@ async function fixture(
                     "package/template-scripts/skills/cite/brief.py": "print(2)",
                   }
                 : {}),
+              "package/template-scripts/scripts/brief": "\uFEFF#!/bin/sh\necho hello",
               "package/template-scripts/README.md": "Read me",
               "package/template-scripts/example.png": new Uint8Array([137, 80, 78, 71, 0]),
               "package/template-scripts/.notes/brief.py": "print(3)",
