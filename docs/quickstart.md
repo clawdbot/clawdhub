@@ -45,10 +45,11 @@ Search from OpenClaw:
 openclaw plugins search "calendar"
 ```
 
-On released OpenClaw versions through `2026.10.4`, use an explicit ClawHub source:
+Install with the command shown on the plugin's ClawHub page. OpenClaw `2026.11.5`
+and later install package names from ClawHub by default:
 
 ```bash
-openclaw plugins install clawhub:<package>
+openclaw plugins install @composio/composio
 ```
 
 Update installed plugins:
@@ -57,21 +58,18 @@ Update installed plugins:
 openclaw plugins update --all
 ```
 
-Updated main/dev builds with ClawHub-default support accept the shorter command:
+Earlier OpenClaw versions send an unprefixed name to npm. On those versions, use
+the explicit ClawHub source, which also works on current versions:
 
 ```bash
-openclaw plugins install @composio/composio
+openclaw plugins install clawhub:<package>
 ```
 
-The shorter form is not supported as a ClawHub default by released versions
-through `2026.11.2`. The explicit `clawhub:<package>` form works on both old and
-updated builds. Use `openclaw plugins install npm:<package>` to install directly
-from npm.
+Use `openclaw plugins install npm:<package>` to install directly from npm.
 
-For an unscoped package, use `openclaw plugins install clawhub:episodic-claw@latest`.
-ClawHub pages use the explicit `clawhub:` source and include `@latest`
-on unscoped names to distinguish registry packages from OpenClaw's bundled plugin
-shortcuts.
+For an unscoped package, use `openclaw plugins install episodic-claw@latest`.
+ClawHub pages include `@latest` on unscoped names to distinguish registry packages
+from OpenClaw's bundled plugin shortcuts.
 
 ## Sign in for publishing
 

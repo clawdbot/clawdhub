@@ -314,11 +314,11 @@ test("plugin header install menu and catalog rail stay usable at phone and deskt
     const menu = page.getByRole("menu");
     const command = menu.getByRole("menuitem", { name: "Copy CLI command" }).locator("code");
     await expect(command).toBeVisible();
-    await expect(command).toHaveText("openclaw plugins install clawhub:@openclaw/codex");
+    await expect(command).toHaveText("openclaw plugins install @openclaw/codex");
     await expect(command).toHaveCSS("white-space", "nowrap");
     await expect(command).toHaveCSS("text-overflow", "ellipsis");
     await expect(menu.getByRole("menuitem")).toHaveAccessibleDescription(
-      "openclaw plugins install clawhub:@openclaw/codex",
+      "openclaw plugins install @openclaw/codex",
     );
     const menuBounds = await menu.boundingBox();
     expect(menuBounds!.x).toBeGreaterThanOrEqual(0);
