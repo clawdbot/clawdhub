@@ -1411,6 +1411,7 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
         ) : null}
         {themePreviews ? <PluginThemePreview themes={themePreviews} /> : null}
         <PluginCatalogOverview
+          plugin={{ title, icon: pkg.icon, summary: pkg.summary }}
           manifest={pluginManifestSummary}
           publisherHandle={publisherHandle}
           packageName={pkg.name}

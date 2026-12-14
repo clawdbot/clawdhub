@@ -1312,6 +1312,50 @@ describe("plugin detail route", () => {
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   });
 
+  it.each(["demo", "Demo Plugin"])(
+    "presents a sole app with package branding and preserves its ID (%s)",
+    (id) => {
+      const icon = "/api/v1/skill-icons/" + "a".repeat(64);
+      loaderDataMock.detail = {
+        package: { ...loaderDataMock.detail.package!, icon },
+        owner: { handle: "demo", official: true, image: "https://publisher.example/logo.jpg" },
+      };
+      loaderDataMock.version = {
+        package: null,
+        version: {
+          version: "1.0.0",
+          createdAt: 1,
+          changelog: "",
+          files: [],
+          pluginManifestSummary: {
+            schemaVersion: 1,
+            configFields: [],
+            bundledSkills: [],
+            mcpServers: [{ name: id }],
+          },
+        },
+      };
+      render(<DetailPage />);
+      const apps = within(screen.getByRole("region", { name: "Apps" }));
+      const row = apps.getByRole("button", { name: /Demo Plugin/ });
+      expect(within(row).getByText("Demo summary")).toBeTruthy();
+      expect(row.querySelector("img")?.getAttribute("src")).toBe(icon);
+      fireEvent.error(row.querySelector("img")!);
+      expect(row.querySelector("img")).toBeNull();
+      fireEvent.click(row);
+      const dialog = screen.getByRole("dialog", { name: "Demo Plugin" });
+      expect(within(dialog).getByText("Demo summary")).toBeTruthy();
+      expect(dialog.querySelector("img")?.getAttribute("src")).toBe(icon);
+      if (id !== "Demo Plugin") {
+        expect(within(dialog).getByText("App ID")).toBeTruthy();
+        expect(within(dialog).getByText(id)).toBeTruthy();
+      } else {
+        expect(within(dialog).queryByText("App ID")).toBeNull();
+      }
+      expect(within(dialog).getByText(/Connection details are not included/)).toBeTruthy();
+    },
+  );
+
   it("renders bundled manifest capabilities and lazy-loads skill previews", async () => {
     loaderDataMock = {
       ...loaderDataMock,
@@ -1320,6 +1364,7 @@ describe("plugin detail route", () => {
           ...loaderDataMock.detail.package!,
           name: "example-ai-plugin",
           displayName: "Example AI Plugin",
+          icon: "/api/v1/skill-icons/" + "a".repeat(64),
           ownerHandle: "example-publisher",
           latestVersion: "1.2.3",
         },
@@ -1368,8 +1413,17 @@ describe("plugin detail route", () => {
               },
               { name: "privateMcp", endpointRedacted: true, url: "https://private.example.test" },
               { name: "minimalMcp" },
+              { name: "example-ai-plugin-finance", auth: "none" },
             ],
             bundledSkills: [
+              {
+                name: "example-ai-plugin-finance",
+                description: "Look up market prices.",
+                rootPath: "skills/example-ai-plugin-finance",
+                skillMdPath: "skills/example-ai-plugin-finance/SKILL.md",
+                sha256: "b".repeat(64),
+                size: 128,
+              },
               {
                 name: "research",
                 description: "Deep research assistant.",
@@ -1399,9 +1453,17 @@ describe("plugin detail route", () => {
 
     expect(screen.queryByRole("tablist")).toBeNull();
     expect(screen.getByRole("heading", { name: /skills/i })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: /MCP servers?/i })).toBeTruthy();
-    const servers = screen.getByRole("region", { name: "MCP servers" });
+    expect(screen.getByRole("heading", { name: "Apps" })).toBeTruthy();
+    const servers = screen.getByRole("region", { name: "Apps" });
     expect(screen.queryByText("https://mcp.example.test")).toBeNull();
+    const financeRow = within(servers).getByRole("button", { name: "example-ai-plugin-finance" });
+    expect(financeRow.querySelector("img")).toBeNull();
+    fireEvent.click(financeRow);
+    const finance = within(screen.getByRole("dialog", { name: "example-ai-plugin-finance" }));
+    expect(finance.queryByText("Look up market prices.")).toBeNull();
+    expect(finance.queryByText("Demo summary")).toBeNull();
+    expect(finance.getByText("Not specified")).toBeTruthy();
+    closeDialog();
     const serverRow = within(servers).getByRole("button", { name: "exampleMcp" });
     fireEvent.click(serverRow);
     const server = screen.getByRole("dialog", { name: "exampleMcp" });
@@ -1414,7 +1476,7 @@ describe("plugin detail route", () => {
     for (const value of [
       "https://mcp.example.test",
       "OAuth",
-      "streamable-http",
+      "Streamable HTTP",
       "documents:read",
       "Select your team before connecting.",
     ]) {
