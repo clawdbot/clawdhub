@@ -167,6 +167,9 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
   rows that cannot supply the required string fields and exact skills.sh URL.
 - Snapshot ingestion uses bounded page/offset cursors. Pause is checked before
   another source batch is fetched; resume continues at the exact stored cursor.
+  A local timeout or HTTP 504 on a mirror step does not tell us whether the batch
+  committed. Read the exact run and source view, wait for any live lease on the
+  unchanged cursor, and continue from the stored cursor with bounded retries.
   Reconciliation tombstones disappeared rows and reactivates later
   observations without deleting or changing native skills.
 - The authenticated `view=trending` feed is an ordering overlay on these same
