@@ -7,6 +7,7 @@ import {
   isPublisherListingPath,
   PendingPackageListing,
 } from "../../../components/PendingPackageListing";
+import { isAmbiguousSkillSlugPackageApiError } from "../../../lib/packageApi";
 import {
   buildPluginDetailHref,
   packageNameFromPublisherPluginRoute,
@@ -37,10 +38,17 @@ async function loadPublisherPluginDetail(params: {
 
   // A different publisher's @openclaw/slug must not shadow this owner's unscoped plugin.
   const owner = normalizePublisherHandle(params.owner);
-  const unscopedData = await loadPluginDetail(
-    params.slug,
-    owner === "openclaw" ? undefined : [params.slug],
-  );
+  let unscopedData: PluginDetailLoaderData;
+  try {
+    unscopedData = await loadPluginDetail(
+      params.slug,
+      owner === "openclaw" ? undefined : [params.slug],
+    );
+  } catch (error) {
+    // Skills from several publishers share this bare slug, so it names no plugin of this owner.
+    if (isAmbiguousSkillSlugPackageApiError(error)) return scopedData;
+    throw error;
+  }
   if (unscopedData.rateLimited?.scope === "detail") return unscopedData;
   if (
     unscopedData.detail.package?.name &&

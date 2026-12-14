@@ -119,6 +119,16 @@ export function isRateLimitedPackageApiError(
   return error instanceof PackageApiError && error.status === 429;
 }
 
+// A bare name can match several publishers' skills. The registry answers that lookup with 409
+// and a list of choices instead of a package.
+export function isAmbiguousSkillSlugPackageApiError(error: unknown): error is PackageApiError {
+  return (
+    error instanceof PackageApiError &&
+    error.status === 409 &&
+    /AMBIGUOUS_SKILL_SLUG|^Ambiguous skill slug/.test(error.message)
+  );
+}
+
 function normalizeApiPath(path: string) {
   return path.startsWith("/") ? path : `/${path}`;
 }

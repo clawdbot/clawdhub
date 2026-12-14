@@ -236,6 +236,49 @@ it("renders an explicitly addressed public skill-family package without a privat
   expect(mocks.pending).not.toHaveBeenCalled();
 });
 
+// A missing @maker/brief falls back to the bare name, which other publishers' skills can share.
+function rejectBareSlug(error: PackageApiError) {
+  mocks.detail.mockImplementation(async (name: string) => {
+    if (name === "brief") throw error;
+    return { package: null, owner: null };
+  });
+}
+const ambiguousSkillSlug = new PackageApiError(
+  JSON.stringify({
+    code: "AMBIGUOUS_SKILL_SLUG",
+    message: 'Found multiple skills with the slug "brief"; specify which one you want to install:',
+    slug: "brief",
+    matches: [
+      { ownerHandle: "other", slug: "brief", ref: "@other/brief", url: "/other/skills/brief" },
+    ],
+  }),
+  { status: 409 },
+);
+
+it("reports a missing plugin when its bare slug matches several publishers' skills", async () => {
+  rejectBareSlug(ambiguousSkillSlug);
+  const response = await requestListing("plugin", "/maker/plugins/brief");
+  expect(response.status).toBe(404);
+  expect(await response.text()).not.toContain("Could not load this plugin");
+  expect(mocks.detail.mock.calls.map(([name]) => name)).toEqual(["@maker/brief", "brief"]);
+});
+
+it("shows the unavailable audit when the plugin's bare slug matches several publishers' skills", async () => {
+  rejectBareSlug(ambiguousSkillSlug);
+  const response = await requestListing("plugin", "/maker/plugins/brief/security-audit");
+  expect(response.status).toBe(200);
+  const html = await response.text();
+  expect(html).toContain("Security audit is unavailable for this plugin.");
+  expect(html).not.toContain("Could not load this plugin");
+});
+
+it("keeps other registry failures on the bare slug as load errors", async () => {
+  rejectBareSlug(new PackageApiError("Service unavailable", { status: 503 }));
+  const response = await requestListing("plugin", "/maker/plugins/brief");
+  expect(response.status).toBe(500);
+  expect(await response.text()).toContain("Could not load this plugin");
+});
+
 it("redirects a publisher-qualified Template link to its published Template page", async () => {
   mocks.detail.mockImplementation(async (name: string) =>
     name === "brief"
