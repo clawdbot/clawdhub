@@ -876,7 +876,10 @@ function resolveInspectorConfigPath(root: string) {
 export async function resolveTargetPackageItems(packageNames: string[]): Promise<ClaimItem[]> {
   const items: ClaimItem[] = [];
   for (const packageName of packageNames) {
-    const detail = await fetch(`${siteUrl}/api/v1/packages/${encodeURIComponent(packageName)}`);
+    // Dispatch carries the stored name, never an installation shortcut.
+    const detail = await fetch(
+      `${siteUrl}/api/v1/packages/${encodeURIComponent(packageName)}?view=stored-package`,
+    );
     if (!detail.ok) {
       throw new Error(
         `package lookup failed for ${packageName} ${detail.status}: ${await detail.text()}`,

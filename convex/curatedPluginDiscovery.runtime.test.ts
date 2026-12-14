@@ -389,7 +389,7 @@ describe("curated plugin discovery", () => {
         .filter((item: { categories: string[] }) => item.categories.includes("research"))
         .map((item: { name: string }) => item.name),
     ).toEqual(Array.from({ length: 8 }, (_, index) => `research-${index}`));
-    expect((await t.fetch("/api/v1/packages/non-english")).status).toBe(200);
+    expect((await t.fetch("/api/v1/packages/@fixture-publisher/non-english")).status).toBe(200);
     const browse = await t.fetch(
       "/api/v1/plugins?curated=true&category=research&sort=downloads&limit=100",
     );

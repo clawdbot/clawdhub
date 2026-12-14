@@ -102,6 +102,7 @@ describe("Template HTTP reads", () => {
       name: f.pkg.name,
       viewerUserId: undefined,
       includeTemplateDetail: true,
+      resolvePluginRef: true,
     });
     expect(get).toHaveBeenCalledExactlyOnceWith("only-permitted-blob");
     expect((await result!.json()).templateRelease).toEqual({

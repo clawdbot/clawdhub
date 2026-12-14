@@ -1,12 +1,14 @@
 /// <reference types="vite/client" />
 /* @vitest-environment edge-runtime */
+import { register as registerRateLimiter } from "@convex-dev/rate-limiter/test";
 import { convexTest } from "convex-test";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createActiveSkillSeedDefaults } from "../src/__tests__/helpers/activeSkillSeed";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import schema from "./schema";
 
+vi.mock("./lib/verifiedClientIp", () => ({ getVerifiedClientIp: async () => "203.0.113.1" }));
 const modules = import.meta.glob("./**/*.ts");
 const query = api.publicPluginDiscovery.resolveOfficialShortlinkPage;
 async function fixture() {
@@ -73,23 +75,21 @@ it.each([
   });
 });
 
-it("finds an official partner beyond the first page, not a prefix or a newer tie", async () => {
+it("finds an official partner beyond community matches, not a prefix", async () => {
   const { t, publisher, pkg } = await fixture();
   const verified = await publisher("partner", true);
   const community = await publisher("community");
   await pkg("@partner/similar", verified, "toolbox");
-  for (let i = 0; i < 20; i++) await pkg("@community/tool-" + i, community, "tool");
+  for (let i = 0; i < 70; i++) await pkg("@community/tool-" + i, community, "tool");
   await pkg("@partner/tool-suite", verified, "tool", { family: "bundle-plugin" });
-  await pkg("later-official", community, "tool", { isOfficial: true, channel: "official" });
   const first = await t.query(query, { slug: "tool", cursor: null });
-  expect(first).toEqual({ target: null, nextCursor: expect.any(String) });
-  expect(await t.query(query, { slug: "tool", cursor: first.nextCursor })).toEqual({
+  expect(first).toEqual({
     target: { kind: "plugin", name: "@partner/tool-suite", ownerHandle: "partner" },
     nextCursor: null,
   });
 });
 
-it("checks curated aliases for endorsement and uses the current owner badge or registry endorsement", async () => {
+it("does not let a curated package alias shadow the exact official ID", async () => {
   const { t, publisher, pkg } = await fixture();
   const community = await publisher("openclaw");
   const partner = await publisher("partner", true);
@@ -98,7 +98,7 @@ it("checks curated aliases for endorsement and uses the current owner badge or r
   const lookup = () => t.query(query, { slug: "anthropic", cursor: null });
   expect((await lookup()).target?.ownerHandle).toBe("partner");
   await t.run((ctx) => ctx.db.patch(id, { isOfficial: true, channel: "official" }));
-  expect((await lookup()).target?.ownerHandle).toBe("openclaw");
+  expect((await lookup()).target?.ownerHandle).toBe("partner");
 });
 
 it("prefers the public official plugin, then the official skill, then no target", async () => {
@@ -197,3 +197,104 @@ it("ignores wrong-kind, hidden, pending, malicious and inactive-publisher peers"
     nextCursor: null,
   });
 });
+
+it("uses the same official runtime ID for bare install metadata and the plugin URL", async () => {
+  const { t, publisher, pkg } = await fixture();
+  const community = await publisher("community");
+  const partner = await publisher("partner", true);
+  const official = { isOfficial: true, channel: "official" } as const;
+  const read = (name: string) =>
+    t.query(internal.packages.getByNameForViewerInternal, {
+      name,
+      resolvePluginRef: true,
+    });
+  const web = (slug: string) => t.query(query, { slug, cursor: null, pluginsOnly: true });
+  await pkg("slack", community, "slack");
+  await pkg("@partner/slack", partner, "composio-slack", official);
+  expect(await read("slack")).toBeNull();
+  expect((await web("slack")).target).toBeNull();
+  expect((await read("@community/slack"))?.package.name).toBe("slack");
+  expect(await read("@wrong/slack")).toBeNull();
+  expect((await read("composio-slack"))?.package.name).toBe("@partner/slack");
+  expect((await web("composio-slack")).target).toMatchObject({ name: "@partner/slack" });
+  const native = await publisher("openclaw", true);
+  await pkg("@openclaw/slack-native", native, "slack", official);
+  expect((await read("slack"))?.package.name).toBe("@openclaw/slack-native");
+  expect((await read("@partner/slack"))?.package.name).toBe("@partner/slack");
+  expect((await web("slack")).target).toMatchObject({ name: "@openclaw/slack-native" });
+  // Old exact package requests and publisher operations must not follow shortcuts.
+  expect(
+    (await t.query(internal.packages.getByNameForViewerInternal, { name: "slack" }))?.package.name,
+  ).toBe("slack");
+});
+
+it("never guesses between two official claims or falls through to a community plugin", async () => {
+  const { t, publisher, pkg } = await fixture();
+  const one = await publisher("one");
+  const two = await publisher("two");
+  const first = await pkg("@one/client", one, "discord", { isOfficial: true });
+  const second = await pkg("@two/lib", two, "discord", { isOfficial: true });
+  const lookup = () => t.query(query, { slug: "discord", cursor: null, pluginsOnly: true });
+  expect((await lookup()).target).toBeNull();
+  await t.run((ctx) => ctx.db.patch(second, { isOfficial: false }));
+  expect((await lookup()).target).toMatchObject({ name: "@one/client" });
+  await t.run((ctx) => ctx.db.patch(first, { isOfficial: false }));
+  expect((await lookup()).target).toBeNull();
+});
+
+it("resolves installation metadata over HTTP without redirecting release reads", async () => {
+  const { t, publisher, pkg, user } = await fixture();
+  const maker = await publisher("maker");
+  const partner = await publisher("partner", true);
+  registerRateLimiter(t, "rateLimiterV2");
+  const legacy = await pkg("tool", maker, "tool");
+  await t.run((ctx) =>
+    ctx.db.insert("packageReleases", {
+      packageId: legacy,
+      version: "1.0.0",
+      changelog: "legacy",
+      files: [],
+      distTags: [],
+      integritySha256: "a".repeat(64),
+      createdAt: 1,
+      createdBy: user,
+      publicationStatus: "published",
+    }),
+  );
+  const get = (name: string) => t.fetch(`/api/v1/packages/${encodeURIComponent(name)}`);
+  const miss = await get("tool");
+  expect(miss.status, await miss.text()).toBe(404);
+  await pkg("@partner/suite", partner, "tool");
+  // The detail UI consumes the combined wire flag, not the raw database flag.
+  for (const ref of ["tool", "@partner/suite"]) {
+    expect(await (await get(ref)).json()).toMatchObject({
+      package: { name: "@partner/suite", isOfficial: true, runtimeId: "tool" },
+    });
+  }
+  expect(await (await get("@maker/tool")).json()).toMatchObject({ package: { name: "tool" } });
+  expect((await get("@other/tool")).status).toBe(404);
+  const stored = await t.fetch("/api/v1/packages/tool?view=stored-package");
+  expect(await stored.json()).toMatchObject({ package: { name: "tool" } });
+  const version = await t.fetch("/api/v1/packages/tool/versions/1.0.0");
+  expect(await version.json()).toMatchObject({ version: { changelog: "legacy" } });
+});
+
+it.each(["claw", "skill"] as const)(
+  "does not let a %s package name shadow an official plugin ID",
+  async (family) => {
+    const { t, publisher, pkg } = await fixture();
+    const maker = await publisher("maker");
+    const partner = await publisher("partner", true);
+    await pkg("brief", maker, "unrelated", { family });
+    await pkg("@partner/digest", partner, "brief");
+    registerRateLimiter(t, "rateLimiterV2");
+    const detail = await t.fetch("/api/v1/packages/brief");
+    expect(await detail.json()).toMatchObject({ package: { name: "@partner/digest" } });
+    const stored = await t.fetch("/api/v1/packages/brief?view=stored-package");
+    expect(await stored.json()).toMatchObject({ package: { name: "brief" } });
+    if (family === "claw") {
+      const template = await t.fetch("/api/v1/packages/brief?view=template-detail");
+      expect(await template.json()).toMatchObject({ package: { name: "brief" } });
+    }
+  },
+);
