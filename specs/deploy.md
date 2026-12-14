@@ -68,12 +68,16 @@ Production deploy notes:
   message capped at 2,000 characters plus a truncation marker. `rollbackErrors: null` means execution
   failed before the rollback scope; an empty array means the attempted rollback completed without
   error. A failed artifact write remains a failure and is not retried.
-- Ordinary backend deploys require both external-skill rollout modes to be missing or `off`.
-  When either rollout is intentionally active, use a backend-only deploy and set
-  `active_rollout_deploy_confirm=pause-and-restore-active-rollouts`. The workflow records the
-  exact active modes, pauses them before deploying Convex, and restores and verifies them before
-  production HTTP smoke. The restore steps run even when deployment or dark-state verification
-  fails.
+- Ordinary `full` and `backend` deploys wait for a running skills.sh sync through the shared
+  group. Leave `active_rollout_deploy_confirm` empty. The workflow does not pause skills.sh:
+  it verifies the exact mode and public capabilities before and after the push. In production,
+  `test` and `off` stay dark; `production` preserves the current catalog and scan settings.
+  A missing mode counts as `off`; unsupported values stop the deploy before any changes.
+- GitHub Skill Sync is independent. If its mode is `test` or `production`, or an operator wants
+  to pause skills.sh for maintenance, select `backend` and set
+  `active_rollout_deploy_confirm=pause-and-restore-active-rollouts`. The workflow pauses active
+  modes, verifies both are dark after the push, then restores and checks the prior settings before
+  HTTP smoke. Restoration and verification run even if the push or dark-state check fails.
 - Temporary exception authorized by Patrick on 2026-10-05: [PR #3911](https://github.com/openclaw/clawhub/pull/3911)
   permits one controlled backend deployment while skills.sh stays enabled and a real sync progresses.
   Dispatch `skills-sh-sync.yml` from reviewed `main` with `deploy_experiment_sha`, exact successful
@@ -91,9 +95,8 @@ Production deploy notes:
   active durable sync progress, actual deployment logs, catalog reads during/after deployment, and
   complete sync accounting. Stamp revision metadata only after successful deployment; investigate
   failures and reconcile the actual deployed code before using the existing rollback procedure.
-  Remove the temporary inputs and supervisor after that attempt and evidence reconciliation. The
-  ordinary pause/restore guard remains; a successful experiment does not establish every future
-  deployment is safe without a pause.
+  Remove the temporary inputs and supervisor after that attempt and evidence reconciliation.
+  Ordinary deploys still wait for sync cleanup; the experiment does not authorize overlap.
 - `frontend` does not call `vercel deploy` directly yet. It relies on the existing Vercel Git-based production deploy for that SHA.
 - The real deploy job uses the GitHub `Production` environment for deploy secrets, but it does not wait for a separate approval.
 - Required `Production` environment secret: `CONVEX_DEPLOY_KEY`.

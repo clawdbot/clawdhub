@@ -149,6 +149,172 @@ process.exitCode = ${pushCode};
   return { succeeded, calls: await f.calls() };
 }
 
+function capabilities(mode, githubMode = "off") {
+  return {
+    environment: "production",
+    skillsSh: {
+      mode,
+      runtimeEnabled: mode === "production",
+      discoveryEnabled: mode === "production",
+      publicCatalogEnabled: mode === "production",
+      writesEnabled: false,
+      scanPlanningEnabled: false,
+      scanAdmissionEnabled: false,
+    },
+    githubSkillSync: { mode: githubMode, selfServiceEnabled: githubMode === "production" },
+  };
+}
+
+async function inspectRollouts(
+  mode,
+  githubMode = "off",
+  confirm = "",
+  before = capabilities(mode ?? "off", githubMode ?? "off"),
+) {
+  const { jobs } = parseYaml(await readFile(".github/workflows/deploy.yml", "utf8"));
+  const steps = jobs["deploy-production"].steps;
+  const modes = Object.entries({
+    CLAWHUB_SKILLS_SH_ROLLOUT_MODE: mode,
+    CLAWHUB_GITHUB_SKILL_SYNC_ROLLOUT_MODE: githubMode,
+  }).filter(([, value]) => value !== null);
+  const f = await fixture([
+    { stdout: modes.map(([name]) => name).join("\n") },
+    ...modes.map(([, stdout]) => ({ stdout })),
+    { stdout: JSON.stringify(before) },
+  ]);
+  const output = join(dirname(f.runner), "outputs");
+  await writeFile(output, "");
+  const inspect = steps.find((step) => step.id === "rollout");
+  const result = await run("/bin/bash", ["-c", inspect.run], {
+    ...f.env,
+    ACTIVE_ROLLOUT_DEPLOY_CONFIRM: confirm,
+    GITHUB_OUTPUT: output,
+    RUNNER_TEMP: dirname(f.runner),
+  });
+  const outputs = Object.fromEntries(
+    (await readFile(output, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => line.split("=")),
+  );
+  async function verify(after, restored = false) {
+    const step = steps.find((step) =>
+      restored
+        ? step.name === "Verify restored external skill rollouts"
+        : step.name === "Verify deployed rollout capabilities",
+    );
+    const check = await fixture([{ stdout: JSON.stringify(after) }]);
+    const env = { ...check.env, RUNNER_TEMP: dirname(f.runner) };
+    for (const [name, value] of Object.entries(step.env)) {
+      const key = value.match(/^\$\{\{ steps\.rollout\.outputs\.(\w+) \}\}$/)?.[1];
+      if (key) env[name] = outputs[key] ?? "";
+    }
+    return run("/bin/bash", ["-c", step.run], env);
+  }
+  return { result, outputs, verify };
+}
+
+describe("production deployment rollout policy", () => {
+  it.each(["production", "test", "off"])(
+    "preserves skills.sh %s without maintenance",
+    async (mode) => {
+      const { result, outputs, verify } = await inspectRollouts(mode);
+      expect(result.code, result.stdout + result.stderr).toBe(0);
+      expect(outputs).toMatchObject({
+        pause_required: "false",
+        skills_sh_expected_mode: mode,
+        skills_sh_restore_mode: "",
+      });
+      const after = capabilities(mode);
+      expect((await verify(after)).code).toBe(0);
+      after.skillsSh.mode = mode === "off" ? "test" : "off";
+      expect((await verify(after)).code).not.toBe(0);
+    },
+  );
+
+  it("treats unset modes as off", async () => {
+    const { result, outputs, verify } = await inspectRollouts(null, null);
+    expect(result.code).toBe(0);
+    expect(outputs.pause_required).toBe("false");
+    expect((await verify(capabilities("off"))).code).toBe(0);
+  });
+
+  it("rejects an incomplete capability baseline before arming maintenance", async () => {
+    const before = capabilities("production");
+    delete before.skillsSh.scanPlanningEnabled;
+    const { result, outputs } = await inspectRollouts(
+      "production",
+      "off",
+      "pause-and-restore-active-rollouts",
+      before,
+    );
+    expect(result.code).not.toBe(0);
+    expect(outputs.pause_required).not.toBe("true");
+  });
+
+  it("pauses GitHub sync independently when skills.sh is off", async () => {
+    const { result, outputs, verify } = await inspectRollouts(
+      "off",
+      "production",
+      "pause-and-restore-active-rollouts",
+    );
+    expect(result.code).toBe(0);
+    expect(outputs).toMatchObject({
+      pause_required: "true",
+      skills_sh_restore_mode: "",
+      github_skill_sync_restore_mode: "production",
+    });
+    expect((await verify(capabilities("off"))).code).toBe(0);
+    expect((await verify(capabilities("off", "production"), true)).code).toBe(0);
+  });
+
+  it("rejects changed production capabilities and a newly enabled GitHub sync", async () => {
+    const { verify } = await inspectRollouts("production");
+    const after = capabilities("production");
+    after.skillsSh.scanAdmissionEnabled = true;
+    expect((await verify(after)).code).not.toBe(0);
+    expect((await verify(capabilities("production", "production"))).code).not.toBe(0);
+  });
+
+  it.each(["test", "off"])("keeps skills.sh %s dark in production", async (mode) => {
+    const { verify } = await inspectRollouts(mode);
+    const after = capabilities(mode);
+    after.skillsSh.publicCatalogEnabled = true;
+    expect((await verify(after)).code).not.toBe(0);
+  });
+
+  it.each([
+    ["production", "production"],
+    ["production", "test"],
+    ["invalid", "off"],
+    ["off", "invalid"],
+  ])("rejects %s / %s without arming restoration", async (mode, githubMode) => {
+    const { result, outputs } = await inspectRollouts(mode, githubMode);
+    expect(result.code).not.toBe(0);
+    expect(outputs.pause_required).not.toBe("true");
+  });
+
+  it.each(["off", "test"])("honors backend maintenance with GitHub sync %s", async (githubMode) => {
+    const { result, outputs, verify } = await inspectRollouts(
+      "production",
+      githubMode,
+      "pause-and-restore-active-rollouts",
+    );
+    expect(result.code).toBe(0);
+    expect(outputs).toMatchObject({
+      pause_required: "true",
+      skills_sh_restore_mode: "production",
+      github_skill_sync_restore_mode: githubMode === "off" ? "" : githubMode,
+    });
+    const before = capabilities("production", githubMode);
+    expect((await verify(capabilities("off"))).code).toBe(0);
+    expect((await verify(before)).code).not.toBe(0);
+    expect((await verify(before, true)).code).toBe(0);
+    before.skillsSh.discoveryEnabled = false;
+    expect((await verify(before, true)).code).not.toBe(0);
+  });
+});
+
 describe("release Convex env writes", () => {
   it("preserves the previous build identity when the code push fails", async () => {
     const result = await deployBackend(17);
