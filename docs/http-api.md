@@ -1312,7 +1312,7 @@ Query params:
   `openclaw-welcome`. A missing or unrecognized value is ignored and the download is served
   unchanged. Only plugin downloads on the two package download routes are attributed; Template
   downloads and npm mirror requests do not contribute. The value grants no access. See
-  [Telemetry](/telemetry#install-source-labels).
+  [Telemetry](./telemetry.md#install-source-labels).
 
 Notes:
 
