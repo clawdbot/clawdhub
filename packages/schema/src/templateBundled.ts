@@ -14,7 +14,7 @@ const MAX_FILE_BYTES = 1024 * 1024;
 // Native plugin metadata readers have a smaller bound than ordinary support files.
 const MAX_PLUGIN_MANIFEST_BYTES = 256 * 1024;
 const MAX_DIRECTORY_BYTES = 20 * 1024 * 1024;
-const MAX_ENTRIES = 4096;
+export const MAX_TEMPLATE_DIRECTORY_ENTRIES = 4096;
 const MAX_DEPTH = 16;
 
 /** Match native directory detection precedence without narrowing ordinary package publication. */
@@ -59,8 +59,8 @@ export function validateTemplateDirectory(
     totals.files++;
   }
   if (
-    entries.size > MAX_ENTRIES ||
-    totals.files > MAX_ENTRIES ||
+    entries.size > MAX_TEMPLATE_DIRECTORY_ENTRIES ||
+    totals.files > MAX_TEMPLATE_DIRECTORY_ENTRIES ||
     totals.bytes > MAX_DIRECTORY_BYTES
   )
     throw new Error("Bundled dependencies exceed their file count or total byte limit.");

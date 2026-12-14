@@ -174,6 +174,9 @@ export async function buildPackagePublishRequestFromClawPack(
     files,
     artifact,
     ...(templateExecutablePaths.length ? { templateExecutablePaths } : {}),
+    ...(metadata.family === "template" && parsed.scriptDirectories
+      ? { templateScriptDirectories: parsed.scriptDirectories }
+      : {}),
   };
 }
 

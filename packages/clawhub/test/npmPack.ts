@@ -21,7 +21,7 @@ function tarFile(path: string, content: string | Uint8Array, mode = 0o644) {
   writeString(header, 124, 12, octal(bytes.byteLength, 12));
   writeString(header, 136, 12, octal(0, 12));
   header.fill(0x20, 148, 156);
-  header[156] = "0".charCodeAt(0);
+  header[156] = (path.endsWith("/") ? "5" : "0").charCodeAt(0);
   writeString(header, 257, 6, "ustar");
   writeString(header, 263, 2, "00");
 

@@ -1,5 +1,6 @@
 import { isScalar, parseDocument, visit } from "yaml";
 import {
+  MAX_TEMPLATE_DIRECTORY_ENTRIES,
   validateTemplateBundledSources,
   validateTemplateDirectory,
   selectTemplateBundledPluginManifest,
@@ -23,7 +24,7 @@ import {
   TEMPLATE_DEPENDENCY_INVENTORY_MAX_BYTES,
 } from "./templates.js";
 
-export { validateTemplateDirectory };
+export { isTemplateDirectoryFile, MAX_TEMPLATE_DIRECTORY_ENTRIES };
 export type TemplatePackageTextFile = TemplatePackageFile & {
   shebang?: boolean;
   executable?: boolean;
@@ -184,6 +185,16 @@ function isTemplateSupportFile(path: string) {
 
 const scriptPrefix = "template-scripts/";
 
+export function validateTemplateScriptDirectory(
+  files: readonly TemplatePackageFile[],
+  directories: readonly string[] = [],
+) {
+  validateTemplateDirectory("template-scripts", [
+    ...files,
+    ...directories.map((path) => ({ path, size: 0 })),
+  ]);
+}
+
 export function templateScriptLayout(manifest: TemplateManifest, manifestPath: string) {
   const workspaceTargets = [
     ...Object.keys(manifest.workspace?.bootstrapFiles ?? {}),
@@ -223,6 +234,7 @@ export function validateTemplatePackageContents(input: {
   packageJson: unknown;
   files: readonly TemplatePackageTextFile[];
   publicSubmission?: boolean;
+  scriptDirectories?: readonly string[];
 }):
   | { ok: true; value: ValidatedTemplatePackage }
   | { ok: false; issues: TemplatePackageValidationIssue[] } {
@@ -465,9 +477,9 @@ export function validateTemplatePackageContents(input: {
       );
     }
   }
-  if (scripts.length) {
+  if (scripts.length || (input.publicSubmission && input.scriptDirectories?.length)) {
     try {
-      validateTemplateDirectory("template-scripts", scripts);
+      validateTemplateScriptDirectory(scripts, input.scriptDirectories);
     } catch (error) {
       issues.push(
         issue(

@@ -8446,6 +8446,7 @@ async function publishPackageImpl(
           packageJson,
           files: templateValidationFiles,
           publicSubmission: publicTemplate,
+          scriptDirectories: payload.templateScriptDirectories,
         })
       : null;
   if (templatePackage && !templatePackage.ok) {

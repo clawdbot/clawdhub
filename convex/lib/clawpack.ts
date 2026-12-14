@@ -85,17 +85,14 @@ async function describeClawPack(
       (expected.npmShasum !== undefined && digests.npmShasum !== expected.npmShasum))
   )
     throw Error("Invalid artifact");
-  const { packageName, packageVersion, entries, packageJson, pluginManifest } = readContents();
+  const pack = readContents();
+  const { packageName, packageVersion, entries } = pack;
 
   return {
+    ...pack,
     ...digests,
     npmTarballName: npmTarballName(packageName, packageVersion),
-    packageName,
-    packageVersion,
     unpackedSize: entries.reduce((sum, entry) => sum + entry.bytes.byteLength, 0),
     fileCount: entries.length,
-    entries,
-    packageJson,
-    ...(pluginManifest ? { pluginManifest } : {}),
   };
 }

@@ -24,6 +24,7 @@ async function fixture(
   options: {
     mappedScript?: boolean;
     ignoredAsset?: boolean;
+    emptyDirectory?: string;
     skillCollision?: boolean;
     executable?: boolean;
     largeManifest?: boolean;
@@ -153,6 +154,8 @@ async function fixture(
       const entries: Parameters<typeof npmPackFixtureEntries>[0] = Object.entries(packageFiles);
       if (options.executable)
         entries.push(["package/template-scripts/skills/real/run", "echo hello", 0o755]);
+      if (options.emptyDirectory)
+        entries.push(["package/template-scripts/" + options.emptyDirectory, ""]);
       const packed = npmPackFixtureEntries(entries);
       // Stored (uncompressed) gzip blocks cross the compressed-size cap deterministically.
       const pack = capacity === "archive" ? gzipSync(gunzipSync(packed), { level: 0 }) : packed;
@@ -263,6 +266,15 @@ describe("public Template inventory HTTP view", () => {
   it("omits a different script at an installed skill destination", async () => {
     const { t } = await fixture({ mappedScript: true, skillCollision: true });
     expect((await (await t.fetch(scripts)).json()).templateScripts).toEqual(["optional.py"]);
+  });
+
+  it("counts eligible empty directories before offering scripts", async () => {
+    for (const prefix of ["", "node_modules/"]) {
+      const { t } = await fixture({ mappedScript: true, emptyDirectory: prefix + "x/".repeat(17) });
+      expect((await (await t.fetch(scripts)).json()).templateScripts).toEqual(
+        prefix ? ["optional.py"] : [],
+      );
+    }
   });
 
   it("ignores dependency assets before bounding legacy scripts", async () => {

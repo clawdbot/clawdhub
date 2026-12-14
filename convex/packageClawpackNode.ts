@@ -5,7 +5,7 @@ import {
   PackagePublishMetadataSchema,
   hasTemplateScriptMarker,
   templateScriptLayout,
-  validateTemplateDirectory,
+  validateTemplateScriptDirectory,
 } from "clawhub-schema";
 import { templateSkillFileLookup } from "clawhub-schema/templatePaths";
 import { decodeUtf8Text } from "clawhub-schema/textFiles";
@@ -166,10 +166,15 @@ export const readTemplateScriptsInternal = internalAction({
         [...entries.keys()],
         checked.bundledSources.filter((item) => item.kind === "skill"),
       );
-      validateTemplateDirectory(
-        "template-scripts",
-        files.map(({ path }) => ({ path, size: entries.get(path)?.bytes.length })),
-      );
+      if (files.some((file) => !entries.has(file.path))) return null;
+      try {
+        validateTemplateScriptDirectory(
+          files.map(({ path }) => ({ path, size: entries.get(path)?.bytes.length })),
+          pack.scriptDirectories,
+        );
+      } catch {
+        return [];
+      }
       const scripts: string[] = [];
       for (const file of files) {
         const entry = entries.get(file.path);

@@ -102,41 +102,52 @@ it("rejects a public workspace shebang even with a non-UTF-8 comment", async () 
   await expect(publish()).rejects.toThrow("Move this script");
 });
 
-it("checks executable text from the exact tarball while keeping skill documents", async () => {
-  const { t, actorUserId } = await fixture();
-  const bytes = npmPackFixtureEntries([
-    ["package/package.json", JSON.stringify({ name, version, openclaw: { template: "CLAW.md" } })],
-    [
-      "package/CLAW.md",
-      manifest("Script").replace("categories:", "skills: [{path: research}]\ncategories:"),
-    ],
-    [
-      "package/research/SKILL.md",
-      "---\nname: research\ndescription: Read sources.\n---\nRead sources.",
-    ],
-    ["package/research/scripts/README.md", "Guide", 0o755],
-    ["package/research/scripts/run", "echo hello", 0o755],
-  ]);
-  const artifactStorageId = await t.run((ctx) =>
-    ctx.storage.store(new Blob([Uint8Array.from(bytes)])),
-  );
-  const { payloadJson } = await t.action(internal.packageClawpackNode.prepareClawPackInternal, {
-    artifactStorageId,
-    metadataJson: JSON.stringify({
-      name,
-      family: "template",
-      version,
-      changelog: "First",
-      expectedArtifactSha256: await sha256Hex(bytes),
-    }),
-  });
-  await expect(
-    t.action(internal.packages.publishPackageForUserInternal, {
-      actorUserId,
-      payload: JSON.parse(payloadJson),
-    }),
-  ).rejects.toThrow(/scripts\/run: Move this script/);
-});
+it.each(["executable", "deep directory"])(
+  "checks the exact script archive (%s)",
+  async (scenario) => {
+    const { t, actorUserId } = await fixture();
+    const bytes = npmPackFixtureEntries([
+      [
+        "package/package.json",
+        JSON.stringify({ name, version, openclaw: { template: "CLAW.md" } }),
+      ],
+      [
+        "package/CLAW.md",
+        manifest("Script").replace("categories:", "skills: [{path: research}]\ncategories:"),
+      ],
+      [
+        "package/research/SKILL.md",
+        "---\nname: research\ndescription: Read sources.\n---\nRead sources.",
+      ],
+      ["package/research/scripts/README.md", "Guide", 0o755],
+      scenario === "executable"
+        ? ["package/research/scripts/run", "echo hello", 0o755]
+        : ["package/template-scripts/" + "x/".repeat(17), ""],
+      ["package/template-scripts/scripts/brief.py", "print(1)"],
+    ]);
+    const artifactStorageId = await t.run((ctx) =>
+      ctx.storage.store(new Blob([Uint8Array.from(bytes)])),
+    );
+    const { payloadJson } = await t.action(internal.packageClawpackNode.prepareClawPackInternal, {
+      artifactStorageId,
+      metadataJson: JSON.stringify({
+        name,
+        family: "template",
+        version,
+        changelog: "First",
+        expectedArtifactSha256: await sha256Hex(bytes),
+      }),
+    });
+    await expect(
+      t.action(internal.packages.publishPackageForUserInternal, {
+        actorUserId,
+        payload: JSON.parse(payloadJson),
+      }),
+    ).rejects.toThrow(
+      scenario === "executable" ? /scripts\/run: Move this script/ : /directory depth limit/,
+    );
+  },
+);
 
 it("binds the stored archive's display data to the pending release without exposing it or rebinding on retry", async () => {
   const { t, publish, snapshot, artifact, archiveBlob } = await fixture();

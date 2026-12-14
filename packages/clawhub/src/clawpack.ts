@@ -1,5 +1,9 @@
 import { Gunzip } from "fflate";
-import { findTemplatePackagePathHierarchyCollision } from "./schema/templatePackage.js";
+import {
+  findTemplatePackagePathHierarchyCollision,
+  isTemplateDirectoryFile,
+  MAX_TEMPLATE_DIRECTORY_ENTRIES,
+} from "./schema/templatePackage.js";
 
 type ClawPackEntry = {
   executable?: true;
@@ -8,6 +12,7 @@ type ClawPackEntry = {
 };
 
 type ParsedClawPack = {
+  scriptDirectories?: string[];
   packageName: string;
   packageVersion: string;
   entries: ClawPackEntry[];
@@ -114,7 +119,7 @@ function nextTarOffset(offset: number, size: number) {
   return offset + Math.ceil(size / TAR_BLOCK_SIZE) * TAR_BLOCK_SIZE;
 }
 
-function parseTarEntries(bytes: Uint8Array): ClawPackEntry[] {
+function parseTarEntries(bytes: Uint8Array, scriptDirectories: Set<string>): ClawPackEntry[] {
   const entries: ClawPackEntry[] = [];
   const paths = new Set<string>();
   let offset = 0;
@@ -154,7 +159,15 @@ function parseTarEntries(bytes: Uint8Array): ClawPackEntry[] {
           : {}),
         bytes: bytes.subarray(payloadOffset, payloadEnd),
       });
-    } else if (typeflag !== "5") {
+    } else if (typeflag === "5") {
+      const dir = path.replace(/\/$/, "");
+      if (
+        scriptDirectories.size <= MAX_TEMPLATE_DIRECTORY_ENTRIES &&
+        isTemplateDirectoryFile(dir, "package/template-scripts/")
+      ) {
+        scriptDirectories.add(dir.slice("package/".length));
+      }
+    } else {
       throw new Error("ClawPack may only contain regular files and directories");
     }
 
@@ -187,7 +200,10 @@ export function parseClawPack(
     throw new Error("ClawPack must be a gzip-compressed npm pack tarball", { cause: error });
   }
 
-  return readClawPackEnvelope(parseTarEntries(tarBytes));
+  const scriptDirectories = new Set<string>();
+  const pack = readClawPackEnvelope(parseTarEntries(tarBytes, scriptDirectories));
+  if (scriptDirectories.size) pack.scriptDirectories = [...scriptDirectories];
+  return pack;
 }
 
 // Both tar readers validate paths, sizes and file contents before this step.
