@@ -193,8 +193,8 @@ export function InstallSourcesSection({ reloadKey }: { reloadKey: number }) {
             {count(welcome?.identitiesLast24h)}
           </p>
           <p className="text-sm text-muted-foreground">
-            New setups that installed a plugin from the new-user welcome chat, over the last 24
-            whole UTC hours.
+            Setups that started a plugin install in the welcome chat during the current UTC hour or
+            the previous 23 hours.
           </p>
         </Card>
         <Card>
