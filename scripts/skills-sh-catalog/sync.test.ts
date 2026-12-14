@@ -596,7 +596,7 @@ describe("skills.sh synchronization runner", () => {
     ]);
   });
 
-  it("waits for a live batch lease to clear before retrying the exact cursor", async () => {
+  it("waits for a live batch lease to clear after HTTP 504 before retrying the exact cursor", async () => {
     let now = 1_000;
     let runReads = 0;
     let stepAttempts = 0;
@@ -619,7 +619,7 @@ describe("skills.sh synchronization runner", () => {
       if (body.operation === "step") {
         stepAttempts += 1;
         if (stepAttempts === 1) {
-          throw new DOMException("The operation timed out.", "TimeoutError");
+          return new Response("Gateway Timeout", { status: 504 });
         }
         return response(completedRun("leaderboard"));
       }
@@ -799,7 +799,7 @@ describe("skills.sh synchronization runner", () => {
     ).rejects.toThrow(/batchLeaseExpiresAt/);
   });
 
-  it("continues from the authoritative cursor when a timed-out step already committed", async () => {
+  it("continues from the authoritative cursor when a step committed before HTTP 504", async () => {
     const stepCursors: string[] = [];
     const running = runningLeaderboardCheckpoint("skills-sh:leaderboard:durable", 9, 50);
     const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
@@ -816,7 +816,10 @@ describe("skills.sh synchronization runner", () => {
         case "step":
           stepCursors.push(`${body.page}:${body.offset}`);
           if (body.offset === 50) {
-            throw new DOMException("The operation timed out.", "TimeoutError");
+            return response(
+              { error: { code: "504", message: "An error occurred with your deployment" } },
+              504,
+            );
           }
           return response(completedRun("leaderboard"));
         case "run":
