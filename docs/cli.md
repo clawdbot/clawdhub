@@ -836,6 +836,9 @@ clawhub publisher create opik --display-name "Opik"
   and inspected, including companion skill and native manifests.
 - For GitHub sources, source attribution is auto-populated from the repo, resolved commit, ref, and subpath.
 - For local folders, source attribution is auto-detected from local git when the origin remote points at GitHub.
+- For a local code-plugin `.tgz`, pass both `--source-repo` and `--source-commit`,
+  even for `--dry-run`. The CLI does not infer the source from the archive's
+  parent directory.
 - External code plugins must declare `openclaw.compat.pluginApi` and
   `openclaw.build.openclawVersion` explicitly.
   Top-level `package.json.version` is not used as a fallback for publish validation.
@@ -867,18 +870,33 @@ clawhub publisher create opik --display-name "Opik"
 - Private GitHub repos require `GITHUB_TOKEN`.
 
 ```bash
-clawhub package publish ./plugin.tgz --owner openclaw
+clawhub package publish ./plugin.tgz --owner openclaw \
+  --source-repo openclaw/example-plugin --source-commit "$(git rev-parse HEAD)"
 ```
 
 #### Recommended local flow
 
-Use `--dry-run` first so you can confirm the resolved package metadata and
-source attribution before creating a live release:
+Build the plugin first. `clawhub package pack` runs `npm pack` with scripts
+disabled, so a `prepack` script won't compile TypeScript for you. It checks
+the packed entrypoints, a check that `publish --dry-run` skips.
+
+Run these commands in the plugin folder at the commit you built. Set `repo`
+to your GitHub repository and `archive` to the path printed by `pack`.
 
 ```bash
-npm pack
-clawhub package publish ./my-plugin-1.2.3.tgz --family code-plugin --dry-run
-clawhub package publish ./my-plugin-1.2.3.tgz --family code-plugin --wait
+clawhub package pack .
+repo=myorg/openclaw-my-plugin
+commit=$(git rev-parse HEAD)
+archive=./myorg-openclaw-my-plugin-1.0.0.tgz
+clawhub package publish "$archive" --family code-plugin \
+  --source-repo "$repo" --source-commit "$commit" --dry-run
+```
+
+After reviewing the metadata and source attribution, publish the same archive:
+
+```bash
+clawhub package publish "$archive" --family code-plugin \
+  --source-repo "$repo" --source-commit "$commit" --wait
 ```
 
 #### Local folder flow
@@ -893,8 +911,10 @@ clawhub package publish ./my-plugin --family code-plugin
 
 #### Minimal `package.json` for `--family code-plugin`
 
-External code plugins need a small amount of OpenClaw metadata in
-`package.json`. This minimal manifest is enough for a successful publish:
+This example assumes the tarball includes `openclaw.plugin.json` and the
+compiled file `dist/index.js`. If you declare `./index.ts` instead, ClawHub
+still requires compiled JavaScript in the tarball. Check your `files` list
+if the build output exists locally but is missing from the package.
 
 ```json
 {
@@ -902,7 +922,7 @@ External code plugins need a small amount of OpenClaw metadata in
   "version": "1.0.0",
   "type": "module",
   "openclaw": {
-    "extensions": ["./index.ts"],
+    "extensions": ["./dist/index.js"],
     "compat": {
       "pluginApi": ">=2026.3.24-beta.2"
     },

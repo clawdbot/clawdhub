@@ -70,19 +70,32 @@ clawhub package validate ./example-plugin
 clawhub package publish openclaw/example-plugin
 clawhub package publish openclaw/example-plugin@v1.0.0
 clawhub package publish https://github.com/openclaw/example-plugin --dry-run
-clawhub package publish ./example-plugin-1.0.0.tgz --dry-run
+clawhub package publish ./example-plugin-1.0.0.tgz --dry-run \
+  --source-repo openclaw/example-plugin --source-commit "$(git rev-parse HEAD)"
 clawhub package publish ./example-plugin
 ```
 
 ## Publish code plugins
 
-For ClawPack publish, create the npm-pack tarball yourself and upload that
-exact `.tgz`:
+Build your plugin first. `package pack` checks the packed entrypoints and
+skips npm lifecycle scripts, including `prepack`. For a local `.tgz`, supply
+the GitHub repository and commit even for a dry run. Run this in the plugin
+folder at the commit you built, using your repository and the printed archive path.
 
 ```bash
-npm pack
-clawhub package publish ./my-plugin-1.0.0.tgz --family code-plugin --dry-run
-clawhub package publish ./my-plugin-1.0.0.tgz --family code-plugin
+clawhub package pack .
+repo=myorg/openclaw-my-plugin
+commit=$(git rev-parse HEAD)
+archive=./myorg-openclaw-my-plugin-1.0.0.tgz
+clawhub package publish "$archive" --family code-plugin \
+  --source-repo "$repo" --source-commit "$commit" --dry-run
+```
+
+After reviewing the preview, publish the same archive:
+
+```bash
+clawhub package publish "$archive" --family code-plugin \
+  --source-repo "$repo" --source-commit "$commit"
 ```
 
 For local plugin folders, start with a dry run:
@@ -116,7 +129,9 @@ as ZIPs.
 - `openclaw.compat.pluginApi`
 - `openclaw.build.openclawVersion`
 
-Minimal example:
+This `package.json` example assumes the tarball includes `openclaw.plugin.json`
+and `dist/index.js`. A TypeScript entry such as `./index.ts` also requires
+compiled JavaScript in the tarball.
 
 ```json
 {
@@ -124,7 +139,7 @@ Minimal example:
   "version": "1.0.0",
   "type": "module",
   "openclaw": {
-    "extensions": ["./index.ts"],
+    "extensions": ["./dist/index.js"],
     "compat": {
       "pluginApi": ">=2026.3.24-beta.2"
     },
