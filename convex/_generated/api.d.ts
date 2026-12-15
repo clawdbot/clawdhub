@@ -260,6 +260,7 @@ import type * as lib_skillEvaluationResult from "../lib/skillEvaluationResult.js
 import type * as lib_skillFileAccess from "../lib/skillFileAccess.js";
 import type * as lib_skillFileReadAccess from "../lib/skillFileReadAccess.js";
 import type * as lib_skillHourlyStats from "../lib/skillHourlyStats.js";
+import type * as lib_skillHttpMetadata from "../lib/skillHttpMetadata.js";
 import type * as lib_skillHttpVersions from "../lib/skillHttpVersions.js";
 import type * as lib_skillInstallBackfill from "../lib/skillInstallBackfill.js";
 import type * as lib_skillOfficialBrowse from "../lib/skillOfficialBrowse.js";
@@ -670,6 +671,7 @@ declare const fullApi: ApiFromModules<{
   "lib/skillFileAccess": typeof lib_skillFileAccess;
   "lib/skillFileReadAccess": typeof lib_skillFileReadAccess;
   "lib/skillHourlyStats": typeof lib_skillHourlyStats;
+  "lib/skillHttpMetadata": typeof lib_skillHttpMetadata;
   "lib/skillHttpVersions": typeof lib_skillHttpVersions;
   "lib/skillInstallBackfill": typeof lib_skillInstallBackfill;
   "lib/skillOfficialBrowse": typeof lib_skillOfficialBrowse;

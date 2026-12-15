@@ -74,6 +74,7 @@ import {
   getPublicSkillVersionDownloadBlock,
   getSkillFileModerationInfoFromSkill,
 } from "../lib/skillFileAccess";
+import { buildSkillMetadata, type PublicSkillVersionParsed } from "../lib/skillHttpMetadata";
 import type { PublicSkillVersionSelection } from "../lib/skills/publicVersions";
 import {
   buildDeterministicZip,
@@ -117,7 +118,6 @@ import {
   toOptionalNumber,
   transientConvexErrorResponse,
 } from "./shared";
-import { buildSkillSetup, type PublicSkillVersionParsed } from "./skillDiscoveryV1";
 import {
   parseSkillsShCatalogReference,
   resolveSkillsShInstall,
@@ -1655,7 +1655,7 @@ export async function skillsGetRouterV1Handler(ctx: ActionCtx, request: Request)
     const description = descriptionAccessBlock
       ? null
       : await readSkillDescriptionMarkdown(ctx, result.skill._id, latestVersionId);
-    const setup = buildSkillSetup(result.latestVersion?.parsed);
+    const metadata = buildSkillMetadata(result.latestVersion?.parsed);
 
     return json(
       {
@@ -1679,13 +1679,7 @@ export async function skillsGetRouterV1Handler(ctx: ActionCtx, request: Request)
               license: result.latestVersion.parsed?.license ?? null,
             }
           : null,
-        metadata: result.latestVersion?.parsed?.clawdis
-          ? {
-              setup,
-              os: result.latestVersion.parsed.clawdis.os ?? null,
-              systems: result.latestVersion.parsed.clawdis.nix?.systems ?? null,
-            }
-          : null,
+        metadata,
         owner: result.owner
           ? {
               handle: result.owner.handle ?? null,
