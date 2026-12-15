@@ -3407,6 +3407,157 @@ describe("httpApiV1 handlers", () => {
     ]);
   });
 
+  it.each([
+    { name: "absent parsed metadata", parsed: undefined, metadata: null },
+    { name: "empty parsed metadata", parsed: {}, metadata: null },
+    {
+      name: "empty clawdis metadata",
+      parsed: { clawdis: {} },
+      metadata: { setup: [], os: null, systems: null },
+    },
+    {
+      name: "explicit empty arrays",
+      parsed: {
+        clawdis: { os: [], nix: { systems: [] }, requires: { env: [], config: [] }, envVars: [] },
+      },
+      metadata: { setup: [], os: [], systems: [] },
+    },
+    {
+      name: "ordered trimmed requirements and optional flags",
+      parsed: {
+        clawdis: {
+          os: ["linux", "linux"],
+          nix: { systems: ["x86_64-linux"] },
+          requires: { env: [" TOKEN ", " ", "TOKEN", "SHARED"], config: ["SHARED", " CONFIG "] },
+          envVars: [
+            { name: "TOKEN", required: false },
+            { name: " OPTIONAL ", required: false },
+            { name: "DEFAULT" },
+            { name: "OPTIONAL", required: true },
+            { name: " ", required: false },
+          ],
+        },
+      },
+      metadata: {
+        setup: [
+          { key: "TOKEN", required: true },
+          { key: "SHARED", required: true },
+          { key: "CONFIG", required: true },
+          { key: "OPTIONAL", required: false },
+          { key: "DEFAULT", required: true },
+        ],
+        os: ["linux", "linux"],
+        systems: ["x86_64-linux"],
+      },
+    },
+  ])("preserves list and detail metadata for $name", async ({ parsed, metadata }) => {
+    const skill = {
+      ...makeSkillFixture(),
+      latestVersionId: "skillVersions:1",
+      tags: { latest: "skillVersions:1" },
+    };
+    const version = { ...makeSkillVersionFixture(), parsed };
+    const before = JSON.stringify({ skill, version });
+    const runQuery = vi.fn(async (ref: unknown, args: Record<string, unknown>) => {
+      switch (getFunctionName(ref as never)) {
+        case "skills:listPublicApiPageV1":
+          return {
+            items: [{ ownerHandle: "owner", skill, latestVersion: version }],
+            nextCursor: null,
+          };
+        case "skills:getPublicVersionSelectionsInternal":
+          expect(args.selections).toEqual([{ skillId: "skills:1", versionId: "skillVersions:1" }]);
+          return [{ status: "available", skill, version }];
+        case "skills:getBySlug":
+          return { skill, latestVersion: version, owner: null, moderationInfo: null };
+        case "skills:getPublicVersionSelectionInternal":
+          return { status: "available", skill, version };
+        case "skills:getGitHubSkillContent":
+          return { text: "# Demo\n" };
+        default:
+          throw new Error("Unexpected metadata fixture query");
+      }
+    });
+    const ctx = makeCtx({ runQuery });
+    const transcript = () =>
+      runQuery.mock.calls.map(([ref, args]) => ({
+        name: getFunctionName(ref as never),
+        args: JSON.parse(JSON.stringify(args)),
+      }));
+    const latestVersion = { version: "1.0.0", createdAt: 1, changelog: "c", license: null };
+    const list = await __handlers.listSkillsV1Handler(
+      ctx,
+      new Request("https://example.com/api/v1/skills?limit=1"),
+    );
+    expect(list.status).toBe(200);
+    expect(await list.text()).toBe(
+      JSON.stringify({
+        items: [
+          {
+            ownerHandle: "owner",
+            slug: "demo",
+            displayName: "Demo",
+            summary: "s",
+            description: null,
+            categories: ["other"],
+            tags: { latest: "1.0.0" },
+            stats: {},
+            createdAt: 1,
+            updatedAt: 2,
+            latestVersion,
+            metadata,
+          },
+        ],
+        nextCursor: null,
+      }),
+    );
+    expect(transcript()).toEqual([
+      { name: "skills:listPublicApiPageV1", args: { numItems: 1, sort: "updated" } },
+      {
+        name: "skills:getPublicVersionSelectionsInternal",
+        args: { selections: [{ skillId: "skills:1", versionId: "skillVersions:1" }] },
+      },
+    ]);
+    runQuery.mockClear();
+    const detail = await __handlers.skillsGetRouterV1Handler(
+      ctx,
+      new Request("https://example.com/api/v1/skills/demo"),
+    );
+    expect(detail.status).toBe(200);
+    expect(await detail.text()).toBe(
+      JSON.stringify({
+        skill: {
+          slug: "demo",
+          displayName: "Demo",
+          summary: "s",
+          icon: null,
+          description: "# Demo\n",
+          tags: { latest: "1.0.0" },
+          stats: {},
+          createdAt: 1,
+          updatedAt: 2,
+        },
+        latestVersion,
+        metadata,
+        owner: null,
+        moderation: null,
+      }),
+    );
+    expect(transcript()).toEqual([
+      { name: "skills:getBySlug", args: { slug: "demo" } },
+      {
+        name: "skills:getPublicVersionSelectionsInternal",
+        args: { selections: [{ skillId: "skills:1", versionId: "skillVersions:1" }] },
+      },
+      {
+        name: "skills:getPublicVersionSelectionInternal",
+        args: { skillId: "skills:1", versionId: "skillVersions:1" },
+      },
+      { name: "skills:getGitHubSkillContent", args: { skillId: "skills:1", kind: "readme" } },
+    ]);
+    expect(JSON.stringify({ skill, version })).toBe(before);
+  });
+
   it("lists skills keeps the v1 no-sort default on updated ranking", async () => {
     const runQuery = vi.fn(async (_query: unknown, args: Record<string, unknown>) => {
       if ("cursor" in args || "numItems" in args) {
