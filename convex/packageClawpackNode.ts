@@ -5,6 +5,8 @@ import {
   PackagePublishMetadataSchema,
   hasTemplateScriptMarker,
   MAX_TEMPLATE_FILE_BYTES,
+  MAX_TEMPLATE_DIRECTORY_DEPTH,
+  MAX_TEMPLATE_DIRECTORY_ENTRIES,
   templateScriptLayout,
   validateTemplateScriptDirectory,
 } from "clawhub-schema";
@@ -167,16 +169,35 @@ export const readTemplateScriptsInternal = internalAction({
         [...entries.keys()],
         checked.bundledSources.filter((item) => item.kind === "skill"),
       );
+      if ((pack.scriptDirectories?.length ?? 0) > MAX_TEMPLATE_DIRECTORY_ENTRIES) return [];
+      const directories = new Set<string>();
+      const inventory = [];
+      const eligible = new Map<string, string>();
+      const limit = MAX_TEMPLATE_DIRECTORY_DEPTH + 1;
+      for (const dir of pack.scriptDirectories ?? []) {
+        directories.add(dir.split("/", limit).join("/"));
+      }
+      for (const entry of pack.entries) {
+        if (!isTemplateDirectoryFile(entry.path, "template-scripts/")) continue;
+        const parts = entry.path.split("/");
+        if (parts.length > limit) {
+          directories.add(parts.slice(0, limit).join("/"));
+          continue;
+        }
+        const path = scriptDestination(entry.path);
+        const content = entry.bytes;
+        const previewable =
+          path &&
+          !occupied(path) &&
+          content.length <= MAX_TEMPLATE_FILE_BYTES &&
+          hasTemplateScriptMarker(path, content[0] === 35 && content[1] === 33, entry.executable) &&
+          !content.includes(0) &&
+          decodeUtf8Text(content) !== null;
+        if (path && previewable) eligible.set(entry.path, path);
+        inventory.push({ path: entry.path, size: previewable ? content.length : 0 });
+      }
       try {
-        validateTemplateScriptDirectory(
-          pack.entries
-            .filter(({ path }) => isTemplateDirectoryFile(path, "template-scripts/"))
-            .map((entry) => ({
-              path: entry.path,
-              size: entry.bytes.length > MAX_TEMPLATE_FILE_BYTES ? 0 : entry.bytes.length,
-            })),
-          pack.scriptDirectories,
-        );
+        validateTemplateScriptDirectory(inventory, [...directories]);
       } catch {
         return [];
       }
@@ -184,15 +205,8 @@ export const readTemplateScriptsInternal = internalAction({
       for (const file of files) {
         const entry = entries.get(file.path);
         if (!entry || (await sha256Hex(entry.bytes)) !== file.sha256) return null;
-        const path = scriptDestination(file.path);
-        if (!path || occupied(path) || entry.bytes.length > MAX_TEMPLATE_FILE_BYTES) continue;
-        const content = entry.bytes;
-        if (
-          hasTemplateScriptMarker(path, content[0] === 35 && content[1] === 33, entry.executable) &&
-          !content.includes(0) &&
-          decodeUtf8Text(content) !== null
-        )
-          scripts.push(path);
+        const path = eligible.get(file.path);
+        if (path) scripts.push(path);
       }
       return scripts;
     } catch {

@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 /* @vitest-environment edge-runtime */
 import { register as registerRateLimiter } from "@convex-dev/rate-limiter/test";
+import { MAX_TEMPLATE_DIRECTORY_ENTRIES } from "clawhub-schema";
 import { convexTest } from "convex-test";
 import { gunzipSync, gzipSync } from "fflate";
 import { describe, expect, it, vi } from "vitest";
@@ -26,6 +27,7 @@ async function fixture(
     ignoredAsset?: boolean;
     oversizedAsset?: "indexed" | "unindexed";
     emptyDirectory?: string;
+    deepFiles?: true | "overflow";
     skillCollision?: boolean;
     executable?: boolean;
     largeManifest?: boolean;
@@ -156,6 +158,15 @@ async function fixture(
       const entries: Parameters<typeof npmPackFixtureEntries>[0] = Object.entries(packageFiles);
       if (options.executable)
         entries.push(["package/template-scripts/skills/real/run", "echo hello", 0o755]);
+      if (options.deepFiles) {
+        const folder = "package/template-scripts/" + "x/".repeat(16);
+        entries.push([folder + "notes.txt", "Read me"], [folder + "hidden.py", "print(1)"]);
+        if (options.deepFiles === "overflow") {
+          for (let i = 0; i <= MAX_TEMPLATE_DIRECTORY_ENTRIES; i++) {
+            entries.push([folder + i + "/", ""]);
+          }
+        }
+      }
       if (options.emptyDirectory)
         entries.push(["package/template-scripts/" + options.emptyDirectory, ""]);
       if (options.oversizedAsset) {
@@ -275,10 +286,24 @@ describe("public Template inventory HTTP view", () => {
     expect((await (await t.fetch(scripts)).json()).templateScripts).toEqual(["optional.py"]);
   });
 
+  it("keeps shallow previews beside deep legacy files", async () => {
+    const { t } = await fixture({ mappedScript: true, deepFiles: true });
+    expect((await (await t.fetch(scripts)).json()).templateScripts).toEqual(["optional.py"]);
+  });
+
+  it("does not offer scripts from a truncated directory inventory", async () => {
+    const { t } = await fixture({
+      mappedScript: true,
+      deepFiles: "overflow",
+      emptyDirectory: "aux/",
+    });
+    expect((await (await t.fetch(scripts)).json()).templateScripts).toEqual([]);
+  });
+
   it("counts eligible empty directories before offering scripts", async () => {
     const deep = "x/".repeat(17);
-    const invalid = [deep, "aux/", "optional.py/", "optional.py/empty/", "aux/.git/"];
-    for (const emptyDirectory of [...invalid, "node_modules/" + deep, ".git/aux/", "docs/"]) {
+    const invalid = ["aux/", "optional.py/", "optional.py/empty/", "aux/.git/"];
+    for (const emptyDirectory of [...invalid, deep, "node_modules/" + deep, ".git/aux/", "docs/"]) {
       const { t } = await fixture({ mappedScript: true, emptyDirectory });
       expect
         .soft((await (await t.fetch(scripts)).json()).templateScripts, emptyDirectory)

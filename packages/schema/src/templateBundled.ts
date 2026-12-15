@@ -15,7 +15,7 @@ export const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_PLUGIN_MANIFEST_BYTES = 256 * 1024;
 const MAX_DIRECTORY_BYTES = 20 * 1024 * 1024;
 export const MAX_TEMPLATE_DIRECTORY_ENTRIES = 4096;
-const MAX_DEPTH = 16;
+export const MAX_DEPTH = 16;
 
 /** Match native directory detection precedence without narrowing ordinary package publication. */
 export function selectTemplateBundledPluginManifest(paths: readonly string[]) {
