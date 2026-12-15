@@ -25,6 +25,7 @@ import {
 } from "./templates.js";
 
 export { MAX_TEMPLATE_DIRECTORY_ENTRIES };
+export { MAX_FILE_BYTES as MAX_TEMPLATE_FILE_BYTES } from "./templateBundled.js";
 export { templateDirectoryMember } from "./templatePaths.js";
 export type TemplatePackageTextFile = TemplatePackageFile & {
   shebang?: boolean;

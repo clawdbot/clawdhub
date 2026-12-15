@@ -4,6 +4,7 @@ import {
   parseArk,
   PackagePublishMetadataSchema,
   hasTemplateScriptMarker,
+  MAX_TEMPLATE_FILE_BYTES,
   templateScriptLayout,
   validateTemplateScriptDirectory,
 } from "clawhub-schema";
@@ -170,7 +171,10 @@ export const readTemplateScriptsInternal = internalAction({
         validateTemplateScriptDirectory(
           pack.entries
             .filter(({ path }) => isTemplateDirectoryFile(path, "template-scripts/"))
-            .map((entry) => ({ path: entry.path, size: entry.bytes.length })),
+            .map((entry) => ({
+              path: entry.path,
+              size: entry.bytes.length > MAX_TEMPLATE_FILE_BYTES ? 0 : entry.bytes.length,
+            })),
           pack.scriptDirectories,
         );
       } catch {
@@ -181,7 +185,7 @@ export const readTemplateScriptsInternal = internalAction({
         const entry = entries.get(file.path);
         if (!entry || (await sha256Hex(entry.bytes)) !== file.sha256) return null;
         const path = scriptDestination(file.path);
-        if (!path || occupied(path)) continue;
+        if (!path || occupied(path) || entry.bytes.length > MAX_TEMPLATE_FILE_BYTES) continue;
         const content = entry.bytes;
         if (
           hasTemplateScriptMarker(path, content[0] === 35 && content[1] === 33, entry.executable) &&

@@ -10,7 +10,7 @@ import { isTemplateDirectoryFile, portablePathKey } from "./templatePaths.js";
 import type { TemplateManifest } from "./templates.js";
 
 export type TemplatePackageFile = { path: string; text?: string; size?: number };
-const MAX_FILE_BYTES = 1024 * 1024;
+export const MAX_FILE_BYTES = 1024 * 1024;
 // Native plugin metadata readers have a smaller bound than ordinary support files.
 const MAX_PLUGIN_MANIFEST_BYTES = 256 * 1024;
 const MAX_DIRECTORY_BYTES = 20 * 1024 * 1024;

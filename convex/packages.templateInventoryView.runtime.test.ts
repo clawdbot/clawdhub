@@ -24,7 +24,7 @@ async function fixture(
   options: {
     mappedScript?: boolean;
     ignoredAsset?: boolean;
-    unindexedAsset?: boolean;
+    oversizedAsset?: "indexed" | "unindexed";
     emptyDirectory?: string;
     skillCollision?: boolean;
     executable?: boolean;
@@ -158,8 +158,10 @@ async function fixture(
         entries.push(["package/template-scripts/skills/real/run", "echo hello", 0o755]);
       if (options.emptyDirectory)
         entries.push(["package/template-scripts/" + options.emptyDirectory, ""]);
-      if (options.unindexedAsset)
-        entries.push(["package/template-scripts/extra.bin", new Uint8Array(2 * 1024 * 1024)]);
+      if (options.oversizedAsset) {
+        const file = options.oversizedAsset === "indexed" ? "extra.py" : "extra.bin";
+        entries.push(["package/template-scripts/" + file, "x".repeat(2 * 1024 * 1024)]);
+      }
       const packed = npmPackFixtureEntries(entries);
       // Stored (uncompressed) gzip blocks cross the compressed-size cap deterministically.
       const pack = capacity === "archive" ? gzipSync(gunzipSync(packed), { level: 0 }) : packed;
@@ -174,7 +176,7 @@ async function fixture(
           }),
         ),
       );
-      if (options.unindexedAsset) files.pop();
+      if (options.oversizedAsset === "unindexed") files.pop();
       const file = await ctx.storage.store(new Blob([Uint8Array.from(pack)]));
       const release = await ctx.db.insert("packageReleases", {
         packageId: pkg,
@@ -284,10 +286,13 @@ describe("public Template inventory HTTP view", () => {
     }
   });
 
-  it("counts oversized script assets missing from the release index", async () => {
-    const { t } = await fixture({ mappedScript: true, unindexedAsset: true });
-    expect((await (await t.fetch(scripts)).json()).templateScripts).toEqual([]);
-  });
+  it.each(["indexed", "unindexed"] as const)(
+    "keeps valid previews beside an oversized %s legacy file",
+    async (oversizedAsset) => {
+      const { t } = await fixture({ mappedScript: true, oversizedAsset });
+      expect((await (await t.fetch(scripts)).json()).templateScripts).toEqual(["optional.py"]);
+    },
+  );
 
   it("ignores dependency assets before bounding legacy scripts", async () => {
     const { t } = await fixture({ mappedScript: true, ignoredAsset: true });

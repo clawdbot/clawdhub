@@ -76,6 +76,12 @@ describe("validateTemplatePackageContents", () => {
         files: [...files(), { path: "template-scripts", text: "not a directory" }],
       }).ok,
     ).toBe(false);
+    expect(
+      validateTemplatePackageContents({
+        ...input,
+        files: [...files(), { ...script, text: "x".repeat(2 * 1024 * 1024) }],
+      }).ok,
+    ).toBe(false);
     const renamed = { path: "template-scripts/tools/run", text: "print(1)" };
     expect(validateTemplatePackageContents({ ...input, files: [...files(), renamed] }).ok).toBe(
       false,
