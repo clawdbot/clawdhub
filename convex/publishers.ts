@@ -3182,13 +3182,31 @@ export const listPublicPage = query({
     const publisherSummaries = await getVisiblePublisherListSummaries(ctx, activeRows, {
       includeEmptyPublishers,
     });
-    const itemSummaries = publisherSummaries
-      .filter(
-        (summary) =>
-          (!kindFilter || summary.item.kind === kindFilter) &&
-          matchesPublisherQuery(summary.item, queryText?.toLowerCase() ?? ""),
-      )
-      .sort((a, b) => comparePublisherListItems(a.item, b.item));
+    const itemSummaries = publisherSummaries.filter(
+      (summary) =>
+        (!kindFilter || summary.item.kind === kindFilter) &&
+        matchesPublisherQuery(summary.item, queryText?.toLowerCase() ?? ""),
+    );
+    // Summaries don't carry badges. Rank before slicing, without hydrating every match.
+    const officialIds =
+      queryText && itemSummaries.length > 1
+        ? new Set(
+            (
+              await ctx.db
+                .query("officialPublishers")
+                .withIndex("by_created", (q) => q)
+                .take(MAX_OFFICIAL_PUBLISHER_COUNT)
+            ).map((row) => row.publisherId),
+          )
+        : null;
+    itemSummaries.sort((a, b) => {
+      if (officialIds) {
+        const priority =
+          Number(officialIds.has(b.publisher._id)) - Number(officialIds.has(a.publisher._id));
+        if (priority) return priority;
+      }
+      return comparePublisherListItems(a.item, b.item);
+    });
     const globalPublisherSummaries = kindFilter
       ? officialRows
         ? await getVisiblePublisherListSummaries(ctx, officialRows)
