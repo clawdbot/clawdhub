@@ -441,13 +441,23 @@ export function validateTemplatePackageContents(input: {
 
   const scripts: TemplatePackageTextFile[] = [];
   for (const file of input.publicSubmission ? input.files : []) {
+    const key = portablePathKey(file.path);
+    if (key.startsWith(scriptPrefix) && sources.includes(file.path)) {
+      issues.push(
+        issue(
+          "invalid_template_script",
+          file.path,
+          "Keep workspace sources outside template-scripts/.",
+        ),
+      );
+      continue;
+    }
     const executable = file.executable && file.text !== undefined && !file.text.includes("\0");
     const script = hasTemplateScriptMarker(
       file.path,
       file.shebang ?? file.text?.startsWith("#!") ?? false,
       executable,
     );
-    const key = portablePathKey(file.path);
     if (key === "template-scripts" || isTemplateDirectoryFile(key, scriptPrefix)) {
       if (
         !script ||

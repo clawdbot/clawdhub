@@ -110,6 +110,11 @@ it.each([
   ["reserved directory", ["template-scripts/aux/", ""], /folder names/],
   ["file as folder", ["template-scripts/scripts/brief.py/empty/", ""], /cannot also be a folder/],
   [
+    "mapped ignored source",
+    ["template-scripts/node_modules/notes.txt", "Notes"],
+    /Keep workspace sources outside/,
+  ],
+  [
     "ignored asset",
     ["template-scripts/node_modules/tool/data.bin", new Uint8Array([0, 255])],
     null,
@@ -119,14 +124,21 @@ it.each([
     ["template-scripts/scripts/brief", "\uFEFF#!/bin/sh\necho hello"],
     /Use a script extension/,
   ],
-] as const)("checks the exact script archive (%s)", async (_scenario, entry, error) => {
+] as const)("checks the exact script archive (%s)", async (scenario, entry, error) => {
   const [path, content, mode] = entry;
   const { t, actorUserId } = await fixture();
+  const workspace =
+    scenario === "mapped ignored source"
+      ? `workspace: { files: [{ source: ${path}, path: notes.txt }] }\n`
+      : "";
   const bytes = npmPackFixtureEntries([
     ["package/package.json", JSON.stringify({ name, version, openclaw: { template: "CLAW.md" } })],
     [
       "package/CLAW.md",
-      manifest("Script").replace("categories:", "skills: [{path: research}]\ncategories:"),
+      manifest("Script").replace(
+        "categories:",
+        workspace + "skills: [{path: research}]\ncategories:",
+      ),
     ],
     [
       "package/research/SKILL.md",
