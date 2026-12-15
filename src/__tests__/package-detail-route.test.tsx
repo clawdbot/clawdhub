@@ -765,10 +765,9 @@ describe("plugin detail route", () => {
     );
     const art = container.querySelector(".catalog-detail__icon")!;
     expect(art.querySelector("img")?.getAttribute("src")).toBe(icon);
-    expect(art.querySelector(".marketplace-icon-publisher-mark")).toBeNull();
     fireEvent.error(art.querySelector("img")!);
     expect(art.querySelector("img")?.getAttribute("src")).toBe(logo);
-    expect(art.querySelector(".marketplace-icon-publisher-mark")).toBeTruthy();
+    expect(art.querySelector(".marketplace-icon img:only-child")).toBeTruthy();
     fireEvent.error(art.querySelector("img")!);
     expect(art.querySelector(".lucide-plug")).toBeTruthy();
     rerender(
