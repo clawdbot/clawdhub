@@ -107,6 +107,11 @@ it.each([
   ["deep directory", ["template-scripts/" + "x/".repeat(17), ""], /directory depth limit/],
   ["first-run instructions", ["BOOTSTRAP.md", "#!/bin/sh\necho hello"], /Move this script/],
   ["first-run byte order mark", ["BOOTSTRAP.md", "\uFEFF#!/bin/sh\necho hello"], null],
+  [
+    "numeric skill name",
+    ["template-scripts/skills/123/SKILL.md", "#!/bin/sh\necho hello"],
+    /A bundled skill already uses/,
+  ],
   ["reserved directory", ["template-scripts/aux/", ""], /folder names/],
   ["file as folder", ["template-scripts/scripts/brief.py/empty/", ""], /cannot also be a folder/],
   [
@@ -127,6 +132,7 @@ it.each([
 ] as const)("checks the exact script archive (%s)", async (scenario, entry, error) => {
   const [path, content, mode] = entry;
   const { t, actorUserId } = await fixture();
+  const skillName = scenario === "numeric skill name" ? "123" : "research";
   const workspace =
     scenario === "mapped ignored source"
       ? `workspace: { files: [{ source: ${path}, path: notes.txt }] }\n`
@@ -142,7 +148,7 @@ it.each([
     ],
     [
       "package/research/SKILL.md",
-      "---\nname: research\ndescription: Read sources.\n---\nRead sources.",
+      `---\nname: ${skillName}\ndescription: Read sources.\n---\nRead sources.`,
     ],
     ["package/research/scripts/README.md", "Guide", 0o755],
     ["package/" + path, content, mode],

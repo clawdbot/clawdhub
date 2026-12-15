@@ -132,11 +132,11 @@ async function fixture(
               ...(options.skillCollision
                 ? {
                     "package/skills/real/references": "support",
-                    "package/template-scripts/skills/cite/References/brief.py": "print(3)",
+                    "package/template-scripts/skills/123/References/brief.py": "print(3)",
                     "package/skills/real/guide.py/notes.txt": "support",
-                    "package/template-scripts/skills/cite/Guide.py": "print(4)",
+                    "package/template-scripts/skills/123/Guide.py": "print(4)",
                     "package/skills/real/brief.py": "print(1)",
-                    "package/template-scripts/skills/cite/brief.py": "print(2)",
+                    "package/template-scripts/skills/123/brief.py": "print(2)",
                   }
                 : {}),
               "package/template-scripts/scripts/brief": "\uFEFF#!/bin/sh\necho hello",
@@ -149,7 +149,7 @@ async function fixture(
         "package/workspace/system.md": marker,
         "package/skills/real/SKILL.md":
           "---\nname: " +
-          (options.skillCollision ? "cite" : "Verified skill") +
+          (options.skillCollision ? "123" : "Verified skill") +
           "\ndescription: Real example\n---\n" +
           marker,
       };
@@ -270,7 +270,7 @@ describe("public Template inventory HTTP view", () => {
     },
   );
 
-  it("omits a different script at an installed skill destination", async () => {
+  it("omits a script at a numeric skill destination", async () => {
     const { t } = await fixture({ mappedScript: true, skillCollision: true });
     expect((await (await t.fetch(scripts)).json()).templateScripts).toEqual(["optional.py"]);
   });

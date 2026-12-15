@@ -71,7 +71,12 @@ export function validateTemplateBundledSources(
   manifest: TemplateManifest,
   files: readonly TemplatePackageFile[],
 ) {
-  const sources: Array<{ kind: "skill" | "plugin"; path: string; name?: string }> = [];
+  const sources: Array<{
+    kind: "skill" | "plugin";
+    path: string;
+    name?: string;
+    installId?: string;
+  }> = [];
   const totals = { bytes: 0, files: 0 };
   for (const collection of ["skills", "plugins"] as const) {
     for (const declaration of manifest[collection] ?? []) {
@@ -97,6 +102,7 @@ export function validateTemplateBundledSources(
         return file.text;
       };
       let name: string | undefined;
+      let installId: string | undefined;
       if (collection === "skills") {
         const match = text("SKILL.md")
           .replace(/^\uFEFF/, "")
@@ -112,6 +118,14 @@ export function validateTemplateBundledSources(
         )
           throw new Error(`Bundled skill ${path} requires valid SKILL.md with a description.`);
         name = typeof metadata.name === "string" ? metadata.name.trim() || undefined : undefined;
+        const nativeName =
+          typeof metadata.name === "number" || typeof metadata.name === "boolean"
+            ? String(metadata.name)
+            : name;
+        installId =
+          nativeName && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(nativeName)
+            ? nativeName
+            : path.split("/").at(-1);
       } else {
         const paths = relative.map((file) => file.path);
         const marker = selectTemplateBundledPluginManifest(paths);
@@ -165,6 +179,7 @@ export function validateTemplateBundledSources(
         kind: collection === "skills" ? "skill" : "plugin",
         path,
         ...(name ? { name } : {}),
+        ...(installId ? { installId } : {}),
       });
     }
   }
