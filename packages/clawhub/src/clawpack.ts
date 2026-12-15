@@ -3,6 +3,7 @@ import {
   findTemplatePackagePathHierarchyCollision,
   templateDirectoryMember,
   MAX_TEMPLATE_DIRECTORY_ENTRIES,
+  MAX_TEMPLATE_DIRECTORY_DEPTH,
 } from "./schema/templatePackage.js";
 
 type ClawPackEntry = {
@@ -119,7 +120,10 @@ function nextTarOffset(offset: number, size: number) {
   return offset + Math.ceil(size / TAR_BLOCK_SIZE) * TAR_BLOCK_SIZE;
 }
 
-function parseTarEntries(bytes: Uint8Array, scriptDirectories: Set<string>): ClawPackEntry[] {
+function parseTarEntries(
+  bytes: Uint8Array,
+  scriptDirectories: Map<string, string>,
+): ClawPackEntry[] {
   const entries: ClawPackEntry[] = [];
   const paths = new Set<string>();
   let offset = 0;
@@ -165,7 +169,11 @@ function parseTarEntries(bytes: Uint8Array, scriptDirectories: Set<string>): Cla
     if (scriptDirectories.size <= MAX_TEMPLATE_DIRECTORY_ENTRIES) {
       const member = templateDirectoryMember(path.replace(/\/$/, ""), "package/template-scripts/");
       if (member && (typeflag === "5" || member !== path)) {
-        scriptDirectories.add(member.slice("package/".length));
+        const relative = member.slice("package/".length);
+        const visible = relative.split("/", MAX_TEMPLATE_DIRECTORY_DEPTH + 1).join("/");
+        if (visible !== relative || !scriptDirectories.has(visible)) {
+          scriptDirectories.set(visible, relative);
+        }
       }
     }
 
@@ -198,9 +206,9 @@ export function parseClawPack(
     throw new Error("ClawPack must be a gzip-compressed npm pack tarball", { cause: error });
   }
 
-  const scriptDirectories = new Set<string>();
+  const scriptDirectories = new Map<string, string>();
   const pack = readClawPackEnvelope(parseTarEntries(tarBytes, scriptDirectories));
-  if (scriptDirectories.size) pack.scriptDirectories = [...scriptDirectories];
+  if (scriptDirectories.size) pack.scriptDirectories = [...scriptDirectories.values()];
   return pack;
 }
 

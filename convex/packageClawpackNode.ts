@@ -172,7 +172,7 @@ export const readTemplateScriptsInternal = internalAction({
       if ((pack.scriptDirectories?.length ?? 0) > MAX_TEMPLATE_DIRECTORY_ENTRIES) return [];
       const directories = new Set<string>();
       const inventory = [];
-      const eligible = new Map<string, string>();
+      const eligible = new Set<string>();
       const limit = MAX_TEMPLATE_DIRECTORY_DEPTH + 1;
       for (const dir of pack.scriptDirectories ?? []) {
         directories.add(dir.split("/", limit).join("/"));
@@ -184,17 +184,16 @@ export const readTemplateScriptsInternal = internalAction({
           directories.add(parts.slice(0, limit).join("/"));
           continue;
         }
-        const path = scriptDestination(entry.path);
+        const path = entry.path.slice("template-scripts/".length);
         const content = entry.bytes;
-        const previewable =
-          path &&
-          !occupied(path) &&
+        const script =
+          !parts.some((part) => part.startsWith(".")) &&
           content.length <= MAX_TEMPLATE_FILE_BYTES &&
           hasTemplateScriptMarker(path, content[0] === 35 && content[1] === 33, entry.executable) &&
           !content.includes(0) &&
           decodeUtf8Text(content) !== null;
-        if (path && previewable) eligible.set(entry.path, path);
-        inventory.push({ path: entry.path, size: previewable ? content.length : 0 });
+        if (script) eligible.add(entry.path);
+        inventory.push({ path: entry.path, size: script ? content.length : 0 });
       }
       try {
         validateTemplateScriptDirectory(inventory, [...directories]);
@@ -205,8 +204,9 @@ export const readTemplateScriptsInternal = internalAction({
       for (const file of files) {
         const entry = entries.get(file.path);
         if (!entry || (await sha256Hex(entry.bytes)) !== file.sha256) return null;
-        const path = eligible.get(file.path);
-        if (path) scripts.push(path);
+        if (!eligible.has(file.path)) continue;
+        const path = scriptDestination(file.path);
+        if (path && !occupied(path)) scripts.push(path);
       }
       return scripts;
     } catch {

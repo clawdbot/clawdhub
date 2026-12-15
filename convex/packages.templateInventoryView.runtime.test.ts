@@ -28,6 +28,7 @@ async function fixture(
     oversizedAsset?: "indexed" | "unindexed";
     emptyDirectory?: string;
     deepFiles?: true | "overflow";
+    blockedScripts?: boolean;
     skillCollision?: boolean;
     executable?: boolean;
     largeManifest?: boolean;
@@ -89,7 +90,7 @@ async function fixture(
                   ? [{ source: "template-scripts/brief.py", path: "scripts/brief.py" }]
                   : []),
                 {
-                  path: "skills/notes/SKILL.md",
+                  path: options.blockedScripts ? "tools" : "skills/notes/SKILL.md",
                   source:
                     options.legacy === "missing-workspace"
                       ? "workspace/not-published.md"
@@ -156,6 +157,12 @@ async function fixture(
           marker,
       };
       const entries: Parameters<typeof npmPackFixtureEntries>[0] = Object.entries(packageFiles);
+      if (options.blockedScripts) {
+        const text = "x".repeat(1024 * 1024);
+        for (let i = 0; i < 20; i++) {
+          entries.push(["package/template-scripts/tools/" + i + ".py", text]);
+        }
+      }
       if (options.executable)
         entries.push(["package/template-scripts/skills/real/run", "echo hello", 0o755]);
       if (options.deepFiles) {
@@ -291,12 +298,22 @@ describe("public Template inventory HTTP view", () => {
     expect((await (await t.fetch(scripts)).json()).templateScripts).toEqual(["optional.py"]);
   });
 
-  it("does not offer scripts from a truncated directory inventory", async () => {
+  it("counts visible directories before limiting deep siblings", async () => {
+    const { t } = await fixture({ mappedScript: true, deepFiles: "overflow" });
+    expect((await (await t.fetch(scripts)).json()).templateScripts).toEqual(["optional.py"]);
+  });
+
+  it("rejects a reserved folder after deep siblings", async () => {
     const { t } = await fixture({
       mappedScript: true,
       deepFiles: "overflow",
       emptyDirectory: "aux/",
     });
+    expect((await (await t.fetch(scripts)).json()).templateScripts).toEqual([]);
+  });
+
+  it("counts script bytes before filtering occupied destinations", async () => {
+    const { t } = await fixture({ mappedScript: true, blockedScripts: true });
     expect((await (await t.fetch(scripts)).json()).templateScripts).toEqual([]);
   });
 
