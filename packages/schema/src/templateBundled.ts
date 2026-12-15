@@ -33,19 +33,20 @@ export function selectTemplateBundledPluginManifest(paths: readonly string[]) {
 export function validateTemplateDirectory(
   path: string,
   selected: readonly TemplatePackageFile[],
-  totals = { bytes: 0, files: 0 },
+  bundledTotals?: { bytes: number; files: number },
 ) {
+  const totals = bundledTotals ?? { bytes: 0, files: 0 };
   const entries = new Map<string, string>();
   for (const file of selected) {
     const segments = file.path.slice(path.length + 1).split("/");
     if (segments.length > MAX_DEPTH)
-      throw new Error(`Bundled dependency ${path} exceeds its directory depth limit.`);
+      throw new Error(`The folder ${path} exceeds its directory depth limit.`);
     for (let index = 1; index <= segments.length; index++) {
       const entryPath = segments.slice(0, index).join("/");
       const key = portablePathKey(entryPath);
       const existing = entries.get(key);
       if (existing !== undefined && existing !== entryPath)
-        throw new Error(`Bundled dependency ${path} has colliding directory paths.`);
+        throw new Error(`The folder ${path} has colliding directory paths.`);
       entries.set(key, entryPath);
     }
     const size =
@@ -53,7 +54,7 @@ export function validateTemplateDirectory(
       (file.text === undefined ? undefined : new TextEncoder().encode(file.text).byteLength);
     if (size === undefined || !Number.isSafeInteger(size) || size < 0 || size > MAX_FILE_BYTES)
       throw new Error(
-        `Bundled dependency file ${file.path} is missing its verified size or exceeds ${MAX_FILE_BYTES} bytes.`,
+        `The file ${file.path} is missing its verified size or exceeds ${MAX_FILE_BYTES} bytes.`,
       );
     totals.bytes += size;
     totals.files++;
@@ -63,7 +64,11 @@ export function validateTemplateDirectory(
     totals.files > MAX_TEMPLATE_DIRECTORY_ENTRIES ||
     totals.bytes > MAX_DIRECTORY_BYTES
   )
-    throw new Error("Bundled dependencies exceed their file count or total byte limit.");
+    throw new Error(
+      bundledTotals
+        ? "Bundled dependencies exceed their file count or total byte limit."
+        : `Remove or shrink optional scripts. Keep template-scripts/ within ${MAX_TEMPLATE_DIRECTORY_ENTRIES} files and folders and ${MAX_DIRECTORY_BYTES / (1024 * 1024)} MiB total.`,
+    );
 }
 
 /** Only artifact-selected metadata is interpreted; binary support files retain their verified size. */

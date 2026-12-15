@@ -142,7 +142,15 @@ describe("validateTemplatePackageContents", () => {
       publicSubmission: true,
       files: [...files(), ...scripts],
     });
-    expect(result.ok).toBe(false);
+    expect(result).toMatchObject({
+      ok: false,
+      issues: [
+        {
+          code: "invalid_template_script",
+          message: expect.stringMatching(/optional scripts.*20 MiB/i),
+        },
+      ],
+    });
   });
 
   it("keeps supporting files but rejects bundled skill scripts without a shebang", () => {
