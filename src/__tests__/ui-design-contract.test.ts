@@ -498,12 +498,12 @@ describe("restored UI design contract", () => {
     expect(cssRule(css, ".navbar-search-typeahead-icon .marketplace-icon-org")).toContain(
       "border-radius: var(--oc-radius-inset)",
     );
-    expect(
-      cssRule(css, ".navbar-search-typeahead-icon .marketplace-icon-user .marketplace-icon-image"),
-    ).toContain("filter: none");
-    expect(
-      cssRule(css, ".navbar-search-typeahead-icon .marketplace-icon-org .marketplace-icon-image"),
-    ).toContain("filter: grayscale(1)");
+    const avatars = cssRule(
+      css,
+      ".navbar-search-typeahead-icon .marketplace-icon-user .marketplace-icon-image,\n.navbar-search-typeahead-icon .marketplace-icon-org .marketplace-icon-image",
+    );
+    expect(avatars).toContain("filter: none");
+    expect(avatars).toContain("opacity: 1");
     expect(
       cssRule(
         css,

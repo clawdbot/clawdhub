@@ -2083,7 +2083,7 @@ describe("publishers membership controls", () => {
         totalStars: 1,
       }),
       makePersonalPublisher("bob", {
-        displayName: "Bob Tools",
+        displayName: "Bob Labs",
         publishedSkills: 1,
         totalInstalls: 2,
         totalDownloads: 8,
@@ -2097,6 +2097,7 @@ describe("publishers membership controls", () => {
         totalStars: 2,
       }),
     ];
+    const officialRows = [{ publisherId: "publishers:bob" }, { publisherId: "publishers:alice" }];
     const ctx = {
       db: {
         get: vi.fn(async (id: string) => {
@@ -2163,8 +2164,15 @@ describe("publishers membership controls", () => {
             ) {
               return indexedRows([]);
             }
+            if (table === "officialPublishers" && indexName === "by_created") {
+              return { take: vi.fn(async () => officialRows) };
+            }
             if (table === "officialPublishers" && indexName === "by_publisher") {
-              return { unique: vi.fn(async () => null) };
+              return {
+                unique: vi.fn(async () =>
+                  officialRows.find((row) => row.publisherId === fields.publisherId),
+                ),
+              };
             }
             throw new Error(`unexpected ${table} index ${indexName}`);
           }),
@@ -2181,6 +2189,22 @@ describe("publishers membership controls", () => {
     expect(result.counts).toEqual({ all: 1, individuals: 1, organizations: 0 });
     expect(result.globalCounts).toEqual({ all: 3, individuals: 2, organizations: 1 });
     expect(result.page.map((item) => item.handle)).toEqual(["alice"]);
+
+    // All three names contain “a”. The most downloaded publisher is not official.
+    const first = await listPublicPageHandler(ctx as never, {
+      query: "a",
+      paginationOpts: { cursor: null, numItems: 2 },
+    });
+    expect(first.page.map((item) => item.handle)).toEqual(["alice", "bob"]);
+    const second = await listPublicPageHandler(ctx as never, {
+      query: "a",
+      paginationOpts: { cursor: first.continueCursor, numItems: 2 },
+    });
+    expect(second.page.map((item) => item.handle)).toEqual(["openclaw"]);
+    const browse = await listPublicPageHandler(ctx as never, {
+      paginationOpts: { cursor: null, numItems: 3 },
+    });
+    expect(browse.page.map((item) => item.handle)).toEqual(["openclaw", "alice", "bob"]);
   });
 
   it("finds publishers outside the popular install window via handle prefix search", async () => {

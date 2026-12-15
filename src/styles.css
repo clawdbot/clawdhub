@@ -18368,11 +18368,9 @@ a[class*="rounded-full"] {
   border: 0 !important;
 }
 
-/* Plugin and Template artwork keeps its own colors; glyphs and other images stay muted. */
+/* Keep creator avatars and plugin and template artwork in their original colors. */
 .navbar-search-typeahead-icon .marketplace-icon-glyph,
-.navbar-search-typeahead-icon
-  .marketplace-icon:not(.marketplace-icon-plugin, .marketplace-icon-template)
-  .marketplace-icon-image {
+.navbar-search-typeahead-icon .marketplace-icon-skill .marketplace-icon-image {
   filter: grayscale(1);
   opacity: 0.82;
 }
@@ -18385,13 +18383,8 @@ a[class*="rounded-full"] {
   border-radius: var(--oc-radius-inset);
 }
 
-.navbar-search-typeahead-icon .marketplace-icon-org .marketplace-icon-glyph,
+.navbar-search-typeahead-icon .marketplace-icon-user .marketplace-icon-image,
 .navbar-search-typeahead-icon .marketplace-icon-org .marketplace-icon-image {
-  filter: grayscale(1);
-  opacity: 0.82;
-}
-
-.navbar-search-typeahead-icon .marketplace-icon-user .marketplace-icon-image {
   filter: none;
   opacity: 1;
 }
