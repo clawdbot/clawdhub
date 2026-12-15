@@ -150,15 +150,21 @@ clawhub update @openclaw/demo --force
 
 ## A plugin install fails in OpenClaw
 
-- Use the explicit ClawHub source on released OpenClaw versions through
-  `2026.10.4`. This form also works on updated builds:
+- Use the explicit ClawHub source on OpenClaw versions before `2026.11.5`. This
+  form also works on current versions:
 
 ```bash
 openclaw plugins install clawhub:<package>
 ```
 
-- Prefix-free commands require an updated main/dev build with ClawHub-default
-  support. On older versions, a bare package name can select npm instead.
+- Prefix-free commands, including the one shown on ClawHub plugin pages, require
+  OpenClaw `2026.11.5` or later. On older versions, an unprefixed package name
+  selects npm instead.
+- If OpenClaw warns that it is installing the plugin "from local path", the
+  directory you ran the command in has a file or folder with the same name as the
+  package, for example `./@composio/composio`. OpenClaw checks for a local path
+  before it looks on ClawHub. Run the command from another directory, or use the
+  explicit `clawhub:<package>` form, which never selects a local path.
 - If the plugin is only available on npm, use
   `openclaw plugins install npm:<package>`.
 - Check the package detail page for scan status and compatibility metadata.

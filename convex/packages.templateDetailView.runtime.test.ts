@@ -150,7 +150,7 @@ describe("website Template detail projection", () => {
   it("leaves plugin metadata unchanged when a caller opts in", async () => {
     const { t, pkg } = await fixture();
     await t.run((ctx) => ctx.db.patch(pkg, { family: "code-plugin" }));
-    const url = "/api/v1/packages/" + name;
+    const url = scoped;
     const ordinary = await t.fetch(url);
     const response = await t.fetch(url + view);
     expect(response.status).toBe(200);

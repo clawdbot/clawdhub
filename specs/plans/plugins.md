@@ -1055,14 +1055,34 @@ openclaw plugins install clawhub:@scope/pkg
 ```
 
 The plugin detail Install card uses the same shared install card as skills: an
-`Install` heading, `CLI` and `Prompt` tabs, and one copyable block. The CLI tab
-shows `openclaw plugins install clawhub:<package-name>` so the displayed and
-copied command selects ClawHub on released clients as well as main/dev builds.
-OpenClaw 2026.11.2 still routes unprefixed package specs to npm; the default-source
-change on main is not a released-client compatibility guarantee (see #4491).
-Unscoped names retain `@latest` (`clawhub:discord@latest`) to distinguish registry
-packages from bundled plugin IDs; scoped names stay as-is after the prefix.
-The Prompt tab shows only `Install the <package-name> package from ClawHub`. Do not add
+`Install` heading, `CLI` and `Prompt` tabs, and one copyable block. The CLI tab,
+and the "Copy CLI command" item in the header install menu, show
+`openclaw plugins install <package-name>` with no `clawhub:` source prefix.
+OpenClaw 2026.11.5 and later install package specs from ClawHub by default, and
+both supported release channels are past that version. OpenClaw 2026.11.4 and
+earlier route an unprefixed spec to npm, which is why the prefix was shown until
+those releases aged out (see #4491); the public docs keep the explicit form for
+them. Bundled IDs continue to select bundled plugins first.
+
+The plugin detail Install card uses the official plugin runtime ID for a bare
+shortcut, and `@publisher/package` for community plugins. Keep the explicit
+version for a beta-only release. CLI copy, prompt and desktop install must target
+the same distribution. Keep canonical publisher URLs based on package names.
+
+A live official plugin ID belongs to one package across publishers, including
+code and bundle plugins. Reject new conflicting official publications, restores,
+transfers and official grants. Community publishers can use the same ID in their
+own namespaces. No automatic replacement, fallback to a community package or
+separate shortcut registration is allowed.
+
+OpenClaw also checks an unprefixed argument as a local path before it defaults to
+ClawHub, so a same-named file or folder in the working directory is selected
+instead and OpenClaw stops at its non-ClawHub source warning. That is accepted for
+the shorter command: it needs a matching path, it fails at a visible prompt rather
+than installing something else silently, and `docs/troubleshooting.md` gives the
+explicit `clawhub:` form as the recovery. Removing the collision is an OpenClaw
+CLI change, not something the page can do without the prefix.
+The Prompt tab shows only `Install the <install-reference> package from ClawHub`. Do not add
 version labels or explanatory subtext to this card. Skill commands and prompts
 remain unchanged. Keep additional CLI compatibility guidance in the public docs.
 

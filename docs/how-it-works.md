@@ -46,18 +46,17 @@ metadata before installing. Package records can include API compatibility,
 minimum gateway version, host targets, environment requirements, and artifact
 digests.
 
-Released OpenClaw versions through `2026.10.4` select ClawHub with a prefix:
+The explicit ClawHub source works on every OpenClaw version:
 
 ```bash
 openclaw plugins install clawhub:<package>
 ```
 
-Updated main/dev builds with ClawHub-default support also accept
-`openclaw plugins install @composio/composio` without a prefix. Unscoped package
-names use `@latest`, such as `episodic-claw@latest`, to avoid bundled plugin
-shortcuts. Keep the explicit `clawhub:` form on released versions through
-`2026.10.4`; it also works on updated builds. Use
-`openclaw plugins install npm:<package>` to install directly from npm.
+On OpenClaw `2026.11.5` and later, use `openclaw plugins install <id>` for
+an official plugin and `openclaw plugins install @publisher/package` for a
+specific publisher. Bundled plugin IDs still take precedence. To explicitly
+select ClawHub, add `clawhub:` before the reference. Earlier versions need
+that prefix because they default to npm. Use `npm:` to select npm explicitly.
 
 ## Publishing
 

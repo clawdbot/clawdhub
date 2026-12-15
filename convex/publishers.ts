@@ -16,7 +16,10 @@ import {
 import { GITHUB_ORG_MEMBERSHIP_VERIFICATION_MAX_AGE_MS } from "./lib/githubOrgMemberships";
 import { isOfficialPublisher, toPublicPublisherWithOfficial } from "./lib/officialPublishers";
 import { hasNoPublishedPackageVersions } from "./lib/packageReleaseVisibility";
-import { assertPackageRuntimeIdAvailable } from "./lib/packageRuntimeIdentity";
+import {
+  assertOfficialPublisherPluginIds,
+  assertPackageRuntimeIdAvailable,
+} from "./lib/packageRuntimeIdentity";
 import { upsertPackageSearchDigest } from "./lib/packageSearchDigest";
 import { extractPackageDigestFields } from "./lib/packageSearchDigestProjection";
 import { isPackageBlockedFromPublic } from "./lib/packageSecurity";
@@ -4053,6 +4056,7 @@ export const addOfficialPublisherInternal = internalMutation({
       createdAt: now,
       updatedAt: now,
     });
+    await assertOfficialPublisherPluginIds(ctx, publisher._id);
     await ctx.db.insert("auditLogs", {
       actorUserId: args.actorUserId,
       action: "publisher.official.add",

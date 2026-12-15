@@ -3,12 +3,11 @@ import {
   getTemplateCategoryLabel,
   resolveDeclaredTemplateCategory,
 } from "clawhub-schema/catalogMetadata";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { hasOfficialBadge } from "../lib/badges";
 import { formatCompactStat } from "../lib/numberFormat";
 import { buildPublisherProfileHref } from "../lib/ownerRoute";
 import {
-  fetchPackageFile,
   fetchTemplateScripts,
   getPackageArtifactDownloadPath,
   getPackageDownloadPath,
@@ -20,6 +19,7 @@ import {
   workspaceContentsFromDestinations,
 } from "../lib/templateDetail";
 import type { TemplateDisplayInventory } from "../lib/templateDisplayInventory";
+import { TemplateFileReader } from "../lib/templateFileReader";
 import {
   buildTemplateInstallRef,
   buildTemplateSecurityAuditHref,
@@ -58,6 +58,7 @@ export function TemplateDetailPage({
   pendingNotice?: ReactNode;
 }) {
   const pkg = detail.package!;
+  const readFile = useContext(TemplateFileReader);
   const [scripts, setScripts] = useState<string[] | null>();
   useEffect(() => {
     if (!detail.hasTemplateScriptCandidates || !pkg.latestVersion || detail.templateDisplayOnly)
@@ -83,7 +84,7 @@ export function TemplateDetailPage({
   useEffect(() => {
     if (!version || !manifestPath) return undefined;
     let active = true;
-    void fetchPackageFile(pkg.name, manifestPath, version).then(
+    void readFile(pkg.name, manifestPath, version).then(
       (raw) => {
         if (active) setDocumentResult({ contents: raw });
       },
@@ -94,7 +95,7 @@ export function TemplateDetailPage({
     return () => {
       active = false;
     };
-  }, [pkg.name, manifestPath, version, documentAttempt]);
+  }, [readFile, pkg.name, manifestPath, version, documentAttempt]);
   const documentLoading = Boolean(display) && !documentResult;
   const contents = display ? (documentResult?.contents ?? null) : suppliedContents;
   const { markdown, manifest } = useMemo(() => parseTemplateDocument(contents), [contents]);
@@ -192,7 +193,7 @@ export function TemplateDetailPage({
   useEffect(() => {
     if (!soulPath || !pkg.latestVersion || !supportedManifest) return undefined;
     let active = true;
-    void fetchPackageFile(pkg.name, soulPath, pkg.latestVersion).then(
+    void readFile(pkg.name, soulPath, pkg.latestVersion).then(
       (text) => {
         if (active) setSoulResult({ contents: text });
       },
@@ -203,7 +204,7 @@ export function TemplateDetailPage({
     return () => {
       active = false;
     };
-  }, [soulPath, pkg.name, pkg.latestVersion, supportedManifest, soulAttempt]);
+  }, [readFile, soulPath, pkg.name, pkg.latestVersion, supportedManifest, soulAttempt]);
   const soul = supportedManifest ? (soulPath ? soulResult?.contents : markdown) : null;
   const releaseDate = (value: number) => (
     <time dateTime={new Date(value).toISOString()}>
@@ -270,10 +271,10 @@ export function TemplateDetailPage({
                 publication={pkg.latestVersionPublication}
               />
               {categories.length > 0 && (
-                <CatalogDetailFact label="Categories">
+                <CatalogDetailFact label="Categories" wide>
                   {categories.map((category) => (
                     <span key={category} className="template-catalog-category">
-                      {category}
+                      <span>{category}</span>
                     </span>
                   ))}
                 </CatalogDetailFact>

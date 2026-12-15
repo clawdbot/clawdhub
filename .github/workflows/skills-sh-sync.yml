@@ -41,7 +41,7 @@ permissions:
 
 jobs:
   sync:
-    # Deploy pauses rollouts; hold its group through sync cleanup and proof upload.
+    # Queue deployments behind the whole sync, including cleanup and proof upload.
     concurrency:
       group: deploy-production
       queue: max

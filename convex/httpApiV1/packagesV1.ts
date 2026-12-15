@@ -76,8 +76,9 @@ import { sha256Hex } from "../lib/hash";
 import { corsHeaders, mergeHeaders } from "../lib/httpHeaders";
 import { applyRateLimit } from "../lib/httpRateLimit";
 import { parseStrictBooleanQueryParam as parseBooleanQueryParam } from "../lib/httpUtils";
+import { parseInstallSource } from "../lib/installSource";
 import { verifyOpenClawPublishAuthorization } from "../lib/openClawPublishAuthorization";
-import { streamClawPackRelease } from "../lib/packageArchiveHttp";
+import { recordInstallSourceMetric, streamClawPackRelease } from "../lib/packageArchiveHttp";
 import { toReleaseArtifact } from "../lib/packageArtifacts";
 import {
   assertClawPackPublicationIdentity,
@@ -4070,6 +4071,8 @@ export async function packagesGetRouterV1Handler(ctx: ActionCtx, request: Reques
         request.url,
       );
       url.searchParams.set("version", release.version);
+      const installSource = parseInstallSource(request, publicPackage!.family);
+      if (installSource) url.searchParams.set("installSource", installSource);
       return new Response(null, {
         status: 307,
         headers: mergeHeaders(rate.headers, { Location: url.toString() }, corsHeaders()),
@@ -4278,6 +4281,7 @@ export async function packagesGetRouterV1Handler(ctx: ActionCtx, request: Reques
     } catch {
       // Best-effort metric path; never fail package downloads.
     }
+    await recordInstallSourceMetric(ctx, request, publicPackage!, viewerUserId ?? null);
     return new Response(streamPackageZip(zip), {
       status: 200,
       headers: mergeHeaders(

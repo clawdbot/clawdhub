@@ -121,6 +121,16 @@ export function isRateLimitedPackageApiError(
   return error instanceof PackageApiError && error.status === 429;
 }
 
+// A bare name can match several publishers' skills. The registry answers that lookup with 409
+// and a list of choices instead of a package.
+export function isAmbiguousSkillSlugPackageApiError(error: unknown): error is PackageApiError {
+  return (
+    error instanceof PackageApiError &&
+    error.status === 409 &&
+    /AMBIGUOUS_SKILL_SLUG|^Ambiguous skill slug/.test(error.message)
+  );
+}
+
 function normalizeApiPath(path: string) {
   return path.startsWith("/") ? path : `/${path}`;
 }
@@ -513,11 +523,14 @@ export async function fetchPluginCatalog(params: {
 export async function fetchPackageDetail(
   name: string,
   view?: "template-detail" | "template-inventory",
+  viewerMode: PackageApiViewerMode = "request",
 ): Promise<PackageDetailResponse> {
   const url = await packageApiUrl(`${ApiRoutes.packages}/${encodeURIComponent(name)}`);
   if (view === "template-inventory") {
     url.searchParams.set("inventoryFallback", "website");
-    if (typeof window === "undefined") {
+    if (viewerMode === "anonymous") {
+      url.searchParams.set("view", view);
+    } else if (typeof window === "undefined") {
       // SSR knows whether this request is carrying viewer credentials. Never probe a denied
       // public inventory and then retry the same release using a more privileged read.
       const headers = await getForwardedHeaders("request");
@@ -534,7 +547,7 @@ export async function fetchPackageDetail(
       );
     }
   } else if (view) url.searchParams.set("view", view);
-  const response = await packageFetch(url, "application/json");
+  const response = await packageFetch(url, "application/json", undefined, viewerMode);
   if (response.status === 404) {
     return { package: null, owner: null };
   }
@@ -576,13 +589,13 @@ export async function fetchPackageVersions(
 export async function fetchPackageVersion(
   name: string,
   version: string,
-  options?: { throwOnError?: boolean },
+  options?: { throwOnError?: boolean; viewerMode?: PackageApiViewerMode },
 ): Promise<PackageVersionDetail | null> {
   try {
     const url = await packageApiUrl(
       `${ApiRoutes.packages}/${encodeURIComponent(name)}/versions/${encodeURIComponent(version)}`,
     );
-    return await fetchJson<PackageVersionDetail>(url);
+    return await fetchJson<PackageVersionDetail>(url, undefined, options?.viewerMode);
   } catch (error) {
     // Exact-release audit pages distinguish a missing release from a retryable
     // registry failure. Keep other callers' existing best-effort SSR behavior.
@@ -602,7 +615,7 @@ export async function fetchTemplateScript(
   const url = await packageApiUrl(`${ApiRoutes.packages}/${encodeURIComponent(name)}/file`);
   url.searchParams.set("path", path);
   url.searchParams.set("version", version);
-  const response = await packageFetch(url, "application/octet-stream", signal);
+  const response = await packageFetch(url, "application/octet-stream", signal, "anonymous");
   if (response.ok) return decodeUtf8Text(new Uint8Array(await response.arrayBuffer()));
   if ([403, 404, 410, 413, 415, 423].includes(response.status)) return null;
   throw await createPackageApiError(response);
@@ -612,12 +625,13 @@ export async function fetchPackageFile(
   name: string,
   path: string,
   version?: string | null,
+  viewerMode: PackageApiViewerMode = "request",
 ): Promise<string | null> {
   const url = await packageApiUrl(`${ApiRoutes.packages}/${encodeURIComponent(name)}/file`);
   url.searchParams.set("path", path);
   url.searchParams.set("preview", "1");
   if (version) url.searchParams.set("version", version);
-  const response = await packageFetch(url, "text/plain");
+  const response = await packageFetch(url, "text/plain", undefined, viewerMode);
   if (response.ok) return await response.text();
   if (
     response.status === 403 ||

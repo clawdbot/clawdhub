@@ -1062,7 +1062,16 @@ Notes:
 - Package read routes also accept a Template's publisher-qualified reference:
   `@publisher/slug` resolves an unscoped Template `slug` owned by `publisher`
   when no package has that exact scoped name. The response keeps the stored
-  `package.name`. Plugins resolve by exact name only.
+  `package.name`.
+- For plugin metadata, a bare name selects a public official plugin by its
+  manifest ID, not by package basename. A community plugin alone is not a match.
+  An explicit `@publisher/package` selects that package, or an unscoped plugin
+  belonging to that publisher when no live exact scoped package exists. Use
+  the returned `package.name` for version, file, security and artifact requests.
+  The install shortcut does not apply to writes or change package ownership.
+  `package.barePluginIdAvailable: false` on a qualified listing means its ID
+  is ambiguous or no longer official. Use its qualified name instead. Registry
+  jobs with a stored name can request `?view=stored-package` for exact metadata.
 - Template package metadata may include bounded `templateManifestSummary` and
   `templateProfilePolicyVersion: 1`. The summary exposes identity and resource
   counts, never the full manifest, prompt body, bootstrap, or profile contents.
@@ -1296,10 +1305,20 @@ Notes:
 
 Downloads the version artifact through the explicit resolver path.
 
+Query params:
+
+- `installSource` (optional): analytics attribution for where an OpenClaw plugin install started.
+  Recognized values are `openclaw-control-ui`, `openclaw-chat`, `openclaw-cli`, and
+  `openclaw-welcome`. A missing or unrecognized value is ignored and the download is served
+  unchanged. Only plugin downloads on the two package download routes are attributed; Template
+  downloads and npm mirror requests do not contribute. The value grants no access. See
+  [Telemetry](./telemetry.md#install-source-labels).
+
 Notes:
 
 - ClawPack versions stream the exact uploaded npm-pack `.tgz` bytes.
-- Legacy ZIP versions redirect to `/api/v1/packages/{name}/download?version=`.
+- Legacy ZIP versions redirect to `/api/v1/packages/{name}/download?version=`, keeping a
+  recognized `installSource`.
 - Uses the download rate bucket.
 
 ### `GET /api/v1/packages/{name}/readiness`
@@ -1667,6 +1686,7 @@ Query params:
 
 - `version` (optional)
 - `tag` (optional)
+- `installSource` (optional): the same attribution label as the artifact download route.
 
 Notes:
 

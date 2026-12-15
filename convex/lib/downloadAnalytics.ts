@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { installSource } from "./installSource";
 
 export const analyticsScanValidator = v.object({
   eventsScanned: v.number(),
@@ -43,4 +44,29 @@ export const analyticsSummaryValidator = v.object({
   counterLagNote: v.string(),
   eligibilityNote: v.string(),
   consistencyNote: v.string(),
+});
+
+export const installSourceSummaryValidator = v.object({
+  windowStartAt: v.number(),
+  windowEndAt: v.number(),
+  countingPaused: v.boolean(),
+  sources: v.array(
+    v.object({
+      source: installSource,
+      identitiesLast24h: v.number(),
+      downloadsLast24h: v.number(),
+      identitiesAllTime: v.number(),
+      downloadsAllTime: v.number(),
+      lastCountedAt: v.union(v.number(), v.null()),
+      packages: v.array(
+        v.object({
+          packageId: v.id("packages"),
+          packageName: v.string(),
+          downloadsAllTime: v.number(),
+        }),
+      ),
+      packagesTruncated: v.boolean(),
+    }),
+  ),
+  accuracyNote: v.string(),
 });

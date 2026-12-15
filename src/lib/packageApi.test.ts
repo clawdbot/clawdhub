@@ -27,6 +27,7 @@ import {
   fetchPackageVersions,
   fetchPluginCatalog,
   fetchTemplateCatalog,
+  fetchTemplateScript,
   getPackageDownloadPath,
   PackageApiError,
 } from "./packageApi";
@@ -310,6 +311,18 @@ describe("package API reads", () => {
     expect(url.searchParams.get("isOfficial")).toBe("true");
     expect(url.searchParams.get("category")).toBe("tools");
     expect(url.searchParams.get("officialFirst")).toBe("true");
+  });
+
+  it("reads the exact public Template script without viewer headers", async () => {
+    vi.stubEnv("VITE_CONVEX_URL", "https://registry.example");
+    getRequestHeadersMock.mockReturnValue(new Headers({ cookie: "viewer=private" }));
+    const read = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("print(1)"));
+    const path = "template-scripts/brief.py";
+    const signal = new AbortController().signal;
+    expect(await fetchTemplateScript("brief", path, "1.0.0", signal)).toBe("print(1)");
+    const [url, init] = read.mock.calls[0]!;
+    expect(url).toContain("version=1.0.0");
+    expect(new Headers(init?.headers).has("cookie")).toBe(false);
   });
 
   it("omits viewer credentials from anonymous plugin catalog requests", async () => {

@@ -13,7 +13,11 @@ function createAnonymousBrowseClient(signal?: AbortSignal) {
   });
 }
 
-export async function fetchOfficialShortlinkTarget(slug: string, signal?: AbortSignal) {
+export async function fetchOfficialShortlinkTarget(
+  slug: string,
+  signal?: AbortSignal,
+  pluginsOnly = false,
+) {
   const client = createAnonymousBrowseClient(signal);
   let cursor: string | null = null;
   do {
@@ -22,6 +26,7 @@ export async function fetchOfficialShortlinkTarget(slug: string, signal?: AbortS
       page = await client.query(api.publicPluginDiscovery.resolveOfficialShortlinkPage, {
         slug,
         cursor,
+        ...(pluginsOnly ? { pluginsOnly: true } : {}),
       });
     } catch (error) {
       // An older Convex deploy cannot establish an official target: return a miss
@@ -29,9 +34,10 @@ export async function fetchOfficialShortlinkTarget(slug: string, signal?: AbortS
       if (
         !cursor &&
         error instanceof Error &&
-        error.message.includes(
+        (error.message.includes(
           "Could not find public function for 'publicPluginDiscovery:resolveOfficialShortlinkPage'",
-        )
+        ) ||
+          (pluginsOnly && error.message.includes("Object contains extra field `pluginsOnly`")))
       )
         return null;
       throw error;
@@ -39,6 +45,42 @@ export async function fetchOfficialShortlinkTarget(slug: string, signal?: AbortS
     if (page.target) return page.target;
     cursor = page.nextCursor;
   } while (cursor);
+  return null;
+}
+
+export async function fetchOfficialSkillShortcut(slug: string, signal?: AbortSignal) {
+  const client = createAnonymousBrowseClient(signal);
+  const query = api.publicPluginDiscovery.listOfficialSkillShortcutMatches;
+  type Page = FunctionReturnType<typeof query>;
+  // A publish, rename or badge change between pages must not create a false
+  // unique match. Use one anonymous snapshot for both the exact and alias scans.
+  for (const source of ["exact", "alias"] as const) {
+    let cursor: string | null = null;
+    let match: Page["matches"][number] | undefined;
+    do {
+      let page: Page;
+      try {
+        page = await client.consistentQuery(query, { slug, source, cursor });
+      } catch (error) {
+        if (
+          source === "exact" &&
+          !cursor &&
+          error instanceof Error &&
+          error.message.includes(
+            "Could not find public function for 'publicPluginDiscovery:listOfficialSkillShortcutMatches'",
+          )
+        )
+          return null;
+        throw error;
+      }
+      for (const candidate of page.matches) {
+        if (match && candidate.skillId !== match.skillId) return null;
+        match = candidate;
+      }
+      cursor = page.nextCursor;
+    } while (cursor);
+    if (match) return match;
+  }
   return null;
 }
 

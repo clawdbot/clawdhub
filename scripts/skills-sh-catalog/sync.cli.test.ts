@@ -104,6 +104,58 @@ function successfulReply(body: Operation): Reply {
 }
 
 describe("skills.sh synchronization CLI receipts", () => {
+  it.each([1, 3])(
+    "reconciles the interrupted run after %i gateway timeout(s)",
+    async (timeouts) => {
+      const run = {
+        ...successfulReply({ operation: "start" }).payload,
+        status: "running",
+        snapshotId: "skills-sh:leaderboard:interrupted",
+        sourcePageSize: 500,
+        sourceMeasuredAt: "2026-12-03T11:11:06.000Z",
+        startedAt: 1,
+        page: 6,
+        offset: 100,
+        batchLeaseExpiresAt: null,
+      };
+      let attempts = 0;
+      const result = await runCli((body) => {
+        if (body.operation === "status" && attempts === 0) {
+          return { payload: { runs: [run], invariants: { publicVisible: true } } };
+        }
+        if (body.operation === "step") {
+          if (++attempts <= timeouts) {
+            return {
+              status: 504,
+              payload: {
+                error: { code: "504", message: "An error occurred with your deployment" },
+              },
+            };
+          }
+          return successfulReply({ operation: "start" });
+        }
+        if (body.operation === "run") return { payload: { run } };
+        return successfulReply(body);
+      });
+      const step = { operation: "step", runId: "fixture-leaderboard", page: 6, offset: 100 };
+      const read = { operation: "run", runId: "fixture-leaderboard" };
+      if (timeouts === 1) {
+        expect(result.code).toBe(0);
+        expect(result.proof.recovered.syncProof).toMatchObject({ steps: 1, transportTimeouts: 1 });
+        expect(result.operations.slice(2, 5)).toEqual([step, read, step]);
+      } else {
+        expect(result.code).toBe(1);
+        expect(result.proof).toEqual({
+          ok: false,
+          error: "step timed out 3 times at durable cursor 6:100",
+          rollbackErrors: [],
+        });
+        expect(result.operations.slice(2, -1)).toEqual([step, read, step, read, step, read]);
+        expect(result.operations.at(-1)).toMatchObject({ operation: "configure", enabled: false });
+      }
+    },
+  );
+
   it("retains separately bounded, redacted primary and rollback failures after a rollout pause", async () => {
     const diagnostic = String.raw`Authorization: Bearer fixture-secret https://example.invalid/?token=fixture-url-secret API_KEY="fixture-key" password='third\'tail' `;
     const result = await runCli((body) => {

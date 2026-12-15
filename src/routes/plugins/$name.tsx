@@ -1,4 +1,10 @@
-import { createFileRoute, Outlet, useRouter, useRouterState } from "@tanstack/react-router";
+import {
+  createFileRoute,
+  notFound,
+  Outlet,
+  useRouter,
+  useRouterState,
+} from "@tanstack/react-router";
 import { useMutation, useQueries, useQuery, type RequestForQueries } from "convex/react";
 import {
   AlertTriangle,
@@ -81,6 +87,7 @@ import {
   type PackageVersionDetail,
 } from "../../lib/packageApi";
 import { familyLabel } from "../../lib/packageLabels";
+import { packageNameFromPublisherPluginRoute } from "../../lib/pluginRoutes";
 import { formatValidationFindingMessage } from "../../lib/pluginValidationFormat";
 import { presentationTitle } from "../../lib/presentationTitle";
 import { buildReadmeAssetBaseUrl } from "../../lib/readmeAssetBaseUrl";
@@ -132,18 +139,36 @@ export type PluginDetailLoaderData = {
   promptTryLinks?: Array<{ prompt: string; href: string }>;
 };
 
-function isDesktopPluginName(name: string) {
-  // The desktop app accepts unscoped names and @scope/name, not legacy owner/name.
+function isPluginInstallName(name: string) {
+  // OpenClaw accepts bare IDs and @scope/name, not legacy owner/name.
   return name.length <= 214 && /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name);
 }
 
-async function buildPromptTryLinks(name: string, prompts: readonly string[] | undefined) {
-  // The release can opt back into listing links for older desktop or Gateway versions.
+// Install references differ from stored names used to fetch releases and files.
+function pluginInstallName(
+  pkg: NonNullable<PackageDetailResponse["package"]>,
+  ownerHandle?: string | null,
+) {
   if (
-    import.meta.env.VITE_ENABLE_PLUGIN_PROMPT_DEEP_LINKS === "0" ||
-    !prompts?.length ||
-    !isDesktopPluginName(name)
+    pkg.isOfficial === true &&
+    pkg.barePluginIdAvailable !== false &&
+    pkg.channel !== "private" &&
+    pkg.runtimeId &&
+    !pkg.runtimeId.includes("/") &&
+    isPluginInstallName(pkg.runtimeId)
   ) {
+    return pkg.runtimeId;
+  }
+  // A community listing without a publisher must never advertise a bare official ID.
+  const qualified = pkg.name.startsWith("@")
+    ? pkg.name
+    : packageNameFromPublisherPluginRoute(ownerHandle ?? pkg.ownerHandle ?? "", pkg.name);
+  return qualified && isPluginInstallName(qualified) ? qualified : null;
+}
+
+async function buildPromptTryLinks(name: string | null, prompts: readonly string[] | undefined) {
+  // The release can opt back into listing links for older desktop or Gateway versions.
+  if (import.meta.env.VITE_ENABLE_PLUGIN_PROMPT_DEEP_LINKS === "0" || !prompts?.length || !name) {
     return undefined;
   }
   const encoder = new TextEncoder();
@@ -159,6 +184,7 @@ async function buildPromptTryLinks(name: string, prompts: readonly string[] | un
 export async function loadPluginDetail(
   requestedName: string,
   candidateNames = getOpenClawPackageCandidateNames(requestedName),
+  acceptDetail?: (detail: PackageDetailResponse) => boolean,
 ): Promise<PluginDetailLoaderData> {
   let resolvedName = requestedName;
   let detail: PackageDetailResponse = { package: null, owner: null };
@@ -182,9 +208,10 @@ export async function loadPluginDetail(
       }
       throw error;
     }
+    if (acceptDetail && !acceptDetail(candidateDetail)) throw notFound();
     if (candidateDetail.package) {
       detail = candidateDetail;
-      resolvedName = candidateName;
+      resolvedName = candidateDetail.package.name;
       break;
     }
     detail = candidateDetail;
@@ -212,7 +239,7 @@ export async function loadPluginDetail(
     ]);
 
     const promptTryLinks = await buildPromptTryLinks(
-      detail.package.name,
+      pluginInstallName(detail.package, detail.owner?.handle),
       version?.version?.pluginManifestSummary?.recommendedPrompts,
     );
     return {
@@ -253,7 +280,37 @@ export function pluginDetailHead(name: string, loaderData?: PluginDetailLoaderDa
 
 export const Route = createFileRoute("/plugins/$name")({
   beforeLoad: resolveLegacyPluginShortcut,
+  loader: ({ params, context }) => {
+    const target = context.officialPlugin;
+    // A bare metadata lookup names a runtime ID, which can differ from the stored name.
+    const lookup = target.name.startsWith("@") ? target.name : params.name;
+    return loadPluginDetail(lookup, [lookup], ({ package: pkg, owner }) =>
+      Boolean(
+        pkg &&
+        (pkg.family === "code-plugin" || pkg.family === "bundle-plugin") &&
+        pkg.name === target.name &&
+        owner?.handle === target.ownerHandle &&
+        pkg.runtimeId === params.name.trim().toLowerCase() &&
+        pkg.isOfficial &&
+        pkg.channel !== "private" &&
+        pkg.scanStatus !== "malicious" &&
+        pkg.barePluginIdAvailable !== false,
+      ),
+    );
+  },
+  head: ({ loaderData }) =>
+    loaderData?.detail.package ? pluginDetailHead(loaderData.detail.package.name, loaderData) : {},
+  pendingComponent: PluginDetailPending,
+  component: OfficialPluginDetailRoute,
 });
+
+function OfficialPluginDetailRoute() {
+  const { name } = Route.useParams();
+  const loaderData = Route.useLoaderData();
+  return (
+    <PluginDetailPage name={loaderData.detail.package?.name ?? name} loaderData={loaderData} />
+  );
+}
 
 function formatArtifactSize(value: number | null | undefined): string | null {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
@@ -989,21 +1046,18 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
     pkg.scanStatus === "malicious" || latestRelease?.verification?.scanStatus === "malicious";
   const skillInstallOwner = owner?.handle ?? pkg.ownerHandle ?? "owner";
   const isPlugin = pkg.family === "code-plugin" || pkg.family === "bundle-plugin";
-  const installTarget = isPlugin
-    ? pkg.name
+  const installName = isPlugin
+    ? pluginInstallName(pkg, owner?.handle)
     : `@${skillInstallOwner.replace(/^@+/, "")}/${pkg.name}`;
-  // Keep unscoped targets distinct from bundled plugin IDs such as `discord`.
-  // The explicit source below also supports released clients that default to npm.
-  // Beta-only listings have a resolved release but no latest tag to install.
-  const cliInstallTarget =
-    isPlugin && !pkg.latestVersion && latestRelease?.version
-      ? `${installTarget}@${latestRelease.version}`
-      : isPlugin && !installTarget.includes("/")
-        ? `${installTarget}@latest`
-        : installTarget;
-  const installCommand = `openclaw ${isPlugin ? "plugins" : "skills"} install ${isPlugin ? "clawhub:" : ""}${cliInstallTarget}`;
-  const canInstallInDesktop = isPlugin && Boolean(pkg.latestVersion) && !isDownloadBlocked;
-  const fallbackInstallCard = !canInstallInDesktop && !isDownloadBlocked && (
+  // Beta-only packages have no latest tag: both the CLI and agent prompt must pin the release.
+  const installTarget =
+    installName && isPlugin && !pkg.latestVersion && latestRelease?.version
+      ? `${installName}@${latestRelease.version}`
+      : installName;
+  const installCommand = `openclaw ${isPlugin ? "plugins" : "skills"} install ${installTarget}`;
+  const canInstallInDesktop =
+    isPlugin && installName !== null && Boolean(pkg.latestVersion) && !isDownloadBlocked;
+  const fallbackInstallCard = !canInstallInDesktop && !isDownloadBlocked && installTarget && (
     <InstallCommandCard
       cliCommand={installCommand}
       prompt={formatOpenClawPrompt(installTarget, isPlugin ? "package" : "skill")}
@@ -1016,10 +1070,9 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
   const themePreviews = pluginManifestSummary?.themes?.length ? pluginManifestSummary.themes : null;
   const recommendedPrompts =
     isPlugin && !isDownloadBlocked ? pluginManifestSummary?.recommendedPrompts : undefined;
-  const promptHref =
-    canInstallInDesktop && isDesktopPluginName(pkg.name)
-      ? buildOpenClawInstallHref("plugins", pkg.name)
-      : undefined;
+  const promptHref = canInstallInDesktop
+    ? buildOpenClawInstallHref("plugins", installName)
+    : undefined;
   const verification = latestRelease?.verification ?? pkg.verification;
   const readmeAssetBaseUrl = buildReadmeAssetBaseUrl(
     verification?.sourceRepo,
@@ -1303,7 +1356,7 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
         title={title}
         headerAction={
           canInstallInDesktop && (
-            <OpenClawInstall family="plugins" name={pkg.name} cliCommand={installCommand} />
+            <OpenClawInstall family="plugins" name={installName} cliCommand={installCommand} />
           )
         }
         publisher={
@@ -1396,6 +1449,7 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
         ) : null}
         {themePreviews ? <PluginThemePreview themes={themePreviews} /> : null}
         <PluginCatalogOverview
+          plugin={{ title, icon: pkg.icon, summary: pkg.summary }}
           manifest={pluginManifestSummary}
           publisherHandle={publisherHandle}
           packageName={pkg.name}

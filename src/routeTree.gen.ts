@@ -41,8 +41,10 @@ import { Route as PluginsNewRouteImport } from './routes/plugins/new'
 import { Route as PluginsPublishRouteImport } from './routes/plugins/publish'
 import { Route as PublishersIndexRouteImport } from './routes/publishers/index'
 import { Route as SkillsIndexRouteImport } from './routes/skills/index'
+import { Route as SkillsSlugRouteImport } from './routes/skills/$slug'
 import { Route as SkillsPublishRouteImport } from './routes/skills/publish'
 import { Route as TemplatesIndexRouteImport } from './routes/templates/index'
+import { Route as TemplatesSlugRouteImport } from './routes/templates_/$slug'
 import { Route as UHandleRouteImport } from './routes/u/$handle'
 import { Route as UserHandleRouteImport } from './routes/user/$handle'
 import { Route as UsersIndexRouteImport } from './routes/users/index'
@@ -231,6 +233,11 @@ const SkillsIndexRoute = SkillsIndexRouteImport.update({
   path: '/skills/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SkillsSlugRoute = SkillsSlugRouteImport.update({
+  id: '/skills/$slug',
+  path: '/skills/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SkillsPublishRoute = SkillsPublishRouteImport.update({
   id: '/skills/publish',
   path: '/skills/publish',
@@ -240,6 +247,11 @@ const TemplatesIndexRoute = TemplatesIndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => TemplatesRouteRoute,
+} as any)
+const TemplatesSlugRoute = TemplatesSlugRouteImport.update({
+  id: '/templates_/$slug',
+  path: '/templates/$slug',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const UHandleRoute = UHandleRouteImport.update({
   id: '/u/$handle',
@@ -420,7 +432,9 @@ export interface FileRoutesByFullPath {
   '/plugins/$name': typeof PluginsNameRouteWithChildren
   '/plugins/new': typeof PluginsNewRoute
   '/plugins/publish': typeof PluginsPublishRoute
+  '/skills/$slug': typeof SkillsSlugRoute
   '/skills/publish': typeof SkillsPublishRoute
+  '/templates/$slug': typeof TemplatesSlugRoute
   '/u/$handle': typeof UHandleRoute
   '/user/$handle': typeof UserHandleRoute
   '/official/': typeof OfficialIndexRoute
@@ -482,7 +496,9 @@ export interface FileRoutesByTo {
   '/plugins/$name': typeof PluginsNameRouteWithChildren
   '/plugins/new': typeof PluginsNewRoute
   '/plugins/publish': typeof PluginsPublishRoute
+  '/skills/$slug': typeof SkillsSlugRoute
   '/skills/publish': typeof SkillsPublishRoute
+  '/templates/$slug': typeof TemplatesSlugRoute
   '/u/$handle': typeof UHandleRoute
   '/user/$handle': typeof UserHandleRoute
   '/official': typeof OfficialIndexRoute
@@ -546,7 +562,9 @@ export interface FileRoutesById {
   '/plugins/$name': typeof PluginsNameRouteWithChildren
   '/plugins/new': typeof PluginsNewRoute
   '/plugins/publish': typeof PluginsPublishRoute
+  '/skills/$slug': typeof SkillsSlugRoute
   '/skills/publish': typeof SkillsPublishRoute
+  '/templates_/$slug': typeof TemplatesSlugRoute
   '/u/$handle': typeof UHandleRoute
   '/user/$handle': typeof UserHandleRoute
   '/official/': typeof OfficialIndexRoute
@@ -611,7 +629,9 @@ export interface FileRouteTypes {
     | '/plugins/$name'
     | '/plugins/new'
     | '/plugins/publish'
+    | '/skills/$slug'
     | '/skills/publish'
+    | '/templates/$slug'
     | '/u/$handle'
     | '/user/$handle'
     | '/official/'
@@ -673,7 +693,9 @@ export interface FileRouteTypes {
     | '/plugins/$name'
     | '/plugins/new'
     | '/plugins/publish'
+    | '/skills/$slug'
     | '/skills/publish'
+    | '/templates/$slug'
     | '/u/$handle'
     | '/user/$handle'
     | '/official'
@@ -736,7 +758,9 @@ export interface FileRouteTypes {
     | '/plugins/$name'
     | '/plugins/new'
     | '/plugins/publish'
+    | '/skills/$slug'
     | '/skills/publish'
+    | '/templates_/$slug'
     | '/u/$handle'
     | '/user/$handle'
     | '/official/'
@@ -800,7 +824,9 @@ export interface RootRouteChildren {
   PluginsNameRoute: typeof PluginsNameRouteWithChildren
   PluginsNewRoute: typeof PluginsNewRoute
   PluginsPublishRoute: typeof PluginsPublishRoute
+  SkillsSlugRoute: typeof SkillsSlugRoute
   SkillsPublishRoute: typeof SkillsPublishRoute
+  TemplatesSlugRoute: typeof TemplatesSlugRoute
   UHandleRoute: typeof UHandleRoute
   UserHandleRoute: typeof UserHandleRoute
   OfficialIndexRoute: typeof OfficialIndexRoute
@@ -1044,6 +1070,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SkillsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/skills/$slug': {
+      id: '/skills/$slug'
+      path: '/skills/$slug'
+      fullPath: '/skills/$slug'
+      preLoaderRoute: typeof SkillsSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/skills/publish': {
       id: '/skills/publish'
       path: '/skills/publish'
@@ -1057,6 +1090,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/templates/'
       preLoaderRoute: typeof TemplatesIndexRouteImport
       parentRoute: typeof TemplatesRouteRoute
+    }
+    '/templates_/$slug': {
+      id: '/templates_/$slug'
+      path: '/templates/$slug'
+      fullPath: '/templates/$slug'
+      preLoaderRoute: typeof TemplatesSlugRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/u/$handle': {
       id: '/u/$handle'
@@ -1392,7 +1432,9 @@ const rootRouteChildren: RootRouteChildren = {
   PluginsNameRoute: PluginsNameRouteWithChildren,
   PluginsNewRoute: PluginsNewRoute,
   PluginsPublishRoute: PluginsPublishRoute,
+  SkillsSlugRoute: SkillsSlugRoute,
   SkillsPublishRoute: SkillsPublishRoute,
+  TemplatesSlugRoute: TemplatesSlugRoute,
   UHandleRoute: UHandleRoute,
   UserHandleRoute: UserHandleRoute,
   OfficialIndexRoute: OfficialIndexRoute,
