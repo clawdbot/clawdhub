@@ -164,7 +164,10 @@ export const readTemplateScriptsInternal = internalAction({
         (await sha256Hex(manifest.bytes)) !== manifestSha256
       )
         return null;
-      const { scriptDestination } = templateScriptLayout(checked.manifest, manifestPath);
+      const { scriptDestination, isBundledSource } = templateScriptLayout(
+        checked.manifest,
+        manifestPath,
+      );
       const occupied = templateSkillFileLookup(
         [...entries.keys()],
         checked.bundledSources.filter((item) => item.kind === "skill"),
@@ -187,6 +190,7 @@ export const readTemplateScriptsInternal = internalAction({
         const path = entry.path.slice("template-scripts/".length);
         const content = entry.bytes;
         const script =
+          !isBundledSource(entry.path) &&
           !parts.some((part) => part.startsWith(".")) &&
           content.length <= MAX_TEMPLATE_FILE_BYTES &&
           hasTemplateScriptMarker(path, content[0] === 35 && content[1] === 33, entry.executable) &&

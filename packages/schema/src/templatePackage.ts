@@ -231,18 +231,21 @@ export function templateScriptLayout(manifest: TemplateManifest, manifestPath: s
   );
   const installed = new Set([manifestPath, ...sources].map(portablePathKey));
   const folders = bundled.map(portablePathKey);
-  const scriptDestination = (source: string) => {
+  const isBundledSource = (source: string) => {
     const key = portablePathKey(source);
+    return folders.some((folder) => key.startsWith(folder));
+  };
+  const scriptDestination = (source: string) => {
     if (
       !source.startsWith(scriptPrefix) ||
-      installed.has(key) ||
-      folders.some((folder) => key.startsWith(folder))
+      installed.has(portablePathKey(source)) ||
+      isBundledSource(source)
     )
       return undefined;
     const path = source.slice(scriptPrefix.length);
     return isTemplateScriptDestination(path, targets) ? path : undefined;
   };
-  return { workspaceTargets, sources, skills, scriptDestination };
+  return { workspaceTargets, sources, skills, isBundledSource, scriptDestination };
 }
 
 export function validateTemplatePackageContents(input: {

@@ -28,7 +28,7 @@ async function fixture(
     oversizedAsset?: "indexed" | "unindexed";
     emptyDirectory?: string;
     deepFiles?: true | "overflow";
-    blockedScripts?: boolean;
+    scriptBudget?: "occupied" | "bundled";
     skillCollision?: boolean;
     executable?: boolean;
     largeManifest?: boolean;
@@ -90,7 +90,7 @@ async function fixture(
                   ? [{ source: "template-scripts/brief.py", path: "scripts/brief.py" }]
                   : []),
                 {
-                  path: options.blockedScripts ? "tools" : "skills/notes/SKILL.md",
+                  path: options.scriptBudget === "occupied" ? "tools" : "skills/notes/SKILL.md",
                   source:
                     options.legacy === "missing-workspace"
                       ? "workspace/not-published.md"
@@ -99,7 +99,10 @@ async function fixture(
               ],
             },
             skills: [{ path: "skills/real" }],
-            plugins: [{ ref: "@display-owner/notes", version: "1.0.0" }],
+            plugins:
+              options.scriptBudget === "bundled"
+                ? [{ path: "template-scripts/plugin" }]
+                : [{ ref: "@display-owner/notes", version: "1.0.0" }],
             mcpServers: {
               calendar: { transport: "streamable-http", url: "https://example.org/mcp" },
             },
@@ -157,10 +160,22 @@ async function fixture(
           marker,
       };
       const entries: Parameters<typeof npmPackFixtureEntries>[0] = Object.entries(packageFiles);
-      if (options.blockedScripts) {
+      if (options.scriptBudget) {
         const text = "x".repeat(1024 * 1024);
-        for (let i = 0; i < 20; i++) {
-          entries.push(["package/template-scripts/tools/" + i + ".py", text]);
+        const bundled = options.scriptBudget === "bundled";
+        const root = "package/template-scripts/";
+        if (bundled) {
+          entries.push(
+            [
+              root + "plugin/.claude-plugin/plugin.json",
+              JSON.stringify({ name: "notes", version: "1.0.0" }),
+            ],
+            [root + "extra.py", text],
+          );
+        }
+        const folder = bundled ? "plugin/" : "tools/";
+        for (let i = 0; i < (bundled ? 19 : 20); i++) {
+          entries.push([root + folder + i + ".js", text]);
         }
       }
       if (options.executable)
@@ -260,6 +275,17 @@ describe("public Template inventory HTTP view", () => {
     expect((await t.fetch(scripts)).status).toBe(422);
   });
 
+  it("reports unavailable script previews when the indexed manifest is missing", async () => {
+    const { t, latest } = await fixture({ mappedScript: true });
+    await t.run(async (ctx) => {
+      const release = await ctx.db.get(latest.release);
+      await ctx.db.patch(latest.release, {
+        files: release!.files.filter((file) => file.path !== manifestPath),
+      });
+    });
+    expect((await t.fetch(scripts)).status).toBe(422);
+  });
+
   it("rejects script files absent from the exact release archive", async () => {
     const { t, latest } = await fixture({ mappedScript: true });
     await t.run(async (ctx) => {
@@ -313,8 +339,16 @@ describe("public Template inventory HTTP view", () => {
   });
 
   it("counts script bytes before filtering occupied destinations", async () => {
-    const { t } = await fixture({ mappedScript: true, blockedScripts: true });
+    const { t } = await fixture({ mappedScript: true, scriptBudget: "occupied" });
     expect((await (await t.fetch(scripts)).json()).templateScripts).toEqual([]);
+  });
+
+  it("excludes bundled plugin files from the script byte budget", async () => {
+    const { t } = await fixture({ mappedScript: true, scriptBudget: "bundled" });
+    expect((await (await t.fetch(scripts)).json()).templateScripts.sort()).toEqual([
+      "extra.py",
+      "optional.py",
+    ]);
   });
 
   it("counts eligible empty directories before offering scripts", async () => {

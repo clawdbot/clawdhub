@@ -30,7 +30,10 @@ export async function templateInventoryViewResponse(
   const { release, package: pkg, owner, tags } = selected;
   const binding = templateDisplayBinding(pkg.name, release);
   if (!binding) return text("Template inventory unavailable", 422, headers);
-  if (selected.projection === "invalid")
+  if (
+    selected.projection === "invalid" ||
+    (scripts && selected.hasTemplateScriptCandidates && !selected.scripts)
+  )
     return text("Template inventory integrity mismatch", 422, headers);
   if (scripts) {
     const paths = selected.scripts?.files.length
