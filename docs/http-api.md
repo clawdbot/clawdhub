@@ -1136,12 +1136,17 @@ Notes:
 - `version.publication`, when present, contains `kind: "github-actions"`, `repository`, `workflow` (filename), and `runId`. It identifies the workflow that authenticated this publish, not how the artifact was built. Manual publishes and releases with no recorded actor omit the field.
 - Template versions may include bounded `version.templateManifestSummary`; full
   manifests remain only in the exact immutable artifact.
+- For bundles, `version.pluginManifestSummary.presentation` can include
+  `displayName`, `shortDescription`, and `longDescription`. Starter prompts
+  remain in `version.pluginManifestSummary.recommendedPrompts`. These are
+  optional display fields for the requested release, not runtime identifiers
+  or permission grants. Older releases may omit them.
 - `version.pluginManifestSummary` exposes optional declared `contracts` (capability
   family to name arrays), `providers`, and `channels`. For example, `contracts.tools`
   names plugin tools; `contracts.videoGenerationProviders` names providers, not tools.
   These declarations describe the published artifact, not current Gateway registrations.
   Older summaries may omit these fields. A loose `SKILL.md` is not a bundled skill
-  unless the plugin manifest declares its skill root.
+  unless the manifest or the selected bundle format defines its skill root.
 - `version.artifact.kind` is `legacy-zip` for old-world package archives or
   `npm-pack` for ClawPack-backed releases.
 - ClawPack releases include npm-compatible `npmIntegrity`, `npmShasum`, and
@@ -1822,7 +1827,10 @@ Validation highlights:
   `.tgz` uploads must contain it at `package/openclaw.plugin.json`.
 - Bundle plugins require at least one supported host manifest. When several are present,
   ClawHub selects `.codex-plugin/plugin.json`, then `.cursor-plugin/plugin.json`, then
-  `.claude-plugin/plugin.json`, matching OpenClaw. The selected manifest must have a non-empty
+  `.claude-plugin/plugin.json`, matching OpenClaw. Without those or a native
+  `openclaw.plugin.json`, a root `plugin.json` with the exact `$schema`
+  `https://agent-plugins.org/schemas/1.0.0/plugin.schema.json` selects `agent`.
+  The selected manifest must have a non-empty
   `name`. Its runtime identity is OpenClaw's lowercase, hyphen-normalized name,
   never a native envelope, upload hint, or temporary directory name. Path-like,
   control-character, or unidentifiable names are rejected. A supplied bundle

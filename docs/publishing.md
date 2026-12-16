@@ -174,7 +174,11 @@ the 10 MiB per-file and 50 MiB total limits.
 
 A bundle can ship manifests for several hosts alongside one set of skills.
 ClawHub reads the first manifest present in this order: `.codex-plugin/plugin.json`,
-`.cursor-plugin/plugin.json`, then `.claude-plugin/plugin.json`. The other
+`.cursor-plugin/plugin.json`, then `.claude-plugin/plugin.json`. A standalone
+[Agent Plugins](https://agent-plugins.org) bundle uses a root `plugin.json`
+with a non-empty `name` and `$schema` set to
+`https://agent-plugins.org/schemas/1.0.0/plugin.schema.json`. An unrelated
+`plugin.json` does not qualify. The other
 manifests and companion files stay in the bundle for validation and scanning.
 You don’t need to remove a manifest, split up the skills, or add an npm
 `package.json` just to publish a bundle.
@@ -184,6 +188,13 @@ the archive but the release submission failed, keep the page open and choose
 **Retry release** to reuse that upload. Include the support reference shown
 with the error when reporting a problem. A submission receipt means ClawHub
 received the release, not that it has passed review or is publicly available.
+
+For bundle plugins, the web form and CLI can fill in display metadata from
+the selected manifest. The display name never changes the runtime ID. The
+catalog uses the short description, and the detail page uses the long one
+when available. Valid keywords can fill in missing catalog topics. Explicit
+publisher choices take priority. ClawHub records this metadata per release
+without rewriting the files you uploaded.
 
 ### Before Publishing a Plugin
 
@@ -227,6 +238,11 @@ for example `["List what's assigned to me and update me on their status."]`.
 ClawHub and OpenClaw show them on your plugin's page. An invalid list is ignored;
 your release still publishes.
 
+Codex bundles can use `interface.defaultPrompt`. Agent Plugins can use
+`extensions["com.openai"].interface.defaultPrompt` in root `plugin.json`.
+Either field accepts a single string or up to three strings. Each prompt
+can contain up to 128 Unicode code points after whitespace normalization.
+
 ### Theme Plugins
 
 OpenClaw theme plugins list their themes in `openclaw.plugin.json` as
@@ -242,8 +258,10 @@ OpenClaw rejects for those can still appear here. Invalid themes never block a r
 
 ### Plugin Icons
 
-ClawHub uses the bundled `assets/icon.png` for plugin catalog artwork. Manifest
-`icon` URLs and paths are ignored. If your npm package uses a `files` allowlist,
+ClawHub prefers the bundled `assets/icon.png` for plugin catalog artwork.
+For external bundles it can also use a valid local PNG referenced by the
+selected format's icon or logo field. Remote images are not fetched from
+manifest URLs. If your npm package uses a `files` allowlist,
 include the asset there and check `npm pack --dry-run` to confirm it will ship.
 If the artwork is missing, invalid, or fails to load, ClawHub shows the generic
 plug icon. A curated homepage Featured Plugins row or plugin detail page may
