@@ -67,7 +67,15 @@ const { buildBundleFingerprint } = await import("./lib/skillCards");
 const { sha256Hex } = await import("./lib/hash");
 const { publishVersionForUser } = await import("./skills");
 const { contentDispositionAttachment } = await import("./httpApiV1/shared");
-const { __handlers } = await import("./httpApiV1");
+const __handlers = await import("./httpApiV1/packagesV1");
+const pluginDiscoveryHandlers = await import("./httpApiV1/pluginDiscoveryV1");
+const publisherHandlers = await import("./httpApiV1/publishersV1");
+const skillDiscoveryHandlers = await import("./httpApiV1/skillDiscoveryV1");
+const skillHandlers = await import("./httpApiV1/skillsV1");
+const starHandlers = await import("./httpApiV1/starsV1");
+const transferHandlers = await import("./httpApiV1/transfersV1");
+const userHandlers = await import("./httpApiV1/usersV1");
+const whoamiHandlers = await import("./httpApiV1/whoamiV1");
 
 type ActionCtx = import("./_generated/server").ActionCtx;
 
@@ -841,7 +849,7 @@ describe("httpApiV1 handlers", () => {
       if (isRateLimitArgs(args)) return okRate();
       throw new Error(`unexpected mutation ${JSON.stringify(args)}`);
     });
-    const response = await __handlers.skillScanSubmitV1Handler(
+    const response = await skillHandlers.skillScanSubmitV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/-/scan", {
         method: "POST",
@@ -871,7 +879,7 @@ describe("httpApiV1 handlers", () => {
         update: false,
       };
     });
-    const response = await __handlers.skillScanSubmitV1Handler(
+    const response = await skillHandlers.skillScanSubmitV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/-/scan", {
         method: "POST",
@@ -920,7 +928,7 @@ describe("httpApiV1 handlers", () => {
         completedAt: 1,
       };
     });
-    const response = await __handlers.skillScanGetRouterV1Handler(
+    const response = await skillHandlers.skillScanGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/-/scan/download/demo-skill?version=1.2.3"),
     );
@@ -966,7 +974,7 @@ describe("httpApiV1 handlers", () => {
       const runQuery = vi.fn(async (_query: unknown, args: Record<string, unknown>) =>
         isRateLimitArgs(args) ? okRate() : failed(guidance, retrying),
       );
-      const response = await __handlers.skillScanGetRouterV1Handler(
+      const response = await skillHandlers.skillScanGetRouterV1Handler(
         makeCtx({ runQuery }),
         new Request("https://example.com/api/v1/skills/-/scan/download/held-skill?version=1.0.0"),
       );
@@ -1040,7 +1048,7 @@ describe("httpApiV1 handlers", () => {
         completedAt: 2,
       };
     });
-    const response = await __handlers.skillScanGetRouterV1Handler(
+    const response = await skillHandlers.skillScanGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request(
         "https://example.com/api/v1/skills/-/scan/download/demo-plugin?version=1.2.3&kind=plugin",
@@ -1088,7 +1096,7 @@ describe("httpApiV1 handlers", () => {
         completedAt: 1,
       };
     });
-    const response = await __handlers.skillScanGetRouterV1Handler(
+    const response = await skillHandlers.skillScanGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request(
         "https://example.com/api/v1/skills/-/scan/download/clawtopics-link?version=1.0.2&ownerHandle=tekoai",
@@ -1105,7 +1113,7 @@ describe("httpApiV1 handlers", () => {
       if (args.ownerHandle === "me") return { publisherId: "publishers:me" };
       return okRate();
     });
-    const response = await __handlers.searchSkillsV1Handler(
+    const response = await skillDiscoveryHandlers.searchSkillsV1Handler(
       makeCtx({ runAction, runMutation }),
       new Request("https://example.com/api/v1/search?q=%20%20"),
     );
@@ -1128,7 +1136,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.exportSkillsV1Handler(
+    const response = await skillHandlers.exportSkillsV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/skills/export?startDate=1&endDate=2", {
         headers: { authorization: "Bearer user-token" },
@@ -1158,7 +1166,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.exportSkillsV1Handler(
+    const response = await skillHandlers.exportSkillsV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/export?startDate=1&endDate=2", {
         headers: { authorization: "Bearer user-token" },
@@ -1174,7 +1182,7 @@ describe("httpApiV1 handlers", () => {
     mockExportApiTokenUser();
 
     const runQuery = vi.fn();
-    const response = await __handlers.exportSkillsV1Handler(
+    const response = await skillHandlers.exportSkillsV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/export?startDate=1&endDate=2&limit=251", {
         headers: { authorization: "Bearer user-token" },
@@ -1193,7 +1201,7 @@ describe("httpApiV1 handlers", () => {
     vi.mocked(requireApiTokenUser).mockRejectedValue(new Error("Unauthorized"));
 
     const runQuery = vi.fn();
-    const response = await __handlers.exportSkillsV1Handler(
+    const response = await skillHandlers.exportSkillsV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/export?startDate=1&endDate=2"),
     );
@@ -1209,7 +1217,7 @@ describe("httpApiV1 handlers", () => {
     mockApiTokenUser("users:actor", "user");
     const runQuery = vi.fn();
 
-    const response = await __handlers.exportSkillsV1Handler(
+    const response = await skillHandlers.exportSkillsV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/export?startDate=1&endDate=2", {
         headers: {
@@ -1246,12 +1254,14 @@ describe("httpApiV1 handlers", () => {
       signArchiveManifest: vi.fn(async () => "unused"),
     };
 
-    expect((await __handlers.exportSkillsV1Handler(ctx, request(), dependencies)).status).toBe(401);
+    expect((await skillHandlers.exportSkillsV1Handler(ctx, request(), dependencies)).status).toBe(
+      401,
+    );
     expect(verifyArchiveRequester).not.toHaveBeenCalled();
     expect(runQuery).not.toHaveBeenCalled();
 
     expect(
-      (await __handlers.exportSkillsV1Handler(ctx, request(secret), dependencies)).status,
+      (await skillHandlers.exportSkillsV1Handler(ctx, request(secret), dependencies)).status,
     ).toBe(400);
     expect(verifyArchiveRequester).toHaveBeenCalledWith("vercel-preview-oidc", "preview");
   });
@@ -1264,7 +1274,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.exportSkillsV1Handler(
+    const response = await skillHandlers.exportSkillsV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/export?startDate=1&endDate=2", {
         headers: { authorization: "Bearer user-token" },
@@ -1314,7 +1324,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.exportSkillsV1Handler(
+    const response = await skillHandlers.exportSkillsV1Handler(
       makeCtx({
         runQuery,
         storage: {
@@ -1382,7 +1392,7 @@ describe("httpApiV1 handlers", () => {
     const verifyArchiveRequester = vi.fn(async () => undefined);
     const signArchiveManifest = vi.fn(async (manifest: unknown) => JSON.stringify(manifest));
 
-    const response = await __handlers.exportSkillsV1Handler(
+    const response = await skillHandlers.exportSkillsV1Handler(
       makeCtx({
         runQuery,
         storage: { get: storageGet, getUrl: storageGetUrl },
@@ -1475,7 +1485,7 @@ describe("httpApiV1 handlers", () => {
       async () => "https://preview-branch-123.convex.cloud/api/storage/storage-demo",
     );
 
-    const response = await __handlers.exportSkillsV1Handler(
+    const response = await skillHandlers.exportSkillsV1Handler(
       makeCtx({ runQuery, storage: { get: vi.fn(), getUrl: storageGetUrl } }),
       new Request(
         "https://preview-branch-123.convex.site/api/v1/skills/export?startDate=1&endDate=5",
@@ -1566,7 +1576,7 @@ describe("httpApiV1 handlers", () => {
     });
     const storageGet = vi.fn(async () => new Blob(["hosted skill"]));
 
-    const response = await __handlers.exportSkillsV1Handler(
+    const response = await skillHandlers.exportSkillsV1Handler(
       makeCtx({ runQuery, storage: { get: storageGet } }),
       new Request("https://example.com/api/v1/skills/export?startDate=1&endDate=5", {
         headers: { authorization: "Bearer user-token" },
@@ -1657,7 +1667,7 @@ describe("httpApiV1 handlers", () => {
     });
     const storageGet = vi.fn();
 
-    const response = await __handlers.exportSkillsV1Handler(
+    const response = await skillHandlers.exportSkillsV1Handler(
       makeCtx({ runQuery, storage: { get: storageGet } }),
       new Request("https://example.com/api/v1/skills/export?startDate=1&endDate=5", {
         headers: { authorization: "Bearer user-token" },
@@ -1715,7 +1725,7 @@ describe("httpApiV1 handlers", () => {
     });
 
     const storageGet = vi.fn(async (storageId: string) => new Blob([storageId]));
-    const response = await __handlers.exportSkillsV1Handler(
+    const response = await skillHandlers.exportSkillsV1Handler(
       makeCtx({ runQuery, storage: { get: storageGet } }),
       new Request("https://example.com/api/v1/skills/export?startDate=1&endDate=5", {
         headers: { authorization: "Bearer user-token" },
@@ -1778,7 +1788,7 @@ describe("httpApiV1 handlers", () => {
 
     try {
       await expect(
-        __handlers.exportSkillsV1Handler(
+        skillHandlers.exportSkillsV1Handler(
           makeCtx({
             runQuery,
             storage: { get: vi.fn(async (storageId: string) => new Blob([storageId])) },
@@ -2141,7 +2151,7 @@ describe("httpApiV1 handlers", () => {
     });
     mockApiTokenUser("users:actor", "user");
 
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({ runQuery, runAction, runMutation }),
       new Request("https://example.com/api/v1/users/reclaim", {
         method: "POST",
@@ -2163,7 +2173,7 @@ describe("httpApiV1 handlers", () => {
     });
     mockApiTokenUser("users:admin", "admin");
 
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({ runQuery, runAction: vi.fn(), runMutation }),
       new Request("https://example.com/api/v1/users/reclaim", {
         method: "POST",
@@ -2210,7 +2220,7 @@ describe("httpApiV1 handlers", () => {
     });
     mockApiTokenUser("users:admin", "admin");
 
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({ runQuery: vi.fn(), runAction: vi.fn(), runMutation }),
       new Request("https://example.com/api/v1/users/publisher-reclaim", {
         method: "POST",
@@ -2244,7 +2254,7 @@ describe("httpApiV1 handlers", () => {
     });
     mockApiTokenUser("users:admin", "admin");
 
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({ runQuery: vi.fn(), runAction: vi.fn(), runMutation }),
       new Request("https://example.com/api/v1/users/publisher-reclaim", {
         method: "POST",
@@ -2272,7 +2282,7 @@ describe("httpApiV1 handlers", () => {
     });
     mockApiTokenUser("users:actor", "moderator");
 
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({ runQuery: vi.fn(), runAction: vi.fn(), runMutation }),
       new Request("https://example.com/api/v1/users/publisher-reclaim", {
         method: "POST",
@@ -2289,7 +2299,7 @@ describe("httpApiV1 handlers", () => {
     const runAction = vi.fn();
     mockApiTokenUser("users:actor", "user");
 
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({ runQuery, runAction }),
       new Request("https://example.com/api/v1/users/reserve", {
         method: "POST",
@@ -2318,7 +2328,7 @@ describe("httpApiV1 handlers", () => {
     });
     mockApiTokenUser("users:admin", "admin");
 
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({ runQuery, runAction: vi.fn(), runMutation }),
       new Request("https://example.com/api/v1/users/reserve", {
         method: "POST",
@@ -2367,7 +2377,7 @@ describe("httpApiV1 handlers", () => {
     });
     mockApiTokenUser("users:admin", "admin");
 
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({ runQuery: vi.fn(), runAction: vi.fn(), runMutation }),
       new Request("https://example.com/api/v1/users/publisher", {
         method: "POST",
@@ -2404,7 +2414,7 @@ describe("httpApiV1 handlers", () => {
     });
     mockApiTokenUser("users:admin", "admin");
 
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({ runQuery: vi.fn(), runAction: vi.fn(), runMutation }),
       new Request("https://example.com/api/v1/users/publisher-member", {
         method: "POST",
@@ -2458,7 +2468,7 @@ describe("httpApiV1 handlers", () => {
       new File([new Uint8Array([137, 80, 78, 71])], "heygen.png", { type: "image/png" }),
     );
 
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({
         runQuery: vi.fn(),
         runAction: vi.fn(),
@@ -2509,7 +2519,7 @@ describe("httpApiV1 handlers", () => {
       }),
     );
 
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({ runQuery: vi.fn(), runAction: vi.fn(), runMutation, storage: { store } }),
       new Request("https://example.com/api/v1/users/publisher-profile", {
         method: "POST",
@@ -2560,7 +2570,7 @@ describe("httpApiV1 handlers", () => {
     });
     mockApiTokenUser("users:admin", "admin");
 
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({ runQuery: vi.fn(), runAction: vi.fn(), runMutation }),
       new Request("https://example.com/api/v1/users/publisher-recovery", {
         method: "POST",
@@ -2601,7 +2611,7 @@ describe("httpApiV1 handlers", () => {
     });
     mockApiTokenUser("users:admin", "admin");
 
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({ runQuery: vi.fn(), runAction: vi.fn(), runMutation }),
       new Request("https://example.com/api/v1/users/publisher-recovery", {
         method: "POST",
@@ -2650,7 +2660,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.usersGetRouterV1Handler(
+    const response = await userHandlers.usersGetRouterV1Handler(
       makeCtx({ runQuery, runAction: vi.fn(), runMutation }),
       new Request("https://example.com/api/v1/users/publisher-official", {
         headers: { Authorization: "Bearer clh_test" },
@@ -2680,7 +2690,7 @@ describe("httpApiV1 handlers", () => {
       };
     });
 
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({ runQuery: vi.fn(), runAction: vi.fn(), runMutation }),
       new Request("https://example.com/api/v1/users/publisher-official", {
         method: "POST",
@@ -2715,7 +2725,7 @@ describe("httpApiV1 handlers", () => {
       };
     });
 
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({ runQuery: vi.fn(), runAction: vi.fn(), runMutation }),
       new Request("https://example.com/api/v1/users/publisher-official", {
         method: "POST",
@@ -2750,7 +2760,7 @@ describe("httpApiV1 handlers", () => {
     });
     mockApiTokenUser("users:vincent", "user");
 
-    const response = await __handlers.createPublisherV1Handler(
+    const response = await publisherHandlers.createPublisherV1Handler(
       makeCtx({ runQuery: vi.fn(), runAction: vi.fn(), runMutation }),
       new Request("https://example.com/api/v1/publishers", {
         method: "POST",
@@ -2783,7 +2793,7 @@ describe("httpApiV1 handlers", () => {
     });
     mockApiTokenUser("users:vincent", "user");
 
-    const response = await __handlers.createPublisherV1Handler(
+    const response = await publisherHandlers.createPublisherV1Handler(
       makeCtx({ runQuery: vi.fn(), runAction: vi.fn(), runMutation }),
       new Request("https://example.com/api/v1/publishers", {
         method: "POST",
@@ -2796,7 +2806,7 @@ describe("httpApiV1 handlers", () => {
   });
 
   it("publishers returns a controlled error when JSON is not an object", async () => {
-    const response = await __handlers.createPublisherV1Handler(
+    const response = await publisherHandlers.createPublisherV1Handler(
       makeCtx({ runQuery: vi.fn(), runAction: vi.fn() }),
       new Request("https://example.com/api/v1/publishers", {
         method: "POST",
@@ -2824,7 +2834,7 @@ describe("httpApiV1 handlers", () => {
         version: { version: "1.0.0" },
       },
     ]);
-    const response = await __handlers.searchSkillsV1Handler(
+    const response = await skillDiscoveryHandlers.searchSkillsV1Handler(
       makeCtx({ runAction }),
       new Request("https://example.com/api/v1/search?q=test&limit=5&highlightedOnly=true"),
     );
@@ -2853,7 +2863,7 @@ describe("httpApiV1 handlers", () => {
       { source: "clawhub", id: "native:second", official: false, publisher: { official: true } },
       { source: "skills-sh", id: "external:third", official: false },
     ]);
-    const response = await __handlers.searchSkillsV1Handler(
+    const response = await skillDiscoveryHandlers.searchSkillsV1Handler(
       makeCtx({
         runAction,
         runMutation: (_mutation: unknown, args: Record<string, unknown>) => {
@@ -2906,7 +2916,7 @@ describe("httpApiV1 handlers", () => {
       },
     ]);
 
-    const response = await __handlers.searchSkillsV1Handler(
+    const response = await skillDiscoveryHandlers.searchSkillsV1Handler(
       makeCtx({ runAction }),
       new Request("https://example.com/api/v1/search?q=demo"),
     );
@@ -2959,7 +2969,7 @@ describe("httpApiV1 handlers", () => {
       },
     ];
     const runAction = vi.fn().mockResolvedValue(ordered);
-    const response = await __handlers.searchSkillsV1Handler(
+    const response = await skillDiscoveryHandlers.searchSkillsV1Handler(
       makeCtx({ runAction }),
       new Request("https://example.com/api/v1/search?q=find"),
     );
@@ -2982,7 +2992,7 @@ describe("httpApiV1 handlers", () => {
 
   it("search forwards nonSuspiciousOnly", async () => {
     const runAction = vi.fn().mockResolvedValue([]);
-    const response = await __handlers.searchSkillsV1Handler(
+    const response = await skillDiscoveryHandlers.searchSkillsV1Handler(
       makeCtx({ runAction }),
       new Request("https://example.com/api/v1/search?q=test&nonSuspiciousOnly=1"),
     );
@@ -2999,7 +3009,7 @@ describe("httpApiV1 handlers", () => {
 
   it("search forwards exact mode", async () => {
     const runAction = vi.fn().mockResolvedValue([]);
-    const response = await __handlers.searchSkillsV1Handler(
+    const response = await skillDiscoveryHandlers.searchSkillsV1Handler(
       makeCtx({ runAction }),
       new Request("https://example.com/api/v1/search?q=aigroup-alpha&mode=exact&limit=10"),
     );
@@ -3018,7 +3028,7 @@ describe("httpApiV1 handlers", () => {
   it("lists a skill slug prefix with a cursor", async () => {
     const runQuery = vi.fn().mockResolvedValue({ items: [], nextCursor: "next-page" });
 
-    const response = await __handlers.listSkillsV1Handler(
+    const response = await skillDiscoveryHandlers.listSkillsV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills?prefix=aigroup-&limit=10&cursor=cursor-1"),
     );
@@ -3037,7 +3047,7 @@ describe("httpApiV1 handlers", () => {
 
   it("search rejects invalid mode", async () => {
     const runAction = vi.fn().mockResolvedValue([]);
-    const response = await __handlers.searchSkillsV1Handler(
+    const response = await skillDiscoveryHandlers.searchSkillsV1Handler(
       makeCtx({ runAction }),
       new Request("https://example.com/api/v1/search?q=demo&mode=random"),
     );
@@ -3049,7 +3059,7 @@ describe("httpApiV1 handlers", () => {
 
   it("search forwards legacy nonSuspicious alias", async () => {
     const runAction = vi.fn().mockResolvedValue([]);
-    const response = await __handlers.searchSkillsV1Handler(
+    const response = await skillDiscoveryHandlers.searchSkillsV1Handler(
       makeCtx({ runAction }),
       new Request("https://example.com/api/v1/search?q=test&nonSuspicious=1"),
     );
@@ -3066,7 +3076,7 @@ describe("httpApiV1 handlers", () => {
 
   it("search prefers canonical nonSuspiciousOnly over legacy alias", async () => {
     const runAction = vi.fn().mockResolvedValue([]);
-    const response = await __handlers.searchSkillsV1Handler(
+    const response = await skillDiscoveryHandlers.searchSkillsV1Handler(
       makeCtx({ runAction }),
       new Request(
         "https://example.com/api/v1/search?q=test&nonSuspiciousOnly=false&nonSuspicious=1",
@@ -3084,7 +3094,7 @@ describe("httpApiV1 handlers", () => {
   });
 
   it("search rate limits", async () => {
-    const response = await __handlers.searchSkillsV1Handler(
+    const response = await skillDiscoveryHandlers.searchSkillsV1Handler(
       makeCtx({ runAction: vi.fn(), rateLimitStatus: () => blockedRate() }),
       new Request("https://example.com/api/v1/search?q=test"),
     );
@@ -3092,7 +3102,7 @@ describe("httpApiV1 handlers", () => {
   });
 
   it("429 Retry-After is a relative delay, not an absolute epoch", async () => {
-    const response = await __handlers.searchSkillsV1Handler(
+    const response = await skillDiscoveryHandlers.searchSkillsV1Handler(
       makeCtx({ runAction: vi.fn(), rateLimitStatus: () => blockedRate() }),
       new Request("https://example.com/api/v1/search?q=test"),
     );
@@ -3104,7 +3114,7 @@ describe("httpApiV1 handlers", () => {
   });
 
   it("resolve validates hash", async () => {
-    const response = await __handlers.resolveSkillVersionV1Handler(
+    const response = await skillHandlers.resolveSkillVersionV1Handler(
       makeCtx({ runQuery: vi.fn() }),
       new Request("https://example.com/api/v1/resolve?slug=demo&hash=bad"),
     );
@@ -3112,7 +3122,7 @@ describe("httpApiV1 handlers", () => {
   });
 
   it("resolve returns 404 when missing", async () => {
-    const response = await __handlers.resolveSkillVersionV1Handler(
+    const response = await skillHandlers.resolveSkillVersionV1Handler(
       makeCtx({}),
       new Request(
         "https://example.com/api/v1/resolve?slug=demo&hash=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -3128,7 +3138,7 @@ describe("httpApiV1 handlers", () => {
       ambiguous: true,
     });
     const hash = "a".repeat(64);
-    const response = await __handlers.resolveSkillVersionV1Handler(
+    const response = await skillHandlers.resolveSkillVersionV1Handler(
       makeCtx({ runQuery }),
       new Request(`https://example.com/api/v1/resolve?slug=demo&hash=${hash}`),
     );
@@ -3144,7 +3154,7 @@ describe("httpApiV1 handlers", () => {
       match: { version: "1.0.0" },
       latestVersion: { version: "2.0.0" },
     });
-    const response = await __handlers.resolveSkillVersionV1Handler(
+    const response = await skillHandlers.resolveSkillVersionV1Handler(
       makeCtx({ runQuery }),
       new Request(
         "https://example.com/api/v1/resolve?slug=demo&hash=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -3162,7 +3172,7 @@ describe("httpApiV1 handlers", () => {
     });
     const hash = "a".repeat(64);
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request(
         `https://example.com/api/v1/skills/resolve?slug=demo&ownerHandle=acme&hash=${hash}`,
@@ -3226,7 +3236,7 @@ describe("httpApiV1 handlers", () => {
 
       return null;
     });
-    const response = await __handlers.listSkillsV1Handler(
+    const response = await skillDiscoveryHandlers.listSkillsV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills?limit=1"),
     );
@@ -3294,7 +3304,7 @@ describe("httpApiV1 handlers", () => {
     do {
       const url = new URL("https://example.com/api/v1/skills?sort=updated&limit=1");
       if (cursor) url.searchParams.set("cursor", cursor);
-      const response = await __handlers.listSkillsV1Handler(
+      const response = await skillDiscoveryHandlers.listSkillsV1Handler(
         makeCtx({ runQuery }),
         new Request(url),
       );
@@ -3383,7 +3393,7 @@ describe("httpApiV1 handlers", () => {
       }
       return null;
     });
-    const response = await __handlers.listSkillsV1Handler(
+    const response = await skillDiscoveryHandlers.listSkillsV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills?limit=1"),
     );
@@ -3485,7 +3495,7 @@ describe("httpApiV1 handlers", () => {
         args: JSON.parse(JSON.stringify(args)),
       }));
     const latestVersion = { version: "1.0.0", createdAt: 1, changelog: "c", license: null };
-    const list = await __handlers.listSkillsV1Handler(
+    const list = await skillDiscoveryHandlers.listSkillsV1Handler(
       ctx,
       new Request("https://example.com/api/v1/skills?limit=1"),
     );
@@ -3519,7 +3529,7 @@ describe("httpApiV1 handlers", () => {
       },
     ]);
     runQuery.mockClear();
-    const detail = await __handlers.skillsGetRouterV1Handler(
+    const detail = await skillHandlers.skillsGetRouterV1Handler(
       ctx,
       new Request("https://example.com/api/v1/skills/demo"),
     );
@@ -3566,7 +3576,7 @@ describe("httpApiV1 handlers", () => {
       }
       return null;
     });
-    const response = await __handlers.listSkillsV1Handler(
+    const response = await skillDiscoveryHandlers.listSkillsV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills"),
     );
@@ -3651,7 +3661,7 @@ describe("httpApiV1 handlers", () => {
 
       return null;
     });
-    const response = await __handlers.listSkillsV1Handler(
+    const response = await skillDiscoveryHandlers.listSkillsV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills"),
     );
@@ -3703,7 +3713,7 @@ describe("httpApiV1 handlers", () => {
         }
         return null;
       });
-      const response = await __handlers.listSkillsV1Handler(
+      const response = await skillDiscoveryHandlers.listSkillsV1Handler(
         makeCtx({ runQuery }),
         new Request(`https://example.com/api/v1/skills?sort=${input}`),
       );
@@ -3719,7 +3729,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.listSkillsV1Handler(
+    const response = await skillDiscoveryHandlers.listSkillsV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills?sort=trending"),
     );
@@ -3739,7 +3749,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.listSkillsV1Handler(
+    const response = await skillDiscoveryHandlers.listSkillsV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills?sort=trending"),
     );
@@ -3751,7 +3761,7 @@ describe("httpApiV1 handlers", () => {
 
   it("lists skills rejects invalid sort", async () => {
     const runQuery = vi.fn();
-    const response = await __handlers.listSkillsV1Handler(
+    const response = await skillDiscoveryHandlers.listSkillsV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills?sort=unknown"),
     );
@@ -3762,7 +3772,7 @@ describe("httpApiV1 handlers", () => {
 
   it("lists skills rejects empty sort", async () => {
     const runQuery = vi.fn();
-    const response = await __handlers.listSkillsV1Handler(
+    const response = await skillDiscoveryHandlers.listSkillsV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills?sort="),
     );
@@ -3779,7 +3789,7 @@ describe("httpApiV1 handlers", () => {
       }
       return null;
     });
-    const response = await __handlers.listSkillsV1Handler(
+    const response = await skillDiscoveryHandlers.listSkillsV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills?nonSuspiciousOnly=true"),
     );
@@ -3794,7 +3804,7 @@ describe("httpApiV1 handlers", () => {
       }
       return null;
     });
-    const response = await __handlers.listSkillsV1Handler(
+    const response = await skillDiscoveryHandlers.listSkillsV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills?nonSuspicious=1"),
     );
@@ -3809,7 +3819,7 @@ describe("httpApiV1 handlers", () => {
       }
       return null;
     });
-    const response = await __handlers.listSkillsV1Handler(
+    const response = await skillDiscoveryHandlers.listSkillsV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills?nonSuspiciousOnly=false&nonSuspicious=1"),
     );
@@ -3817,7 +3827,7 @@ describe("httpApiV1 handlers", () => {
   });
 
   it("get skill returns 404 when missing", async () => {
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({}),
       new Request("https://example.com/api/v1/skills/missing"),
     );
@@ -3834,7 +3844,7 @@ describe("httpApiV1 handlers", () => {
         { slug: "demo", ownerHandle: "patrick" },
       ],
     });
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://wry-manatee-359.convex.site/api/v1/skills/demo"),
     );
@@ -3861,7 +3871,7 @@ describe("httpApiV1 handlers", () => {
       }
       return null;
     });
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo"),
     );
@@ -3883,7 +3893,7 @@ describe("httpApiV1 handlers", () => {
       }
       return null;
     });
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo"),
     );
@@ -3907,7 +3917,7 @@ describe("httpApiV1 handlers", () => {
       }
       return null;
     });
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo"),
     );
@@ -3938,7 +3948,7 @@ describe("httpApiV1 handlers", () => {
       }
       return null;
     });
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo"),
     );
@@ -4006,7 +4016,7 @@ describe("httpApiV1 handlers", () => {
 
       return null;
     });
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo"),
     );
@@ -4087,7 +4097,7 @@ describe("httpApiV1 handlers", () => {
     const storageGet = vi.fn().mockResolvedValue({
       text: vi.fn().mockResolvedValue("# Home Assistant\nSetup."),
     });
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery, storage: { get: storageGet } }),
       new Request("https://example.com/api/v1/skills/home-assistant"),
     );
@@ -4160,7 +4170,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
     const storageGet = vi.fn();
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery, storage: { get: storageGet } }),
       new Request("https://example.com/api/v1/skills/home-assistant"),
     );
@@ -4198,7 +4208,7 @@ describe("httpApiV1 handlers", () => {
       }
       return null;
     });
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/aiq-deploy"),
     );
@@ -4222,7 +4232,7 @@ describe("httpApiV1 handlers", () => {
       },
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/install"),
     );
@@ -4249,7 +4259,7 @@ describe("httpApiV1 handlers", () => {
       },
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/install?ownerHandle=acme"),
     );
@@ -4289,7 +4299,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request(
         "https://example.com/api/v1/skills/html/install?reference=skills-sh%3Apatrick-erichsen%2Fskills%2Fhtml",
@@ -4327,7 +4337,7 @@ describe("httpApiV1 handlers", () => {
       return makeSkillsShAliasTarget("clean", "canonical-html");
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request(
         "https://example.com/api/v1/skills/html/install?reference=skills-sh%3Apatrick-erichsen%2Fskills%2Fhtml",
@@ -4362,7 +4372,7 @@ describe("httpApiV1 handlers", () => {
     async (reference) => {
       const runQuery = vi.fn();
 
-      const response = await __handlers.skillsGetRouterV1Handler(
+      const response = await skillHandlers.skillsGetRouterV1Handler(
         makeCtx({ runQuery }),
         new Request(
           `https://example.com/api/v1/skills/html/install?reference=${encodeURIComponent(reference)}`,
@@ -4382,7 +4392,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request(
         "https://example.com/api/v1/skills/html/install?reference=skills-sh%3Apatrick-erichsen%2Fskills%2Fhtml",
@@ -4406,7 +4416,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request(
         "https://example.com/api/v1/skills/html/verify?reference=skills-sh%3Apatrick-erichsen%2Fskills%2Fhtml",
@@ -4444,7 +4454,7 @@ describe("httpApiV1 handlers", () => {
       return makeSkillsShAliasTarget("suspicious");
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request(
         "https://example.com/api/v1/skills/html/verify?reference=skills-sh%3Apatrick-erichsen%2Fskills%2Fhtml",
@@ -4485,7 +4495,7 @@ describe("httpApiV1 handlers", () => {
     async (reference) => {
       const runQuery = vi.fn();
 
-      const response = await __handlers.skillsGetRouterV1Handler(
+      const response = await skillHandlers.skillsGetRouterV1Handler(
         makeCtx({ runQuery }),
         new Request(
           `https://example.com/api/v1/skills/html/verify?reference=${encodeURIComponent(reference)}`,
@@ -4505,7 +4515,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request(
         "https://example.com/api/v1/skills/html/verify?reference=skills-sh%3Apatrick-erichsen%2Fskills%2Fhtml",
@@ -4538,7 +4548,7 @@ describe("httpApiV1 handlers", () => {
       },
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/aiq-deploy/install"),
     );
@@ -4582,7 +4592,7 @@ describe("httpApiV1 handlers", () => {
       },
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/aiq-review/install"),
     );
@@ -4636,7 +4646,7 @@ describe("httpApiV1 handlers", () => {
       publicVisible: false,
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request(`https://example.com/api/v1/skills/${slug}/install`),
     );
@@ -4662,7 +4672,7 @@ describe("httpApiV1 handlers", () => {
       },
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/orphaned-github/install"),
     );
@@ -4688,7 +4698,7 @@ describe("httpApiV1 handlers", () => {
       source: { repo: "NVIDIA/skills" },
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/aiq-deploy/install"),
     );
@@ -4723,7 +4733,7 @@ describe("httpApiV1 handlers", () => {
       source: { repo: "NVIDIA/skills" },
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/aiq-deploy/install"),
     );
@@ -4754,7 +4764,7 @@ describe("httpApiV1 handlers", () => {
       source: { repo: "NVIDIA/skills" },
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/aiq-deploy/install?forceInstall=1"),
     );
@@ -4787,7 +4797,7 @@ describe("httpApiV1 handlers", () => {
       source: { repo: "NVIDIA/skills" },
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/bad-source/install"),
     );
@@ -4832,7 +4842,7 @@ describe("httpApiV1 handlers", () => {
         source: { repo: "NVIDIA/skills" },
       });
 
-      const response = await __handlers.skillsGetRouterV1Handler(
+      const response = await skillHandlers.skillsGetRouterV1Handler(
         makeCtx({ runQuery }),
         new Request("https://example.com/api/v1/skills/blocked-source/install"),
       );
@@ -4898,7 +4908,7 @@ describe("httpApiV1 handlers", () => {
 
       return null;
     });
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/reports"),
     );
@@ -4965,7 +4975,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/moderation"),
     );
@@ -5016,7 +5026,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/moderation"),
     );
@@ -5059,7 +5069,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/moderation"),
     );
@@ -5100,7 +5110,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/moderation"),
     );
@@ -5155,7 +5165,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/moderation"),
     );
@@ -5190,7 +5200,7 @@ describe("httpApiV1 handlers", () => {
       };
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/-/reports?status=open&limit=10", {
         headers: { Authorization: "Bearer clh_test" },
@@ -5226,7 +5236,7 @@ describe("httpApiV1 handlers", () => {
       };
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo/report", {
         method: "POST",
@@ -5266,7 +5276,7 @@ describe("httpApiV1 handlers", () => {
       };
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/wp-multi-tool/report?owner=kingaiwork", {
         method: "POST",
@@ -5303,7 +5313,7 @@ describe("httpApiV1 handlers", () => {
       };
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/-/reports/skillReports%3A1/triage", {
         method: "POST",
@@ -5343,7 +5353,7 @@ describe("httpApiV1 handlers", () => {
       };
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo/versions/1.0.0/moderation", {
         method: "POST",
@@ -5381,7 +5391,7 @@ describe("httpApiV1 handlers", () => {
       throw new Error(`unexpected mutation ${JSON.stringify(args)}`);
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo/versions/1.0.0/moderation", {
         method: "POST",
@@ -5408,7 +5418,7 @@ describe("httpApiV1 handlers", () => {
       };
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo/appeal", {
         method: "POST",
@@ -5461,7 +5471,7 @@ describe("httpApiV1 handlers", () => {
       };
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/-/appeals?status=open&limit=10", {
         headers: { Authorization: "Bearer clh_test" },
@@ -5496,7 +5506,7 @@ describe("httpApiV1 handlers", () => {
       };
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/-/appeals/skillAppeals%3A1/resolve", {
         method: "POST",
@@ -5552,7 +5562,7 @@ describe("httpApiV1 handlers", () => {
       }
       return null;
     });
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/versions?limit=1"),
     );
@@ -5575,7 +5585,7 @@ describe("httpApiV1 handlers", () => {
       }
       return null;
     });
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/versions?limit=1&cursor=legacy-cursor"),
     );
@@ -5592,7 +5602,7 @@ describe("httpApiV1 handlers", () => {
   });
 
   it("returns 404 for versions when the owner is banned", async () => {
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({}),
       new Request("https://example.com/api/v1/skills/demo/versions?limit=1"),
     );
@@ -5602,7 +5612,7 @@ describe("httpApiV1 handlers", () => {
 
   it("returns ownerHandle guidance for ambiguous version list requests", async () => {
     const runQuery = vi.fn().mockResolvedValue({ skill: null, ambiguous: true });
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/versions?limit=1"),
     );
@@ -5627,7 +5637,7 @@ describe("httpApiV1 handlers", () => {
       ],
     });
     const runQuery = makeVersionDetailQuery(selectedSkill, selectedVersion0);
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/versions/1.0.0"),
     );
@@ -5649,7 +5659,7 @@ describe("httpApiV1 handlers", () => {
     };
     const selectedVersion0 = makeSkillVersionFixture();
     const runQuery = makeModeratedSkillQuery(selectedSkill, selectedVersion0);
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/versions/1.0.0"),
     );
@@ -5658,7 +5668,7 @@ describe("httpApiV1 handlers", () => {
   });
 
   it("returns 404 for version detail when the owner is banned", async () => {
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({}),
       new Request("https://example.com/api/v1/skills/demo/versions/1.0.0"),
     );
@@ -5668,7 +5678,7 @@ describe("httpApiV1 handlers", () => {
 
   it("returns ownerHandle guidance for ambiguous version detail requests", async () => {
     const runQuery = vi.fn().mockResolvedValue({ skill: null, ambiguous: true });
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/versions/1.0.0"),
     );
@@ -5691,7 +5701,7 @@ describe("httpApiV1 handlers", () => {
       },
     };
     const runQuery = makeVersionDetailQuery(selectedSkill, selectedVersion0);
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/versions/1.0.0"),
     );
@@ -5727,7 +5737,7 @@ describe("httpApiV1 handlers", () => {
       },
     };
     const runQuery = makeVersionDetailQuery(selectedSkill, selectedVersion0);
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/versions/1.0.0"),
     );
@@ -5766,7 +5776,7 @@ describe("httpApiV1 handlers", () => {
       },
     };
     const runQuery = makeVersionDetailQuery(selectedSkill, selectedVersion0);
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/versions/1.0.0"),
     );
@@ -5792,7 +5802,7 @@ describe("httpApiV1 handlers", () => {
       },
     };
     const runQuery = makeVersionDetailQuery(selectedSkill, selectedVersion0);
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/versions/1.0.0"),
     );
@@ -5821,7 +5831,7 @@ describe("httpApiV1 handlers", () => {
       },
     };
     const runQuery = makeVersionDetailQuery(selectedSkill, selectedVersion0);
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/versions/1.0.0"),
     );
@@ -5852,7 +5862,7 @@ describe("httpApiV1 handlers", () => {
       },
     };
     const runQuery = makeSkillScanQuery(selectedSkill, selectedVersion0, true);
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/scan"),
     );
@@ -5885,7 +5895,7 @@ describe("httpApiV1 handlers", () => {
       },
     };
     const runQuery = makeSkillScanQuery(selectedSkill, selectedVersion0, false);
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/scan"),
     );
@@ -5913,7 +5923,7 @@ describe("httpApiV1 handlers", () => {
       capabilityTags: ["posts-externally", "requires-oauth-token"],
     };
     const runQuery = makeModeratedSkillQuery(selectedSkill, selectedVersion0);
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/scan"),
     );
@@ -5950,7 +5960,7 @@ describe("httpApiV1 handlers", () => {
         }
         return null;
       });
-      const response = await __handlers.skillsGetRouterV1Handler(
+      const response = await skillHandlers.skillsGetRouterV1Handler(
         makeCtx({ runQuery }),
         new Request("https://example.com/api/v1/skills/demo/scan"),
       );
@@ -5968,7 +5978,7 @@ describe("httpApiV1 handlers", () => {
       capabilityTags: ["posts-externally", "requires-oauth-token"],
     };
     const runQuery = makeSkillScanQuery(selectedSkill, selectedVersion0, false);
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/scan"),
     );
@@ -6023,7 +6033,7 @@ describe("httpApiV1 handlers", () => {
 
       return null;
     });
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/scan?version=1.0.0"),
     );
@@ -6047,7 +6057,7 @@ describe("httpApiV1 handlers", () => {
       changelog: "c1",
     });
     const runQuery = makeModeratedSkillQuery(selectedSkill, selectedVersion0);
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/scan?version=1.0.0"),
     );
@@ -6071,7 +6081,7 @@ describe("httpApiV1 handlers", () => {
       changelog: "c1",
     });
     const runQuery = makeModeratedSkillQuery(selectedSkill, selectedVersion0);
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/scan?tag=old"),
     );
@@ -6139,7 +6149,7 @@ describe("httpApiV1 handlers", () => {
 
       return null;
     });
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/scan?version=1.0.0"),
     );
@@ -6202,7 +6212,7 @@ describe("httpApiV1 handlers", () => {
 
       return null;
     });
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/scan?version=1.0.0"),
     );
@@ -6234,7 +6244,7 @@ describe("httpApiV1 handlers", () => {
       },
     };
     const runQuery = makeSkillScanQuery(selectedSkill, selectedVersion0, false);
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/scan"),
     );
@@ -6280,7 +6290,7 @@ describe("httpApiV1 handlers", () => {
       selectedVersion0,
       moderationVersion,
     );
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/scan?version=1.0.0"),
     );
@@ -6329,7 +6339,7 @@ describe("httpApiV1 handlers", () => {
       selectedVersion0,
       moderationVersion,
     );
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/scan?tag=old"),
     );
@@ -6350,7 +6360,7 @@ describe("httpApiV1 handlers", () => {
     });
     const runQuery = makeMissingSkillVersionQuery(selectedSkill);
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/scan?tag=old"),
     );
@@ -6384,7 +6394,7 @@ describe("httpApiV1 handlers", () => {
     const storage = {
       get: vi.fn().mockResolvedValue(new Blob([terraform], { type: "application/octet-stream" })),
     };
-    const previewResponse = await __handlers.skillsGetRouterV1Handler(
+    const previewResponse = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery, runMutation, storage }),
       new Request("https://example.com/api/v1/skills/demo/file?path=main.tf&preview=1"),
     );
@@ -6394,7 +6404,7 @@ describe("httpApiV1 handlers", () => {
     expect(previewResponse.headers.get("Content-Type")).toBe("text/plain; charset=utf-8");
     expect(previewResponse.headers.get("Content-Disposition")).toBeNull();
 
-    const rawResponse = await __handlers.skillsGetRouterV1Handler(
+    const rawResponse = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery, runMutation, storage }),
       new Request("https://example.com/api/v1/skills/demo/file?path=main.tf"),
     );
@@ -6468,7 +6478,7 @@ describe("httpApiV1 handlers", () => {
       storage,
     });
 
-    const bomResponse = await __handlers.skillsGetRouterV1Handler(
+    const bomResponse = await skillHandlers.skillsGetRouterV1Handler(
       ctx,
       new Request("https://example.com/api/v1/skills/demo/file?path=bom.txt"),
     );
@@ -6477,7 +6487,7 @@ describe("httpApiV1 handlers", () => {
       "attachment; filename*=UTF-8''bom.txt",
     );
 
-    const markdownResponse = await __handlers.skillsGetRouterV1Handler(
+    const markdownResponse = await skillHandlers.skillsGetRouterV1Handler(
       ctx,
       new Request("https://example.com/api/v1/skills/demo/file?path=README.md"),
     );
@@ -6486,7 +6496,7 @@ describe("httpApiV1 handlers", () => {
       "attachment; filename*=UTF-8''README.md",
     );
 
-    const htmlResponse = await __handlers.skillsGetRouterV1Handler(
+    const htmlResponse = await skillHandlers.skillsGetRouterV1Handler(
       ctx,
       new Request("https://example.com/api/v1/skills/demo/file?path=demo.html"),
     );
@@ -6497,7 +6507,7 @@ describe("httpApiV1 handlers", () => {
     expect(htmlResponse.headers.get("Content-Type")).toBe("text/html");
     expect(htmlResponse.headers.get("X-Content-Type-Options")).toBe("nosniff");
 
-    const pdfResponse = await __handlers.skillsGetRouterV1Handler(
+    const pdfResponse = await skillHandlers.skillsGetRouterV1Handler(
       ctx,
       new Request("https://example.com/api/v1/skills/demo/file?path=demo.pdf"),
     );
@@ -6529,7 +6539,7 @@ describe("httpApiV1 handlers", () => {
     const selectedSkill = makeSkillArtifactFixture();
     const selectedVersion0 = internalVersion;
     const runQuery = makeSkillFileQuery(selectedSkill, selectedVersion0);
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({
         runQuery,
         storage: {
@@ -6590,7 +6600,7 @@ describe("httpApiV1 handlers", () => {
       get: vi.fn().mockResolvedValue(new Blob(["hello"], { type: "text/plain" })),
     };
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery, storage }),
       new Request("https://example.com/api/v1/skills/demo/file?path=SKILL.md&ownerHandle=clawkit"),
     );
@@ -6618,7 +6628,7 @@ describe("httpApiV1 handlers", () => {
     const runQuery = makeMalwareBlockedSkillQuery(selectedSkill, selectedVersion0);
     const storage = { get: vi.fn() };
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery, storage }),
       new Request("https://example.com/api/v1/skills/demo/file?path=SKILL.md"),
     );
@@ -6658,7 +6668,7 @@ describe("httpApiV1 handlers", () => {
     });
     const storage = { get: vi.fn() };
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery, storage }),
       new Request("https://example.com/api/v1/skills/demo/file?path=SKILL.md&tag=old"),
     );
@@ -6688,7 +6698,7 @@ describe("httpApiV1 handlers", () => {
     });
     const storage = { get: vi.fn() };
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery, storage }),
       new Request("https://example.com/api/v1/skills/demo/file?path=SKILL.md&version=2.0.0"),
     );
@@ -6743,7 +6753,7 @@ describe("httpApiV1 handlers", () => {
       get: vi.fn().mockResolvedValue(new Blob(["# Skill Card"], { type: "text/markdown" })),
     };
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery, storage }),
       new Request("https://example.com/api/v1/skills/demo/card?ownerHandle=acme&tag=stable"),
     );
@@ -6773,7 +6783,7 @@ describe("httpApiV1 handlers", () => {
     const runQuery = makeMalwareBlockedSkillQuery(selectedSkill, selectedVersion0);
     const storage = { get: vi.fn() };
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery, storage }),
       new Request("https://example.com/api/v1/skills/demo/card"),
     );
@@ -6788,7 +6798,7 @@ describe("httpApiV1 handlers", () => {
     const runQuery = makeMissingSkillVersionQuery(selectedSkill);
     const storage = { get: vi.fn() };
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery, storage }),
       new Request("https://example.com/api/v1/skills/demo/card?tag=old"),
     );
@@ -6818,7 +6828,7 @@ describe("httpApiV1 handlers", () => {
     });
     const storage = { get: vi.fn() };
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery, storage }),
       new Request("https://example.com/api/v1/skills/demo/card?version=2.0.0"),
     );
@@ -6832,7 +6842,7 @@ describe("httpApiV1 handlers", () => {
     const selectedSkill = makeSkillArtifactFixture({ old: "skillVersions:other" });
     const runQuery = makeMissingSkillVersionQuery(selectedSkill);
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/verify?tag=old"),
     );
@@ -6869,7 +6879,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery, storage: { get: vi.fn() } }),
       new Request("https://example.com/api/v1/skills/demo/card"),
     );
@@ -6912,7 +6922,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery, storage: { get: vi.fn() } }),
       new Request("https://example.com/api/v1/skills/demo/card"),
     );
@@ -6980,7 +6990,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.skillSecurityVerdictsV1Handler(
+    const response = await skillHandlers.skillSecurityVerdictsV1Handler(
       makeCtx({ runQuery, storage: { get: vi.fn() } }),
       new Request("https://example.com/api/v1/skills/-/security-verdicts", {
         method: "POST",
@@ -7060,7 +7070,7 @@ describe("httpApiV1 handlers", () => {
       };
     });
 
-    const response = await __handlers.skillSecurityVerdictsV1Handler(
+    const response = await skillHandlers.skillSecurityVerdictsV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/-/security-verdicts", {
         method: "POST",
@@ -7116,7 +7126,7 @@ describe("httpApiV1 handlers", () => {
       },
     }));
 
-    const response = await __handlers.skillSecurityVerdictsV1Handler(
+    const response = await skillHandlers.skillSecurityVerdictsV1Handler(
       makeCtx({ runQuery }),
       new Request("https://wry-manatee-359.convex.site/api/v1/skills/-/security-verdicts", {
         method: "POST",
@@ -7161,7 +7171,7 @@ describe("httpApiV1 handlers", () => {
       },
     }));
 
-    const response = await __handlers.skillSecurityVerdictsV1Handler(
+    const response = await skillHandlers.skillSecurityVerdictsV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/-/security-verdicts", {
         method: "POST",
@@ -7227,7 +7237,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.skillSecurityVerdictsV1Handler(
+    const response = await skillHandlers.skillSecurityVerdictsV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/-/security-verdicts", {
         method: "POST",
@@ -7287,7 +7297,7 @@ describe("httpApiV1 handlers", () => {
         },
       }));
 
-      const response = await __handlers.skillSecurityVerdictsV1Handler(
+      const response = await skillHandlers.skillSecurityVerdictsV1Handler(
         makeCtx({ runQuery }),
         new Request("https://example.com/api/v1/skills/-/security-verdicts", {
           method: "POST",
@@ -7359,7 +7369,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.skillSecurityVerdictsV1Handler(
+    const response = await skillHandlers.skillSecurityVerdictsV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/-/security-verdicts", {
         method: "POST",
@@ -7382,7 +7392,7 @@ describe("httpApiV1 handlers", () => {
     const runQuery = vi.fn();
     const runMutation = vi.fn().mockResolvedValue(okRate());
 
-    const nullBody = await __handlers.skillSecurityVerdictsV1Handler(
+    const nullBody = await skillHandlers.skillSecurityVerdictsV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/skills/-/security-verdicts", {
         method: "POST",
@@ -7393,7 +7403,7 @@ describe("httpApiV1 handlers", () => {
     expect(nullBody.status).toBe(400);
     expect(await nullBody.text()).toBe("JSON body must be an object");
 
-    const scalarBody = await __handlers.skillSecurityVerdictsV1Handler(
+    const scalarBody = await skillHandlers.skillSecurityVerdictsV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/skills/-/security-verdicts", {
         method: "POST",
@@ -7404,7 +7414,7 @@ describe("httpApiV1 handlers", () => {
     expect(scalarBody.status).toBe(400);
     expect(await scalarBody.text()).toBe("JSON body must be an object");
 
-    const missingItems = await __handlers.skillSecurityVerdictsV1Handler(
+    const missingItems = await skillHandlers.skillSecurityVerdictsV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/skills/-/security-verdicts", {
         method: "POST",
@@ -7415,7 +7425,7 @@ describe("httpApiV1 handlers", () => {
     expect(missingItems.status).toBe(400);
     expect(await missingItems.text()).toBe("items must contain 1 to 100 entries");
 
-    const duplicate = await __handlers.skillSecurityVerdictsV1Handler(
+    const duplicate = await skillHandlers.skillSecurityVerdictsV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/skills/-/security-verdicts", {
         method: "POST",
@@ -7431,7 +7441,7 @@ describe("httpApiV1 handlers", () => {
     expect(duplicate.status).toBe(400);
     expect(await duplicate.text()).toBe("Duplicate item: demo@1.0.0");
 
-    const qualifiedDuplicate = await __handlers.skillSecurityVerdictsV1Handler(
+    const qualifiedDuplicate = await skillHandlers.skillSecurityVerdictsV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/skills/-/security-verdicts", {
         method: "POST",
@@ -7447,7 +7457,7 @@ describe("httpApiV1 handlers", () => {
     expect(qualifiedDuplicate.status).toBe(400);
     expect(await qualifiedDuplicate.text()).toBe("Duplicate item: @alice/demo@1.0.0");
 
-    const invalidOwner = await __handlers.skillSecurityVerdictsV1Handler(
+    const invalidOwner = await skillHandlers.skillSecurityVerdictsV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/skills/-/security-verdicts", {
         method: "POST",
@@ -7460,7 +7470,7 @@ describe("httpApiV1 handlers", () => {
     expect(invalidOwner.status).toBe(400);
     expect(await invalidOwner.text()).toBe("Invalid ownerHandle at items[0]");
 
-    const ambiguous = await __handlers.skillSecurityVerdictsV1Handler(
+    const ambiguous = await skillHandlers.skillSecurityVerdictsV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/skills/-/security-verdicts", {
         method: "POST",
@@ -7494,7 +7504,7 @@ describe("httpApiV1 handlers", () => {
     });
     const storage = { get: vi.fn() };
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery, storage }),
       new Request("https://example.com/api/v1/skills/demo/verify?version=2.0.0"),
     );
@@ -7618,7 +7628,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({
         runQuery,
         storage: {
@@ -7731,7 +7741,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery, storage: { get: vi.fn() } }),
       new Request("https://example.com/api/v1/skills/demo/verify?ownerHandle=acme&version=1.0.0"),
     );
@@ -7824,7 +7834,7 @@ describe("httpApiV1 handlers", () => {
         return null;
       });
 
-      const response = await __handlers.skillsGetRouterV1Handler(
+      const response = await skillHandlers.skillsGetRouterV1Handler(
         makeCtx({ runQuery, storage: { get: vi.fn() } }),
         new Request("https://example.com/api/v1/skills/demo/verify"),
       );
@@ -7887,7 +7897,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery, storage: { get: vi.fn() } }),
       new Request("https://example.com/api/v1/skills/demo/verify"),
     );
@@ -7971,7 +7981,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery, storage: { get: vi.fn() } }),
       new Request("https://example.com/api/v1/skills/demo/verify"),
     );
@@ -8038,7 +8048,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery, storage: { get: vi.fn() } }),
       new Request("https://example.com/api/v1/skills/demo/verify"),
     );
@@ -8102,7 +8112,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery, storage: { get: vi.fn() } }),
       new Request("https://example.com/api/v1/skills/demo/verify"),
     );
@@ -8134,7 +8144,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery, storage: { get: vi.fn() } }),
       new Request("https://example.com/api/v1/skills/demo/card"),
     );
@@ -8144,7 +8154,7 @@ describe("httpApiV1 handlers", () => {
 
   it("returns ownerHandle guidance for ambiguous raw file requests", async () => {
     const runQuery = vi.fn().mockResolvedValue({ skill: null, ambiguous: true });
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/skills/demo/file?path=SKILL.md"),
     );
@@ -8176,7 +8186,7 @@ describe("httpApiV1 handlers", () => {
     const selectedSkill = makeSkillArtifactFixture();
     const selectedVersion0 = internalVersion;
     const runQuery = makeSkillFileQuery(selectedSkill, selectedVersion0);
-    const response = await __handlers.skillsGetRouterV1Handler(
+    const response = await skillHandlers.skillsGetRouterV1Handler(
       makeCtx({
         runQuery,
         storage: {
@@ -8199,7 +8209,7 @@ describe("httpApiV1 handlers", () => {
       .mockResolvedValueOnce(okRate())
       .mockResolvedValueOnce({ uploadTicket: "skillPublishUploadTickets:1" });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/-/upload-url", {
         method: "POST",
@@ -8238,7 +8248,7 @@ describe("httpApiV1 handlers", () => {
     const runMutation = vi.fn().mockResolvedValue(okRate());
     const store = vi.fn().mockResolvedValue("storage:1");
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runQuery, runMutation, storage: { store, delete: vi.fn() } }),
       new Request(
         "https://example.convex.site/api/v1/skills/-/upload/skillPublishUploadTickets%3A1",
@@ -8286,7 +8296,7 @@ describe("httpApiV1 handlers", () => {
       },
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({
         runQuery,
         storage: { store, delete: vi.fn() },
@@ -8332,7 +8342,7 @@ describe("httpApiV1 handlers", () => {
       if (args.ownerHandle === "me") return { publisherId: "publishers:me" };
       return okRate();
     });
-    const response = await __handlers.publishSkillV1Handler(
+    const response = await skillHandlers.publishSkillV1Handler(
       makeCtx({ runMutation }),
       makeSkillPublishJsonRequest(body),
     );
@@ -8399,7 +8409,10 @@ describe("httpApiV1 handlers", () => {
       },
     ])("maps a transient Convex failure to 503 with Retry-After: $error", async (fixture) => {
       vi.mocked(publishVersionForUser).mockRejectedValueOnce(new Error(fixture.error));
-      const response = await __handlers.publishSkillV1Handler(makeCtx({}), skillPublishRequest());
+      const response = await skillHandlers.publishSkillV1Handler(
+        makeCtx({}),
+        skillPublishRequest(),
+      );
       expect(response.status).toBe(503);
       expect(response.headers.get("Retry-After")).toBe(fixture.retryAfter);
       for (const header of rateLimitHeaders) expect(response.headers.get(header)).toBeNull();
@@ -8418,7 +8431,10 @@ describe("httpApiV1 handlers", () => {
           throw new Error("InternalServerError: Transient error while running mutation");
         },
       );
-      const response = await __handlers.publishSkillV1Handler(makeCtx({}), skillPublishRequest());
+      const response = await skillHandlers.publishSkillV1Handler(
+        makeCtx({}),
+        skillPublishRequest(),
+      );
       // Resending the same tickets can never succeed, so do not invite an automatic retry.
       expect(response.status).toBe(409);
       expect(response.headers.get("Retry-After")).toBeNull();
@@ -8435,7 +8451,10 @@ describe("httpApiV1 handlers", () => {
       new ConvexError("InternalServerError: is a reserved skill name"),
     ])("keeps a genuine validation error as 400 with its message: %s", async (error) => {
       vi.mocked(publishVersionForUser).mockRejectedValueOnce(error);
-      const response = await __handlers.publishSkillV1Handler(makeCtx({}), skillPublishRequest());
+      const response = await skillHandlers.publishSkillV1Handler(
+        makeCtx({}),
+        skillPublishRequest(),
+      );
       expect(response.status).toBe(400);
       expect(response.headers.get("Retry-After")).toBeNull();
       for (const header of rateLimitHeaders) expect(response.headers.get(header)).toBeNull();
@@ -8447,7 +8466,10 @@ describe("httpApiV1 handlers", () => {
       vi.mocked(requireApiTokenUser).mockRejectedValueOnce(
         new Error("Your request couldn't be completed. Try again later."),
       );
-      const response = await __handlers.publishSkillV1Handler(makeCtx({}), skillPublishRequest());
+      const response = await skillHandlers.publishSkillV1Handler(
+        makeCtx({}),
+        skillPublishRequest(),
+      );
       expect(response.status).toBe(503);
       expect(response.headers.get("Retry-After")).toBe("2");
       expect(await response.text()).not.toMatch(/unauthorized|login/i);
@@ -8457,7 +8479,10 @@ describe("httpApiV1 handlers", () => {
     it("keeps a rejected API token as 401", async () => {
       vi.mocked(requireApiTokenUser).mockReset();
       vi.mocked(requireApiTokenUser).mockRejectedValueOnce(new ConvexError("Unauthorized"));
-      const response = await __handlers.publishSkillV1Handler(makeCtx({}), skillPublishRequest());
+      const response = await skillHandlers.publishSkillV1Handler(
+        makeCtx({}),
+        skillPublishRequest(),
+      );
       expect(response.status).toBe(401);
       expect(response.headers.get("Retry-After")).toBeNull();
     });
@@ -8510,7 +8535,7 @@ describe("httpApiV1 handlers", () => {
         if (isRateLimitArgs(args)) return okRate();
         throw new Error("InternalServerError: Transient error while running mutation");
       });
-      const response = await __handlers.skillsPostRouterV1Handler(
+      const response = await skillHandlers.skillsPostRouterV1Handler(
         makeCtx({ runMutation }),
         new Request("https://example.com/api/v1/skills/-/upload-url", {
           method: "POST",
@@ -8547,7 +8572,7 @@ describe("httpApiV1 handlers", () => {
       sourceOwnerHandle: "org",
       files: [makeSkillPublishFile()],
     });
-    const response = await __handlers.publishSkillV1Handler(
+    const response = await skillHandlers.publishSkillV1Handler(
       makeCtx({ runMutation }),
       makeSkillPublishJsonRequest(body),
     );
@@ -8599,7 +8624,7 @@ describe("httpApiV1 handlers", () => {
       files: [makeSkillPublishFile()],
     });
 
-    const response = await __handlers.publishSkillV1Handler(
+    const response = await skillHandlers.publishSkillV1Handler(
       makeCtx({}),
       makeSkillPublishJsonRequest(body),
     );
@@ -8643,7 +8668,7 @@ describe("httpApiV1 handlers", () => {
       acceptLicenseTerms: true,
       files: [makeSkillPublishFile()],
     });
-    const response = await __handlers.publishSkillV1Handler(
+    const response = await skillHandlers.publishSkillV1Handler(
       makeCtx({ runMutation }),
       makeSkillPublishJsonRequest(body),
     );
@@ -8693,7 +8718,7 @@ describe("httpApiV1 handlers", () => {
       acceptLicenseTerms: true,
       files: [makeSkillPublishFile()],
     });
-    const response = await __handlers.publishSkillV1Handler(
+    const response = await skillHandlers.publishSkillV1Handler(
       makeCtx({ runMutation }),
       makeSkillPublishJsonRequest(body),
     );
@@ -8727,7 +8752,7 @@ describe("httpApiV1 handlers", () => {
       acceptLicenseTerms: true,
       files: [makeSkillPublishFile()],
     });
-    const response = await __handlers.publishSkillV1Handler(
+    const response = await skillHandlers.publishSkillV1Handler(
       makeCtx({ runMutation }),
       makeSkillPublishJsonRequest(body),
     );
@@ -8761,7 +8786,7 @@ describe("httpApiV1 handlers", () => {
     form.append("files", new Blob(["hello"], { type: "text/plain" }), "SKILL.md");
     const store = vi.fn().mockResolvedValue("storage:1");
     const remove = vi.fn().mockResolvedValue(undefined);
-    const response = await __handlers.publishSkillV1Handler(
+    const response = await skillHandlers.publishSkillV1Handler(
       makeCtx({ runMutation, storage: { store, delete: remove } }),
       new Request("https://example.com/api/v1/skills", {
         method: "POST",
@@ -8789,7 +8814,7 @@ describe("httpApiV1 handlers", () => {
       changelog: "c",
       files: [makeSkillPublishFile()],
     });
-    const response = await __handlers.publishSkillV1Handler(
+    const response = await skillHandlers.publishSkillV1Handler(
       makeCtx({}),
       makeSkillPublishJsonRequest(body),
     );
@@ -8843,7 +8868,7 @@ describe("httpApiV1 handlers", () => {
       storedBlobs.push(blob);
       return `storage:${storedBlobs.length}`;
     });
-    const response = await __handlers.publishSkillV1Handler(
+    const response = await skillHandlers.publishSkillV1Handler(
       makeCtx({ runMutation, storage: { store } }),
       new Request("https://example.com/api/v1/skills", {
         method: "POST",
@@ -8902,7 +8927,7 @@ describe("httpApiV1 handlers", () => {
       }),
     );
     form.append("files", new Blob(["hello"], { type: "text/plain" }), "SKILL.md");
-    const response = await __handlers.publishSkillV1Handler(
+    const response = await skillHandlers.publishSkillV1Handler(
       makeCtx({ runMutation, storage: { store: vi.fn().mockResolvedValue("storage:1") } }),
       new Request("https://example.com/api/v1/skills", {
         method: "POST",
@@ -8945,7 +8970,7 @@ describe("httpApiV1 handlers", () => {
         }),
       );
       form.append("files", new Blob(["# Demo\n"]), "SKILL.md");
-      const response = await __handlers.publishSkillV1Handler(
+      const response = await skillHandlers.publishSkillV1Handler(
         makeCtx({
           storage: { store: vi.fn().mockResolvedValue("storage:request"), delete: remove },
         }),
@@ -8987,7 +9012,7 @@ describe("httpApiV1 handlers", () => {
     form.append("files", new Blob(["hello"], { type: "text/plain" }), "SKILL.md");
     const store = vi.fn().mockResolvedValue("storage:1");
     const remove = vi.fn().mockResolvedValue(undefined);
-    const response = await __handlers.publishSkillV1Handler(
+    const response = await skillHandlers.publishSkillV1Handler(
       makeCtx({ runMutation, storage: { store, delete: remove } }),
       new Request("https://example.com/api/v1/skills", {
         method: "POST",
@@ -9029,7 +9054,7 @@ describe("httpApiV1 handlers", () => {
         },
       ],
     });
-    const response = await __handlers.publishSkillV1Handler(
+    const response = await skillHandlers.publishSkillV1Handler(
       makeCtx({ runMutation }),
       makeSkillPublishJsonRequest(body),
     );
@@ -9064,7 +9089,7 @@ describe("httpApiV1 handlers", () => {
     );
     form.append("files", new Blob(["hello"], { type: "text/plain" }), "SKILL.md");
     form.append("files", new Blob(["junk"], { type: "application/octet-stream" }), ".DS_Store");
-    const response = await __handlers.publishSkillV1Handler(
+    const response = await skillHandlers.publishSkillV1Handler(
       makeCtx({ storage: { store } }),
       new Request("https://example.com/api/v1/skills", {
         method: "POST",
@@ -9084,7 +9109,7 @@ describe("httpApiV1 handlers", () => {
   });
 
   it("publish rejects missing token", async () => {
-    const response = await __handlers.publishSkillV1Handler(
+    const response = await skillHandlers.publishSkillV1Handler(
       makeCtx({}),
       new Request("https://example.com/api/v1/skills", { method: "POST" }),
     );
@@ -9096,7 +9121,7 @@ describe("httpApiV1 handlers", () => {
       userId: "users:1",
       user: { handle: "p", displayName: "Peter", image: null },
     } as never);
-    const response = await __handlers.whoamiV1Handler(
+    const response = await whoamiHandlers.whoamiV1Handler(
       makeCtx({}),
       new Request("https://example.com/api/v1/whoami", {
         headers: { Authorization: "Bearer clh_test" },
@@ -9113,7 +9138,7 @@ describe("httpApiV1 handlers", () => {
       new Error("Unauthorized: API token is invalid or revoked. Run `clawhub login` again."),
     );
     const runMutation = vi.fn().mockResolvedValue(okRate());
-    const response = await __handlers.skillsDeleteRouterV1Handler(
+    const response = await skillHandlers.skillsDeleteRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo", { method: "DELETE" }),
     );
@@ -9123,7 +9148,7 @@ describe("httpApiV1 handlers", () => {
     );
 
     vi.mocked(requireApiTokenUser).mockRejectedValueOnce(new Error("Unauthorized"));
-    const response2 = await __handlers.skillsPostRouterV1Handler(
+    const response2 = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo/undelete", { method: "POST" }),
     );
@@ -9140,7 +9165,7 @@ describe("httpApiV1 handlers", () => {
       return args.deleted ? { ok: true, slugReservedUntil: 123 } : { ok: true };
     });
 
-    const response = await __handlers.skillsDeleteRouterV1Handler(
+    const response = await skillHandlers.skillsDeleteRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo", {
         method: "DELETE",
@@ -9160,7 +9185,7 @@ describe("httpApiV1 handlers", () => {
       }),
     );
 
-    const responseWithOwner = await __handlers.skillsDeleteRouterV1Handler(
+    const responseWithOwner = await skillHandlers.skillsDeleteRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo?ownerHandle=alice", {
         method: "DELETE",
@@ -9178,7 +9203,7 @@ describe("httpApiV1 handlers", () => {
       }),
     );
 
-    const response2 = await __handlers.skillsPostRouterV1Handler(
+    const response2 = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo/undelete", {
         method: "POST",
@@ -9215,7 +9240,7 @@ describe("httpApiV1 handlers", () => {
       };
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo/tags/latest", {
         method: "POST",
@@ -9253,7 +9278,7 @@ describe("httpApiV1 handlers", () => {
       return { ok: true };
     });
 
-    const response = await __handlers.skillsDeleteRouterV1Handler(
+    const response = await skillHandlers.skillsDeleteRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo/versions/1.2.3", {
         method: "DELETE",
@@ -9289,7 +9314,7 @@ describe("httpApiV1 handlers", () => {
       return { ok: true };
     });
 
-    const response = await __handlers.skillsDeleteRouterV1Handler(
+    const response = await skillHandlers.skillsDeleteRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo/versions/1.2.3", {
         method: "DELETE",
@@ -9323,7 +9348,7 @@ describe("httpApiV1 handlers", () => {
       { bodyVersion: "1.2.3", queryVersion: "9.9.9" },
       { bodyVersion: "9.9.9", queryVersion: "1.2.3" },
     ]) {
-      const response = await __handlers.skillsDeleteRouterV1Handler(
+      const response = await skillHandlers.skillsDeleteRouterV1Handler(
         makeCtx({ runMutation }),
         new Request(
           `https://example.com/api/v1/skills/demo/versions/1.2.3?version=${queryVersion}`,
@@ -9351,7 +9376,7 @@ describe("httpApiV1 handlers", () => {
       return { ok: true };
     });
 
-    const response = await __handlers.skillsDeleteRouterV1Handler(
+    const response = await skillHandlers.skillsDeleteRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo", {
         method: "DELETE",
@@ -9375,7 +9400,7 @@ describe("httpApiV1 handlers", () => {
       return { ok: true };
     });
 
-    const response = await __handlers.skillsDeleteRouterV1Handler(
+    const response = await skillHandlers.skillsDeleteRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo/versions/1.2.3", {
         method: "DELETE",
@@ -9399,7 +9424,7 @@ describe("httpApiV1 handlers", () => {
       return { ok: true };
     });
 
-    const response = await __handlers.skillsDeleteRouterV1Handler(
+    const response = await skillHandlers.skillsDeleteRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo/versions/1.2.3", {
         method: "DELETE",
@@ -9423,7 +9448,7 @@ describe("httpApiV1 handlers", () => {
       return { ok: true };
     });
 
-    const response = await __handlers.skillsDeleteRouterV1Handler(
+    const response = await skillHandlers.skillsDeleteRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo/versions/1.2.3", {
         method: "DELETE",
@@ -9448,7 +9473,7 @@ describe("httpApiV1 handlers", () => {
       throw new Error(`ConvexError: ${message}`);
     });
 
-    const response = await __handlers.skillsDeleteRouterV1Handler(
+    const response = await skillHandlers.skillsDeleteRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo/versions/1.2.3", {
         method: "DELETE",
@@ -9471,7 +9496,7 @@ describe("httpApiV1 handlers", () => {
       return { ok: true, skillId: "skills:1", versionId: "skillVersions:1" };
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runMutation }),
       new Request(
         "https://example.com/api/v1/skills/demo/versions/1.2.3/restore?ownerHandle=openclaw",
@@ -9511,7 +9536,7 @@ describe("httpApiV1 handlers", () => {
       throw new Error("Forbidden");
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo/versions/1.2.3/restore", {
         method: "POST",
@@ -9540,7 +9565,7 @@ describe("httpApiV1 handlers", () => {
       };
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo/hard-delete", {
         method: "POST",
@@ -9580,7 +9605,7 @@ describe("httpApiV1 handlers", () => {
       throw new Error("should not hard-delete");
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo/hard-delete", {
         method: "POST",
@@ -9752,7 +9777,7 @@ describe("httpApiV1 handlers", () => {
       };
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo/rescan?ownerHandle=openclaw", {
         method: "POST",
@@ -9793,7 +9818,7 @@ describe("httpApiV1 handlers", () => {
       };
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo/featured", {
         method: "POST",
@@ -9823,7 +9848,7 @@ describe("httpApiV1 handlers", () => {
       throw new Error("Forbidden");
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo/featured", {
         method: "POST",
@@ -9843,7 +9868,7 @@ describe("httpApiV1 handlers", () => {
       throw new Error("should not enqueue");
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo/rescan", {
         method: "POST",
@@ -9860,7 +9885,7 @@ describe("httpApiV1 handlers", () => {
   for (const { kind, handler, url, enqueueRef, statusRef, sampleKey } of [
     {
       kind: "skill",
-      handler: __handlers.skillsPostRouterV1Handler,
+      handler: skillHandlers.skillsPostRouterV1Handler,
       url: "https://example.com/api/v1/skills/-/rescan-batch",
       enqueueRef: internal.securityScan.enqueueBulkSkillRescanBatchForAdminInternal,
       statusRef: internal.securityScan.getBulkSkillRescanBatchStatusForAdminInternal,
@@ -9987,8 +10012,8 @@ describe("httpApiV1 handlers", () => {
       );
       const handler =
         route === "canonical"
-          ? __handlers.skillScanBatchSubmitV1Handler
-          : __handlers.skillsPostRouterV1Handler;
+          ? skillHandlers.skillScanBatchSubmitV1Handler
+          : skillHandlers.skillsPostRouterV1Handler;
       const response = await handler(
         makeCtx({ runMutation }),
         new Request(
@@ -10021,7 +10046,7 @@ describe("httpApiV1 handlers", () => {
         user: { _id: "users:actor", role },
       } as never);
       const runQuery = vi.fn(async () => ({ ok: true, jobs: [], done: true, nextCursor: null }));
-      const response = await __handlers.skillScanJobHistoryV1Handler(
+      const response = await skillHandlers.skillScanJobHistoryV1Handler(
         makeCtx({ runQuery }),
         new Request("https://example.com/api/v1/skills/-/scan/batch/jobs", {
           method: "POST",
@@ -10165,7 +10190,7 @@ describe("httpApiV1 handlers", () => {
 
   it("transfer request requires auth", async () => {
     vi.mocked(requireApiTokenUser).mockRejectedValueOnce(new Error("Unauthorized"));
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({}),
       new Request("https://example.com/api/v1/skills/demo/transfer", {
         method: "POST",
@@ -10196,7 +10221,7 @@ describe("httpApiV1 handlers", () => {
       };
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/skills/demo/transfer", {
         method: "POST",
@@ -10230,7 +10255,7 @@ describe("httpApiV1 handlers", () => {
       return { ok: true, transferId: "skillOwnershipTransfers:1", toUserHandle: "alice" };
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/skills/demo/transfer?ownerHandle=openclaw", {
         method: "POST",
@@ -10267,7 +10292,7 @@ describe("httpApiV1 handlers", () => {
       };
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/skills/deleted-demo/transfer", {
         method: "POST",
@@ -10308,7 +10333,7 @@ describe("httpApiV1 handlers", () => {
       };
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/skills/merged-demo/transfer", {
         method: "POST",
@@ -10345,7 +10370,7 @@ describe("httpApiV1 handlers", () => {
     });
     const ctx = makeCtx({ runQuery, runMutation });
 
-    const missingReason = await __handlers.skillsPostRouterV1Handler(
+    const missingReason = await skillHandlers.skillsPostRouterV1Handler(
       ctx,
       new Request("https://example.com/api/v1/skills/deleted-demo/transfer", {
         method: "POST",
@@ -10373,7 +10398,7 @@ describe("httpApiV1 handlers", () => {
       throw new Error("Forbidden: Only owners can transfer this skill.");
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/skills/demo/transfer", {
         method: "POST",
@@ -10407,7 +10432,7 @@ describe("httpApiV1 handlers", () => {
       };
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/skills/demo/transfer", {
         method: "POST",
@@ -10460,7 +10485,7 @@ describe("httpApiV1 handlers", () => {
       };
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/skills/demo/transfer", {
         method: "POST",
@@ -10500,7 +10525,7 @@ describe("httpApiV1 handlers", () => {
       return { ok: true };
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/skills/demo/transfer/accept", {
         method: "POST",
@@ -10533,7 +10558,7 @@ describe("httpApiV1 handlers", () => {
       return { ok: false, error: "Skill is under moderation" };
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/skills/demo/transfer/accept", {
         method: "POST",
@@ -10556,7 +10581,7 @@ describe("httpApiV1 handlers", () => {
       return { ok: true, slug: "demo-new", previousSlug: "demo" };
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo/rename", {
         method: "POST",
@@ -10588,7 +10613,7 @@ describe("httpApiV1 handlers", () => {
       return { ok: true, sourceSlug: "demo-old", targetSlug: "demo" };
     });
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/skills/demo-old/merge", {
         method: "POST",
@@ -10636,7 +10661,7 @@ describe("httpApiV1 handlers", () => {
       return null;
     });
 
-    const response = await __handlers.transfersGetRouterV1Handler(
+    const response = await transferHandlers.transfersGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/transfers/incoming", {
         method: "GET",
@@ -10664,7 +10689,7 @@ describe("httpApiV1 handlers", () => {
     mockApiTokenUser("users:actor", "moderator");
     const runMutation = vi.fn().mockResolvedValue(okRate());
     const runQuery = vi.fn();
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({ runMutation, runQuery }),
       new Request(`https://example.com/api/v1/users/${action}`, {
         method: "POST",
@@ -10679,7 +10704,7 @@ describe("httpApiV1 handlers", () => {
   it.each(["unknown", "constructor", "toString", "__proto__"])(
     "users/%s rejects unknown actions before parsing or auth",
     async (action) => {
-      const response = await __handlers.usersPostRouterV1Handler(
+      const response = await userHandlers.usersPostRouterV1Handler(
         makeCtx({}),
         new Request(`https://example.com/api/v1/users/${action}`, {
           method: "POST",
@@ -10693,7 +10718,7 @@ describe("httpApiV1 handlers", () => {
 
   it("ban user requires auth", async () => {
     vi.mocked(requireApiTokenUser).mockRejectedValueOnce(new Error("Unauthorized"));
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({}),
       new Request("https://example.com/api/v1/users/ban", {
         method: "POST",
@@ -10714,7 +10739,7 @@ describe("httpApiV1 handlers", () => {
       .fn()
       .mockResolvedValueOnce(okRate())
       .mockResolvedValueOnce({ ok: true, alreadyBanned: false, deletedSkills: 2 });
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/users/ban", {
         method: "POST",
@@ -10737,7 +10762,7 @@ describe("httpApiV1 handlers", () => {
       .fn()
       .mockResolvedValueOnce(okRate())
       .mockResolvedValueOnce({ ok: true, alreadyBanned: false, deletedSkills: 0 });
-    await __handlers.usersPostRouterV1Handler(
+    await userHandlers.usersPostRouterV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/users/ban", {
         method: "POST",
@@ -10757,7 +10782,7 @@ describe("httpApiV1 handlers", () => {
 
   it("unban user requires auth", async () => {
     vi.mocked(requireApiTokenUser).mockRejectedValueOnce(new Error("Unauthorized"));
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({}),
       new Request("https://example.com/api/v1/users/unban", {
         method: "POST",
@@ -10778,7 +10803,7 @@ describe("httpApiV1 handlers", () => {
       .fn()
       .mockResolvedValueOnce(okRate())
       .mockResolvedValueOnce({ ok: true, alreadyUnbanned: false, restoredSkills: 2 });
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/users/unban", {
         method: "POST",
@@ -10801,7 +10826,7 @@ describe("httpApiV1 handlers", () => {
       .fn()
       .mockResolvedValueOnce(okRate())
       .mockResolvedValueOnce({ ok: true, alreadyUnbanned: false, restoredSkills: 0 });
-    await __handlers.usersPostRouterV1Handler(
+    await userHandlers.usersPostRouterV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/users/unban", {
         method: "POST",
@@ -10821,7 +10846,7 @@ describe("httpApiV1 handlers", () => {
 
   it("lift moderation hold requires admin", async () => {
     mockApiTokenUser("users:actor", "user");
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({}),
       new Request("https://example.com/api/v1/users/lift-moderation-hold", {
         method: "POST",
@@ -10840,7 +10865,7 @@ describe("httpApiV1 handlers", () => {
       restoredSkills: 1,
       scheduledSkills: false,
     });
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/users/lift-moderation-hold", {
         method: "POST",
@@ -10869,7 +10894,7 @@ describe("httpApiV1 handlers", () => {
 
   it("reclassify ban requires admin", async () => {
     mockApiTokenUser("users:actor", "user");
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({}),
       new Request("https://example.com/api/v1/users/reclassify-ban", {
         method: "POST",
@@ -10891,7 +10916,7 @@ describe("httpApiV1 handlers", () => {
       nextReason: "bulk publishing spam",
       changed: true,
     });
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({ runMutation }),
       new Request("https://example.com/api/v1/users/reclassify-ban", {
         method: "POST",
@@ -10927,7 +10952,7 @@ describe("httpApiV1 handlers", () => {
       nextReason: "bulk publishing spam",
       changed: true,
     });
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/users/reclassify-ban", {
         method: "POST",
@@ -10977,7 +11002,7 @@ describe("httpApiV1 handlers", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
 
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/users/email", {
         method: "POST",
@@ -11024,7 +11049,7 @@ describe("httpApiV1 handlers", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
 
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/users/email", {
         method: "POST",
@@ -11047,7 +11072,7 @@ describe("httpApiV1 handlers", () => {
 
   it("set role requires auth", async () => {
     vi.mocked(requireApiTokenUser).mockRejectedValueOnce(new Error("Unauthorized"));
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({}),
       new Request("https://example.com/api/v1/users/role", {
         method: "POST",
@@ -11068,7 +11093,7 @@ describe("httpApiV1 handlers", () => {
       .fn()
       .mockResolvedValueOnce(okRate())
       .mockResolvedValueOnce({ ok: true, role: "moderator" });
-    const response = await __handlers.usersPostRouterV1Handler(
+    const response = await userHandlers.usersPostRouterV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/users/role", {
         method: "POST",
@@ -11083,7 +11108,7 @@ describe("httpApiV1 handlers", () => {
 
   it("stars require auth", async () => {
     vi.mocked(requireApiTokenUser).mockRejectedValueOnce(new Error("Unauthorized"));
-    const response = await __handlers.starsPostRouterV1Handler(
+    const response = await starHandlers.starsPostRouterV1Handler(
       makeCtx({}),
       new Request("https://example.com/api/v1/stars/demo", { method: "POST" }),
     );
@@ -11101,7 +11126,7 @@ describe("httpApiV1 handlers", () => {
       .fn()
       .mockResolvedValueOnce(okRate())
       .mockResolvedValueOnce({ ok: true, starred: true, alreadyStarred: false });
-    const response = await __handlers.starsPostRouterV1Handler(
+    const response = await starHandlers.starsPostRouterV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/stars/demo?ownerHandle=openclaw", {
         method: "POST",
@@ -11127,7 +11152,7 @@ describe("httpApiV1 handlers", () => {
     error.message = "Uncaught ConvexError: Skill not found\n    at handler (convex/stars.ts)";
     const runQuery = vi.fn().mockResolvedValue({ _id: "skills:1" });
     const runMutation = vi.fn().mockResolvedValueOnce(okRate()).mockRejectedValueOnce(error);
-    const response = await __handlers.starsPostRouterV1Handler(
+    const response = await starHandlers.starsPostRouterV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/stars/demo", {
         method: "POST",
@@ -11149,7 +11174,7 @@ describe("httpApiV1 handlers", () => {
       .fn()
       .mockResolvedValueOnce(okRate())
       .mockResolvedValueOnce({ ok: true, unstarred: true, alreadyUnstarred: false });
-    const response = await __handlers.starsDeleteRouterV1Handler(
+    const response = await starHandlers.starsDeleteRouterV1Handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://example.com/api/v1/stars/demo?ownerHandle=openclaw", {
         method: "DELETE",
@@ -11309,7 +11334,7 @@ describe("httpApiV1 handlers", () => {
       return { page, isDone: true, continueCursor: "" };
     });
 
-    const response = await __handlers.listPluginOverviewV1Handler(
+    const response = await pluginDiscoveryHandlers.listPluginOverviewV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/plugins/overview"),
     );
@@ -11374,7 +11399,7 @@ describe("httpApiV1 handlers", () => {
       return { page, isDone: true, continueCursor: "" };
     });
 
-    const response = await __handlers.listPluginOverviewV1Handler(
+    const response = await pluginDiscoveryHandlers.listPluginOverviewV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/plugins/overview"),
     );
@@ -12609,7 +12634,7 @@ describe("httpApiV1 handlers", () => {
   });
 
   it("returns plugin categories in canonical order with bare icon keys", async () => {
-    const response = await __handlers.listPluginCategoriesV1Handler(
+    const response = await pluginDiscoveryHandlers.listPluginCategoriesV1Handler(
       makeCtx({}),
       new Request("https://example.com/api/v1/plugins/categories"),
     );
@@ -19405,7 +19430,7 @@ describe("httpApiV1 handlers", () => {
       if ("key" in args) return okRate();
       throw new Error("Forbidden");
     });
-    const forbidden = await __handlers.skillsDeleteRouterV1Handler(
+    const forbidden = await skillHandlers.skillsDeleteRouterV1Handler(
       makeCtx({ runMutation: runMutationForbidden }),
       new Request("https://example.com/api/v1/skills/demo", {
         method: "DELETE",
@@ -19423,7 +19448,7 @@ describe("httpApiV1 handlers", () => {
       if ("key" in args) return okRate();
       throw new Error("Skill not found");
     });
-    const notFound = await __handlers.skillsPostRouterV1Handler(
+    const notFound = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runMutation: runMutationNotFound }),
       new Request("https://example.com/api/v1/skills/demo/undelete", {
         method: "POST",
@@ -19441,7 +19466,7 @@ describe("httpApiV1 handlers", () => {
       if ("key" in args) return okRate();
       throw new Error("boom");
     });
-    const unknown = await __handlers.skillsDeleteRouterV1Handler(
+    const unknown = await skillHandlers.skillsDeleteRouterV1Handler(
       makeCtx({ runMutation: runMutationUnknown }),
       new Request("https://example.com/api/v1/skills/demo", {
         method: "DELETE",
@@ -19473,7 +19498,7 @@ describe("httpApiV1 handlers", () => {
       },
     );
 
-    const response = await __handlers.skillsPostRouterV1Handler(
+    const response = await skillHandlers.skillsPostRouterV1Handler(
       makeCtx({ runMutation: runMutationModerationDenied }),
       new Request("https://example.com/api/v1/skills/demo/undelete", {
         method: "POST",
