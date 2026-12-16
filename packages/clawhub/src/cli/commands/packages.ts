@@ -51,7 +51,8 @@ import {
   MAX_PACKAGE_CLAWPACK_BYTES,
   MAX_PACKAGE_MULTIPART_BYTES,
   normalizeOpenClawExternalPluginCompatibility,
-  PLUGIN_BUNDLE_MANIFESTS,
+  findPluginBundleManifest,
+  normalizeBundlePresentation,
   selectPluginManifest,
   bundlePluginRuntimeId,
   type PackageArtifactSummary,
@@ -2829,10 +2830,6 @@ async function uploadClawPackToStorage(
   return { storageId: result.storageId, uploadTicket };
 }
 
-function hasRealBundleManifest(fileSet: Set<string>) {
-  return PLUGIN_BUNDLE_MANIFESTS.some((marker) => fileSet.has(marker.path));
-}
-
 function hasLooseBundleMarker(fileSet: Set<string>) {
   return Array.from(fileSet).some(
     (path) =>
@@ -2849,6 +2846,7 @@ function hasLooseBundleMarker(fileSet: Set<string>) {
 function detectPackageFamily(
   fileSet: Set<string>,
   packageJson: unknown,
+  hasBundleManifest: boolean,
   explicit?: PublishablePackageFamily,
 ): PublishablePackageFamily {
   if (explicit) return explicit;
@@ -2865,33 +2863,13 @@ function detectPackageFamily(
   if (typeof openclaw?.template === "string") {
     return "template";
   }
-  if (
-    fileSet.has("openclaw.plugin.json") &&
-    Array.isArray(openclaw?.extensions) &&
-    openclaw.extensions.length > 0
-  ) {
+  if (Array.isArray(openclaw?.extensions) && openclaw.extensions.length > 0) {
     return "code-plugin";
   }
-  if (hasRealBundleManifest(fileSet)) return "bundle-plugin";
+  if (hasBundleManifest) return "bundle-plugin";
   if (fileSet.has("openclaw.plugin.json")) return "code-plugin";
   if (hasLooseBundleMarker(fileSet)) return "bundle-plugin";
   return fail("Could not detect package family. Use --family.");
-}
-
-async function readBundleManifestInfo(
-  filesOnDisk: PackageFile[],
-  folder: string,
-  parsedClawpack: ReturnType<typeof parseClawPack> | undefined,
-  selectedPath: string | undefined,
-) {
-  for (const marker of PLUGIN_BUNDLE_MANIFESTS) {
-    if (marker.path !== selectedPath) continue;
-    const manifest =
-      readJsonEntry(filesOnDisk, marker.path) ??
-      (parsedClawpack ? null : await readJsonFile(join(folder, marker.path)));
-    if (manifest) return { manifest, format: marker.format };
-  }
-  return { manifest: null, format: undefined };
 }
 
 function parseTags(value: string) {
@@ -2995,22 +2973,36 @@ async function preparePackagePublishPlan(
   const pluginManifest =
     readJsonEntry(filesOnDisk, "openclaw.plugin.json") ??
     (parsedClawpack ? null : await readJsonFile(join(folder, "openclaw.plugin.json")));
-  const family = detectPackageFamily(fileSet, packageJson, options.family);
+  const paths = filesOnDisk.map((file) => file.relPath);
+  // The portable manifest is a content-checked fallback, not a companion to read for other hosts.
+  const rootPluginJson =
+    !paths.includes("openclaw.plugin.json") && !findPluginBundleManifest(paths)
+      ? readJsonEntry(filesOnDisk, "plugin.json", 256 * 1024)
+      : null;
+  const family = detectPackageFamily(
+    fileSet,
+    packageJson,
+    Boolean(findPluginBundleManifest(paths, rootPluginJson)),
+    options.family,
+  );
   const selectedManifest =
     family === "template"
       ? undefined
       : selectPluginManifest({
           family,
-          paths: filesOnDisk.map((file) => file.relPath),
+          paths,
+          rootPluginJson,
           bundleFormat: options.bundleFormat?.trim() || undefined,
         });
-  const bundleManifestInfo = await readBundleManifestInfo(
-    filesOnDisk,
-    folder,
-    parsedClawpack,
-    family === "bundle-plugin" ? selectedManifest?.path : undefined,
-  );
-  const bundleManifest = bundleManifestInfo.manifest;
+  const bundleManifest = selectedManifest?.format
+    ? selectedManifest.format === "agent"
+      ? rootPluginJson
+      : readJsonEntry(filesOnDisk, selectedManifest.path)
+    : null;
+  const bundlePresentation =
+    selectedManifest?.format && bundleManifest
+      ? normalizeBundlePresentation(selectedManifest.format, bundleManifest)
+      : undefined;
   if (family === "bundle-plugin") bundlePluginRuntimeId(bundleManifest ?? undefined);
   const name =
     options.name?.trim() ||
@@ -3023,12 +3015,13 @@ async function preparePackagePublishPlan(
     options.displayName?.trim() ||
     packageJsonString(pluginManifest, "name") ||
     packageJsonString(packageJson, "displayName") ||
-    packageJsonString(bundleManifest, "name");
+    bundlePresentation?.displayName;
   let templateAgentName: string | undefined;
   const ownerHandle = options.owner?.trim().replace(/^@+/, "");
   const version =
     options.version?.trim() ||
     parsedClawpack?.packageVersion ||
+    bundlePresentation?.version ||
     packageJsonString(packageJson, "version");
   const changelog = options.changelog ?? "";
   const tags = parseTags(options.tags ?? "latest");
@@ -3133,7 +3126,7 @@ async function preparePackagePublishPlan(
     ...(family === "bundle-plugin"
       ? {
           bundle: {
-            format: options.bundleFormat?.trim() || bundleManifestInfo.format,
+            format: selectedManifest?.format,
             hostTargets: parseCsv(options.hostTargets),
           },
         }
@@ -3175,11 +3168,13 @@ async function preparePackagePublishPlan(
   };
 }
 
-function readJsonEntry(files: PackageFile[], path: string) {
-  const file = files.find((entry) => entry.relPath.toLowerCase() === path.toLowerCase());
-  if (!file) return null;
+function readJsonEntry(files: PackageFile[], path: string, maxBytes?: number) {
+  const file = files.find((entry) => entry.relPath === path);
+  if (!file || (maxBytes !== undefined && file.bytes.byteLength > maxBytes)) return null;
   try {
-    const parsed = JSON.parse(new TextDecoder().decode(file.bytes)) as unknown;
+    const parsed: unknown = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(file.bytes),
+    );
     return parsed && typeof parsed === "object" && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : null;

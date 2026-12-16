@@ -73,6 +73,11 @@ export const PluginManifestSummarySchema = type({
   channels: "string[]?",
   categories: "string[]?",
   icon: "string?",
+  presentation: type({
+    displayName: "string?",
+    shortDescription: "string?",
+    longDescription: "string?",
+  }).optional(),
   recommendedPrompts: "string[]?",
   themes: ThemePreviewSchema.array().optional(),
   compatibility: PackageCompatibilitySchema.optional(),

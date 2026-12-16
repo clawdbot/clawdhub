@@ -958,6 +958,32 @@ describe("cmdPublish", () => {
     }
   });
 
+  it.each([true, false])(
+    "only redirects a schema-gated Agent plugin to package publish (agent=%s)",
+    async (agent) => {
+      const workdir = await makeTmpWorkdir();
+      try {
+        const manifest = {
+          name: "geo-tools",
+          ...(agent
+            ? { $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json" }
+            : {}),
+        };
+        await writeFile(join(workdir, "plugin.json"), JSON.stringify(manifest));
+        await writeFile(join(workdir, "SKILL.md"), "# Geo tools");
+        const result = cmdPublish(makeOpts(workdir), workdir, {
+          slug: "geo-tools",
+          version: "1.0.0",
+          dryRun: true,
+        });
+        if (agent) await expect(result).rejects.toThrow("clawhub package publish");
+        else await expect(result).resolves.toMatchObject({ slug: "geo-tools" });
+      } finally {
+        await rm(workdir, { recursive: true, force: true });
+      }
+    },
+  );
+
   it('rejects plugin folders with guidance to use "clawhub package publish"', async () => {
     const workdir = await makeTmpWorkdir();
     try {

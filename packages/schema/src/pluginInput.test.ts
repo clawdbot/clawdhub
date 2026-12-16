@@ -5,18 +5,35 @@ import {
 } from "../../clawhub/src/schema/pluginInput";
 import {
   bundlePluginRuntimeId,
+  normalizeBundlePresentation,
   PLUGIN_BUNDLE_MANIFESTS,
   selectPluginManifest,
 } from "./pluginInput";
+
+const agentMarker = {
+  name: "geo-tools",
+  $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+};
 
 describe.each([
   { name: "backend/worker", select: selectPluginManifest, identity: bundlePluginRuntimeId },
   { name: "CLI", select: cliSelect, identity: cliRuntimeId },
 ])("$name plugin input contract", ({ select, identity }) => {
   it.each(PLUGIN_BUNDLE_MANIFESTS)("selects $format without a native envelope", (marker) => {
-    expect(select({ family: "bundle-plugin", paths: [marker.path, "SKILL.md"] })).toEqual(marker);
+    expect(
+      select({
+        family: "bundle-plugin",
+        paths: [marker.path, "SKILL.md"],
+        rootPluginJson: agentMarker,
+      }),
+    ).toEqual(marker);
     expect(() =>
-      select({ family: "bundle-plugin", paths: [marker.path], bundleFormat: "unknown" }),
+      select({
+        family: "bundle-plugin",
+        paths: [marker.path],
+        rootPluginJson: agentMarker,
+        bundleFormat: "unknown",
+      }),
     ).toThrow("does not match");
   });
 
@@ -33,6 +50,39 @@ describe.each([
     expect(() => select({ family: "bundle-plugin", paths, bundleFormat: "claude" })).toThrow(
       "does not match",
     );
+  });
+
+  it("only recognizes a root Agent manifest with the exact schema and a name, after host and native markers", () => {
+    for (const rootPluginJson of [
+      { name: "demo" },
+      { ...agentMarker, name: " " },
+      { ...agentMarker, $schema: agentMarker.$schema + "#" },
+      [],
+      null,
+    ]) {
+      expect(() =>
+        select({ family: "bundle-plugin", paths: ["plugin.json"], rootPluginJson }),
+      ).toThrow("supported bundle manifest");
+    }
+    expect(() =>
+      select({ family: "bundle-plugin", paths: ["sub/plugin.json"], rootPluginJson: agentMarker }),
+    ).toThrow("supported bundle manifest");
+    expect(() =>
+      select({
+        family: "bundle-plugin",
+        paths: ["openclaw.plugin.json", "plugin.json"],
+        rootPluginJson: agentMarker,
+      }),
+    ).toThrow("supported bundle manifest");
+    for (const marker of PLUGIN_BUNDLE_MANIFESTS.filter((m) => m.format !== "agent")) {
+      expect(
+        select({
+          family: "bundle-plugin",
+          paths: ["plugin.json", marker.path],
+          rootPluginJson: agentMarker,
+        }),
+      ).toEqual(marker);
+    }
   });
 
   it("requires a supported bundle marker and an explicit known family", () => {
@@ -87,5 +137,127 @@ describe.each([
       expect(() => identity({ name })).toThrow();
     }
     expect(() => identity({ id: "not-a-bundle-name" })).toThrow("declare a name");
+  });
+});
+
+describe("normalizeBundlePresentation", () => {
+  const ui = {
+    displayName: "Geo Tools",
+    shortDescription: " Find places. ",
+    longDescription: "Longer listing copy.",
+    composerIcon: "./assets/square.png",
+    logo: "assets/logo.PNG",
+    defaultPrompt: ["Find  places\nnear me", "😀".repeat(128)],
+    developerName: "ignored",
+    capabilities: ["Write"],
+    brandColor: "#ff0000",
+  };
+  it.each(["codex", "agent"] as const)(
+    "maps the correct OpenAI interface for %s without altering runtime identity",
+    (format) => {
+      const manifest = {
+        name: "geo-tools",
+        version: " 1.0.0 ",
+        description: "Root copy",
+        keywords: ["Geo", "geo", "Official", 2, "Maps", "GIS", "Routes", "Search", "Extra"],
+        interface: format === "codex" ? ui : { displayName: "wrong" },
+        extensions: {
+          "com.openai": { interface: format === "agent" ? ui : { displayName: "wrong" } },
+        },
+      };
+      expect(normalizeBundlePresentation(format, manifest)).toEqual({
+        displayName: "Geo Tools",
+        shortDescription: "Find places.",
+        longDescription: "Longer listing copy.",
+        version: "1.0.0",
+        iconPaths: ["assets/square.png", "assets/logo.PNG"],
+        recommendedPrompts: ["Find places near me", "😀".repeat(128)],
+        topics: ["Geo", "Maps", "GIS", "Routes", "Search"],
+      });
+      expect(bundlePluginRuntimeId(manifest)).toBe("geo-tools");
+    },
+  );
+
+  it.each(["claude", "cursor"] as const)(
+    "maps %s listing fields without reading another host's interface",
+    (format) => {
+      expect(
+        normalizeBundlePresentation(format, {
+          name: "geo-tools",
+          displayName: "Geo Tools",
+          version: "1.0.1",
+          description: "Find places",
+          keywords: ["Maps"],
+          tags: ["Maps", "Geo"],
+          icon: "./assets/claude.png",
+          logo: "./assets/cursor.png",
+          interface: ui,
+        }),
+      ).toEqual({
+        displayName: "Geo Tools",
+        shortDescription: "Find places",
+        version: "1.0.1",
+        topics: format === "cursor" ? ["Maps", "Geo"] : ["Maps"],
+        iconPaths: ["assets/" + format + ".png"],
+      });
+    },
+  );
+
+  it.each(["agent", "codex"] as const)("also accepts one %s prompt", (format) => {
+    const settings = { interface: { defaultPrompt: " One  good prompt. " } };
+    expect(
+      normalizeBundlePresentation(
+        format,
+        format === "agent" ? { extensions: { "com.openai": settings } } : settings,
+      ),
+    ).toEqual({ recommendedPrompts: ["One good prompt."] });
+  });
+  it.each(
+    [
+      undefined,
+      "",
+      "😀".repeat(129),
+      [],
+      ["one", "two", "three", "four"],
+      ["one", " \n"],
+      ["one", false],
+      ["😀".repeat(129)],
+    ].map((value) => [value]),
+  )("omits an invalid prompt list as a whole (%j)", (defaultPrompt) => {
+    expect(
+      normalizeBundlePresentation("codex", { interface: { defaultPrompt } }),
+    ).not.toHaveProperty("recommendedPrompts");
+  });
+
+  it.each([
+    "https://site.example/logo.png",
+    "//host/icon.png",
+    "C:\\files\\icon.png",
+    "/outside.png",
+    "assets/../icon.png",
+    "assets/%2e%2e/icon.png",
+    "assets/icon.svg",
+    "assets/#frag.png",
+    "assets/?v=.png",
+    "assets/\u0000.png",
+    "assets/\u202e.png",
+    "assets/NUL.png",
+  ])("omits an unsafe or unsupported icon %j", (logo) => {
+    expect(normalizeBundlePresentation("cursor", { logo })).toEqual({});
+  });
+  it("does not duplicate icon candidates or accept unnamespaced Agent interface metadata", () => {
+    expect(
+      normalizeBundlePresentation("codex", {
+        interface: { composerIcon: "./icon.png", logo: "icon.png" },
+      }),
+    ).toEqual({ iconPaths: ["icon.png"] });
+    expect(
+      normalizeBundlePresentation("agent", {
+        interface: ui,
+        extensions: { stranger: { interface: ui } },
+        keywords: ["Official"],
+        description: "Portable copy",
+      }),
+    ).toEqual({ shortDescription: "Portable copy" });
   });
 });

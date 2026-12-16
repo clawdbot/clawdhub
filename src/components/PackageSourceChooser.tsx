@@ -1,3 +1,4 @@
+import { PLUGIN_BUNDLE_MANIFESTS, type PluginBundleFormat } from "clawhub-schema/pluginInput";
 import { Package, Upload } from "lucide-react";
 import { type DragEvent, useRef, useState } from "react";
 import {
@@ -14,22 +15,21 @@ import { Card } from "./ui/card";
 import { UploadDropzoneDecor } from "./UploadDropzoneDecor";
 
 const PACKAGE_FILE_LIST_LIMIT = 8;
-const PACKAGE_PATH_PRIORITY = new Map(
-  [
-    "package.json",
-    "openclaw.plugin.json",
-    ".codex-plugin/plugin.json",
-    ".claude-plugin/plugin.json",
-    ".cursor-plugin/plugin.json",
-    "readme.md",
-    "readme.mdx",
-  ].map((path, index) => [path, index]),
-);
+function packageBundleMarkers(format?: PluginBundleFormat) {
+  return PLUGIN_BUNDLE_MANIFESTS.filter(
+    (marker) => marker.format !== "agent" || format === "agent",
+  ).map((marker) => marker.path);
+}
 
-function sortPackagePaths(paths: string[]) {
+function sortPackagePaths(paths: string[], bundleMarkers: readonly string[]) {
+  const priority = new Map(
+    ["package.json", "openclaw.plugin.json", ...bundleMarkers, "readme.md", "readme.mdx"].map(
+      (path, index) => [path, index],
+    ),
+  );
   return [...paths].sort((a, b) => {
-    const aPriority = PACKAGE_PATH_PRIORITY.get(a.toLowerCase()) ?? Number.POSITIVE_INFINITY;
-    const bPriority = PACKAGE_PATH_PRIORITY.get(b.toLowerCase()) ?? Number.POSITIVE_INFINITY;
+    const aPriority = priority.get(a.toLowerCase()) ?? Number.POSITIVE_INFINITY;
+    const bPriority = priority.get(b.toLowerCase()) ?? Number.POSITIVE_INFINITY;
     if (aPriority !== bPriority) return aPriority - bPriority;
 
     const aDepth = a.split("/").length;
@@ -44,6 +44,7 @@ function getPackagePathBadges(
   path: string,
   options: {
     hasMetadataIssues: boolean;
+    bundleMarkers: readonly string[];
   },
 ) {
   const lowerPath = path.toLowerCase();
@@ -79,11 +80,7 @@ function getPackagePathBadges(
     );
   }
 
-  if (
-    lowerPath === ".codex-plugin/plugin.json" ||
-    lowerPath === ".claude-plugin/plugin.json" ||
-    lowerPath === ".cursor-plugin/plugin.json"
-  ) {
+  if (options.bundleMarkers.includes(path)) {
     badges.push(
       <Badge key="agent" variant="compact" size="sm">
         Agent metadata
@@ -112,6 +109,7 @@ export function PackageSourceChooser(props: {
   ignoredPaths: string[];
   family: "code-plugin" | "bundle-plugin";
   codePluginFieldIssues: string[];
+  bundleFormat?: PluginBundleFormat;
   onPickFiles: (
     selected: File[] | (() => Promise<File[]>),
     sourceKind: PackagePickSource,
@@ -124,7 +122,8 @@ export function PackageSourceChooser(props: {
   const directoryInputRef = useRef<HTMLInputElement | null>(null);
   const hasSelectedPackage = props.normalizedPaths.length > 0;
   const fileSummary = `${props.fileCount} files \u00b7 ${formatBytes(props.totalBytes)}`;
-  const sortedPackagePaths = sortPackagePaths(props.normalizedPaths);
+  const bundleMarkers = packageBundleMarkers(props.bundleFormat);
+  const sortedPackagePaths = sortPackagePaths(props.normalizedPaths, bundleMarkers);
   const visiblePackagePaths = sortedPackagePaths.slice(0, PACKAGE_FILE_LIST_LIMIT);
   const hiddenPackagePathCount = Math.max(
     sortedPackagePaths.length - visiblePackagePaths.length,
@@ -248,6 +247,7 @@ export function PackageSourceChooser(props: {
               {visiblePackagePaths.map((path, index) => {
                 const badges = getPackagePathBadges(path, {
                   hasMetadataIssues,
+                  bundleMarkers,
                 });
                 return (
                   <div

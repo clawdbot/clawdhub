@@ -1,4 +1,4 @@
-import { readFile, readdir, stat } from "node:fs/promises";
+import { lstat, readFile, readdir, stat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import semver from "semver";
 import { apiRequest, getHttpErrorDiagnostic, uploadBinary } from "../../http.js";
@@ -8,6 +8,7 @@ import {
   ApiV1PublishResponseSchema,
   ApiV1SkillUploadUrlResponseSchema,
   ApiV1WhoamiResponseSchema,
+  isAgentPluginManifest,
 } from "../../schema/index.js";
 import { hashSkillFiles, listSkillFiles, sortSkillFilesByPath } from "../../skills.js";
 import { getOptionalAuthToken, requireAuthToken } from "../authToken.js";
@@ -403,6 +404,17 @@ async function looksLikePluginFolder(folder: string) {
   const stats = await Promise.all(checks.map((candidate) => stat(candidate).catch(() => null)));
   if (stats[0]?.isFile() || stats[2]?.isFile() || stats[3]?.isFile() || stats[4]?.isFile()) {
     return true;
+  }
+  // Unlike the host-specific directories, an arbitrary root plugin.json is not a marker.
+  const rootManifest = join(folder, "plugin.json");
+  const root = await lstat(rootManifest).catch(() => null);
+  if (root?.isFile() && root.size <= 256 * 1024) {
+    try {
+      const json = new TextDecoder("utf-8", { fatal: true }).decode(await readFile(rootManifest));
+      if (isAgentPluginManifest(JSON.parse(json))) return true;
+    } catch {
+      // Non-Agent data may accompany an ordinary skill.
+    }
   }
   if (!stats[1]?.isFile()) {
     return false;
