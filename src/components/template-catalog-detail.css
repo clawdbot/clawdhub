@@ -215,10 +215,6 @@
   line-height: 1.35;
 }
 .template-catalog-row-text > span {
-  display: -webkit-box;
-  -webkit-line-clamp: 1;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
   color: var(--detail-muted);
   font-size: 13.5px;
   line-height: 1.5;
