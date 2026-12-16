@@ -102,7 +102,17 @@ describe("validateTemplatePackageContents", () => {
       ...file,
       text: file.text.replace('"path":"reference.md"', '"path":"check.sh"'),
     }));
-    expect(validateTemplatePackageContents({ ...input, files: embedded }).ok).toBe(false);
+    expect(validateTemplatePackageContents({ ...input, files: embedded }).ok).toBe(true);
+    expect(validateTemplatePackageContents({ ...input, files: [...embedded, script] }).ok).toBe(
+      false,
+    );
+    expect(
+      validateTemplatePackageContents({
+        ...input,
+        files: embedded,
+        scriptDirectories: ["template-scripts/empty"],
+      }).ok,
+    ).toBe(false);
     const mapped = embedded.map(({ path, text }) => ({
       path: path.replace("workspace/reference.md", "template-scripts/.git/note.md"),
       text: text.replace("workspace/reference.md", "template-scripts/.git/note.md"),
@@ -153,7 +163,7 @@ describe("validateTemplatePackageContents", () => {
     });
   });
 
-  it("keeps supporting files but rejects bundled skill scripts without a shebang", () => {
+  it("accepts legacy skill scripts but rejects mixed layouts", () => {
     const skill = { ...manifest, skills: [{ path: "research" }] };
     const input = {
       packageName: packageJson().name,
@@ -208,7 +218,13 @@ describe("validateTemplatePackageContents", () => {
           validateTemplatePackageContents({ ...input, files: [...input.files, script] }).ok,
           path,
         )
-        .toBe(false);
+        .toBe(true);
+      expect(
+        validateTemplatePackageContents({
+          ...input,
+          files: [...input.files, script, { path: "template-scripts/extra.py", text: "print(2)" }],
+        }).ok,
+      ).toBe(false);
     }
   });
 

@@ -1,5 +1,6 @@
 import { isScalar, parseDocument, visit } from "yaml";
 import {
+  MAX_FILE_BYTES,
   MAX_TEMPLATE_DIRECTORY_ENTRIES,
   validateTemplateBundledSources,
   validateTemplateDirectory,
@@ -15,6 +16,7 @@ import {
   portablePathKey,
 } from "./templatePaths.js";
 import {
+  TEMPLATE_BOOTSTRAP_FILE_NAMES,
   summarizeTemplateManifest,
   templateDependencyInventory,
   type TemplateDependencyInventory,
@@ -23,6 +25,7 @@ import {
   type TemplateManifestSummary,
   TEMPLATE_DEPENDENCY_INVENTORY_MAX_BYTES,
 } from "./templates.js";
+import { decodeUtf8Text } from "./textFiles.js";
 
 export { MAX_TEMPLATE_DIRECTORY_ENTRIES };
 export {
@@ -31,6 +34,7 @@ export {
 } from "./templateBundled.js";
 export { templateDirectoryMember } from "./templatePaths.js";
 export type TemplatePackageTextFile = TemplatePackageFile & {
+  bytes?: Uint8Array;
   shebang?: boolean;
   executable?: boolean;
 };
@@ -304,6 +308,7 @@ export function validateTemplatePackageContents(input: {
 
   const fileByPath = new Map<string, TemplatePackageTextFile>();
   const portablePaths = new Set<string>();
+  let usesScriptFolder = Boolean(input.scriptDirectories?.length);
   for (const file of input.files) {
     if (!isSafeTemplatePackagePath(file.path)) {
       issues.push(
@@ -316,6 +321,7 @@ export function validateTemplatePackageContents(input: {
       continue;
     }
     const key = portablePathKey(file.path);
+    usesScriptFolder ||= key === "template-scripts" || key.startsWith(scriptPrefix);
     if (portablePaths.has(key)) {
       issues.push(
         issue(
@@ -445,6 +451,14 @@ export function validateTemplatePackageContents(input: {
     }
   }
 
+  const instructionNames = new Set(TEMPLATE_BOOTSTRAP_FILE_NAMES.map(portablePathKey));
+  const instructions = new Set([
+    "BOOTSTRAP.md",
+    ...Object.values(validated.manifest.workspace?.bootstrapFiles ?? {}).map((row) => row.source),
+    ...(validated.manifest.workspace?.files ?? [])
+      .filter((row) => instructionNames.has(portablePathKey(row.path)))
+      .map((row) => row.source),
+  ]);
   const scripts: TemplatePackageTextFile[] = [];
   for (const file of input.publicSubmission ? input.files : []) {
     const key = portablePathKey(file.path);
@@ -492,6 +506,14 @@ export function validateTemplatePackageContents(input: {
           isTemplateDirectoryFile(file.path, dir) && file.path !== dir + "SKILL.md" && script,
       )
     ) {
+      if (!usesScriptFolder && !instructions.has(file.path)) {
+        const size =
+          file.bytes?.byteLength ?? file.size ?? new TextEncoder().encode(file.text).byteLength;
+        if (size <= MAX_FILE_BYTES) {
+          const text = file.text ?? (file.bytes && decodeUtf8Text(file.bytes));
+          if (typeof text === "string" && !text.includes("\0")) continue;
+        }
+      }
       issues.push(
         issue(
           "embedded_template_script",
