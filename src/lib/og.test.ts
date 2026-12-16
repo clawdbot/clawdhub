@@ -35,7 +35,7 @@ describe("og helpers", () => {
     expect(meta.description).toBe("OpenClaw Codex harness.");
     expect(meta.url).toBe("https://clawhub.ai/openclaw/plugins/codex");
     expect(meta.image).toContain("/og/plugin?");
-    expect(meta.image).toContain("v=6");
+    expect(meta.image).toContain("v=7");
     expect(meta.image).toContain("name=%40openclaw%2Fcodex");
     expect(meta.image).toContain("version=1.0.0");
   });
