@@ -13,6 +13,30 @@ function createAnonymousBrowseClient(signal?: AbortSignal) {
   });
 }
 
+export async function fetchPublisherPluginRoute(
+  ownerHandle: string,
+  slug: string,
+  signal?: AbortSignal,
+) {
+  const client = createAnonymousBrowseClient(signal);
+  try {
+    return await client.query(api.publicPluginDiscovery.resolvePublisherPluginRoute, {
+      ownerHandle,
+      slug,
+    });
+  } catch (error) {
+    // During a rolling deploy the previous backend only understands package URLs.
+    if (
+      error instanceof Error &&
+      error.message.includes(
+        "Could not find public function for 'publicPluginDiscovery:resolvePublisherPluginRoute'",
+      )
+    )
+      return null;
+    throw error;
+  }
+}
+
 export async function fetchOfficialShortlinkTarget(
   slug: string,
   signal?: AbortSignal,

@@ -1,6 +1,6 @@
 /* @vitest-environment jsdom */
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { PackageListItem } from "../lib/packageApi";
@@ -15,6 +15,38 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 describe("PluginListItem", () => {
+  it("links catalog rows to verified IDs, using a public shortcut only when discovery confirms it", async () => {
+    const first = makePlugin({ name: "@local/official-package", displayName: "Official package" });
+    const second = makePlugin({ name: "other-package", displayName: "Other package" });
+    const fetcher = vi.fn().mockResolvedValue(
+      Response.json({
+        status: "success",
+        logLines: [],
+        value: [
+          {
+            name: first.name,
+            ownerHandle: "local",
+            officialId: "short-official",
+            routeId: "short-official",
+          },
+          { name: second.name, ownerHandle: "local", officialId: null, routeId: "short-other" },
+        ],
+      }),
+    );
+    vi.stubEnv("VITE_CONVEX_URL", "https://test.convex.cloud");
+    vi.stubGlobal("fetch", fetcher);
+    try {
+      await act(async () => render(<PluginResultItems items={[first, second]} />));
+      expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
+        "/plugins/short-official",
+        "/local/plugins/short-other",
+      ]);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
   it.each(["list", "card"] as const)(
     "uses the packaged Template icon in %s and falls back to the Blobster, never the publisher",
     (variant) => {

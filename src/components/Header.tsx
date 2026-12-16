@@ -42,7 +42,7 @@ import {
 } from "../lib/manualCatalogSearch";
 import { PRIMARY_NAV_ITEMS, SECONDARY_NAV_ITEMS } from "../lib/nav-items";
 import { buildPublisherProfileHref, buildSkillDetailHref } from "../lib/ownerRoute";
-import { buildPluginDetailHref, displayPluginPackageName } from "../lib/pluginRoutes";
+import { displayPluginPackageName } from "../lib/pluginRoutes";
 import { presentationTitle } from "../lib/presentationTitle";
 import { handleSignInError } from "../lib/signInError";
 import { SITE_NAME } from "../lib/site";
@@ -50,6 +50,7 @@ import { buildTemplateDetailHref } from "../lib/templateRoutes";
 import { applyTheme, useThemeMode } from "../lib/theme";
 import { clearAuthError, setAuthError } from "../lib/useAuthError";
 import { useAuthStatus } from "../lib/useAuthStatus";
+import { usePluginRouteLinks } from "../lib/usePluginRouteLinks";
 import {
   isUnifiedNativeSkillResult,
   useUnifiedSearch,
@@ -305,6 +306,11 @@ export default function Header() {
     hoveredTypeahead?.query === trimmedNavSearchQuery ? hoveredTypeahead : null;
   const visibleTypeahead = hoveredSnapshot ?? availableTypeahead;
   const typeaheadItems = visibleTypeahead.items;
+  const getPluginHref = usePluginRouteLinks(
+    showTypeahead
+      ? typeaheadItems.flatMap((item) => (item.kind === "plugin" ? [item.result.plugin] : []))
+      : [],
+  );
   const hasTypeaheadUpdates = Boolean(
     hoveredSnapshot &&
     (availableTypeahead.items.length !== typeaheadItems.length ||
@@ -463,9 +469,7 @@ export default function Header() {
         ui_location: "header",
       });
       void navigate({
-        to: buildPluginDetailHref(item.result.plugin.name, {
-          ownerHandle: item.result.plugin.ownerHandle,
-        }),
+        to: getPluginHref(item.result.plugin),
       });
     } else if (item.kind === "template") {
       const templateHref = buildTemplateDetailHref(

@@ -94,6 +94,9 @@ vi.mock("@tanstack/react-router", () => ({
   ),
 }));
 
+// Pending notices have their own authenticated route tests; this suite renders
+// the public detail component without a Convex provider.
+vi.mock("../components/PendingPackageListing", () => ({ PendingPackageListing: () => null }));
 vi.mock("convex/react", () => ({
   ConvexReactClient: class {
     query = convexQueryMock;

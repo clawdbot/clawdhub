@@ -43,7 +43,12 @@ Skills:
 
 Plugins:
 
-- Canonical page: `/<publisher>/plugins/<slug>`
+- Canonical detail: `/plugins/<id>` for a verified unique official plugin,
+  `/<publisher>/plugins/<id>` for an unambiguous community ID. An existing
+  package path has priority over a new ID alias. Where resolution is ambiguous,
+  retain the package path instead of selecting a winner.
+- Old `/<publisher>/plugins/<package>` links use a 301 to the verified detail,
+  preserving query and fragment. Release and install selectors remain package-based.
 - Legacy readable scoped page: `/plugins/@scope/name`
 - Encoded compatibility page: `/plugins/%40scope%2Fname`
 - Security audit page: `/<publisher>/plugins/<slug>/security-audit`
@@ -60,8 +65,8 @@ with `308` to the readable scoped route so the address bar shows
 ## Official catalog detail URLs
 
 The short catalog paths render detail **in place**. The address bar retains the
-requested path, query and fragment; canonical and social metadata still point
-to the publisher-qualified detail. A missing, ambiguous or wrong-family match
+requested path, query and fragment. Canonical and social metadata use the short
+URL for official plugins; skills and Templates retain publisher-qualified metadata. A missing, ambiguous or wrong-family match
 returns HTTP 404, with no community fallback or private submission preview.
 
 - `/plugins/<id>` selects the public official plugin by exact runtime ID, not
@@ -210,5 +215,5 @@ The route tests should cover:
 - `/plugins/%40openclaw%2F<package>` redirects to
   `/openclaw/plugins/<package>`.
 - `/plugins/@openclaw/<package>` redirects to `/openclaw/plugins/<package>`.
-- `/openclaw/plugins/<package>` renders the plugin page.
+- `/openclaw/plugins/<package>` reaches the same plugin after any detail redirect.
 - Security routes keep the same canonical publisher plugin URL behavior.
