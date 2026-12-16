@@ -111,7 +111,7 @@ describe("plugin og route", () => {
     expect(resvgCtorMock).not.toHaveBeenCalled();
   });
 
-  it("shows downloads without a security audit result", async () => {
+  it("keeps downloads but omits an unavailable audit", async () => {
     getQueryMock.mockReturnValue({ name: "@openclaw/codex" });
     getRequestHostMock.mockReturnValue("preview.clawhub.ai");
     fetchPluginOgMetaMock.mockResolvedValue({
@@ -133,11 +133,63 @@ describe("plugin og route", () => {
       "https://preview.clawhub.ai",
     );
     expect(response.headers.get("Content-Type")).toBe("image/png");
-    expect(response.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(buildPluginOgSvgMock).toHaveBeenCalledWith(
       expect.objectContaining({
         stats: [{ value: "1.2k", label: "Downloads" }],
       }),
+    );
+  });
+
+  it.each(["clean", "suspicious", "malicious", "pending", "not-run"])(
+    "shows the registry audit (%s) alongside the plugin icon, ignoring query claims",
+    async (scanStatus) => {
+      getQueryMock.mockReturnValue({ name: "@warden-protocol/warden", audit: "PASS" });
+      fetchPluginOgMetaMock.mockResolvedValue({
+        name: "@warden-protocol/warden",
+        owner: "warden-protocol",
+        icon: "https://clawhub.ai/api/v1/skill-icons/abc",
+        latestVersion: "1.0.0",
+        scanStatus,
+        stats: { downloads: 10 },
+      });
+      fetchPublisherProfileImageDataUrlMock.mockResolvedValue("data:image/png;base64,ICON");
+      const handler = (await import("../routes/og/plugin.png")).default;
+      const response = (await handler({} as never)) as Response;
+      expect(buildPluginOgSvgMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          avatarDataUrl: "data:image/png;base64,ICON",
+          ownerLabel: "@warden-protocol",
+          stats: [
+            { value: "10", label: "Downloads" },
+            { value: scanStatus.toUpperCase().replace("-", " "), label: "Audit" },
+          ],
+        }),
+      );
+      expect(response.headers.get("Cache-Control")).toBe("public, max-age=300");
+    },
+  );
+
+  it("does not cache a transient plugin icon failure", async () => {
+    getQueryMock.mockReturnValue({ name: "example" });
+    fetchPluginOgMetaMock.mockResolvedValue({
+      icon: "https://clawhub.ai/api/v1/skill-icons/abc",
+      latestVersion: "1.0.0",
+      scanStatus: "clean",
+      stats: { downloads: 3 },
+    });
+    const handler = (await import("../routes/og/plugin.png")).default;
+    const response = (await handler({} as never)) as Response;
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+  });
+
+  it("does not attach the registry audit to custom display fields", async () => {
+    getQueryMock.mockReturnValue({ name: "example", title: "Another plugin" });
+    fetchPluginOgMetaMock.mockResolvedValue({ scanStatus: "clean", stats: { downloads: 3 } });
+    const handler = (await import("../routes/og/plugin.png")).default;
+    await handler({} as never);
+    expect(buildPluginOgSvgMock).toHaveBeenCalledWith(
+      expect.objectContaining({ stats: [{ value: "3", label: "Downloads" }] }),
     );
   });
 
