@@ -92,7 +92,10 @@ export const readPackageIdentitiesInternal = internalQuery({
     return Promise.all(
       ids.map(async (id) => {
         const pkg = await ctx.db.get(id);
-        return { id: String(id), identity: pkg ? `plugin:${pkg.name}` : null };
+        return {
+          id: String(id),
+          identity: pkg && !pkg.consolidatedInto ? `plugin:${pkg.name}` : null,
+        };
       }),
     );
   },

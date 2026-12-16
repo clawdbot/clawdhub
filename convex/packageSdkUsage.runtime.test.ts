@@ -116,6 +116,41 @@ async function fixture() {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("public SDK usage from serialized Inspector reports", () => {
+  it("excludes consolidated consumers and coverage without hiding their exact-name inventory", async () => {
+    const { t, packageId, ownerUserId, ingest, lookup } = await fixture();
+    expect((await ingest(inventory())).status).toBe(200);
+    await t.run(async (ctx) => {
+      const name = "canonical-sdk-plugin";
+      const canonical = await ctx.db.insert("packages", {
+        ...createPackageSeedDefaults(),
+        name,
+        normalizedName: name,
+        displayName: name,
+        ownerUserId,
+        stats: { downloads: 0, installs: 0, stars: 0, versions: 1 },
+      });
+      const latestReleaseId = await ctx.db.insert("packageReleases", {
+        packageId: canonical,
+        version: "2.0.0",
+        changelog: "",
+        distTags: [],
+        files: [],
+        integritySha256: artifactSha256,
+        createdAt: 1,
+        createdBy: ownerUserId,
+      });
+      await ctx.db.patch(canonical, { latestReleaseId });
+      await ctx.db.patch(packageId, { consolidatedInto: canonical });
+    });
+    const result = await lookup();
+    expect(result.items).toEqual([]);
+    expect(result.counts.distinctPlugins).toBe(0);
+    expect(result.coverage.counts.eligible).toBe(1);
+    expect(result.coverage.items).toMatchObject([{ packageName: "canonical-sdk-plugin" }]);
+    const exact = await (await t.fetch("/api/v1/sdk-usage/plugin?package=sdk-plugin")).json();
+    expect(exact).toMatchObject({ version: "1.0.0", items: [{ key }] });
+  });
+
   it("filters consumers and coverage by latest release date, not a recent scan or listing edit", async () => {
     const { t, packageId, releaseId, ingest } = await fixture();
     const releasedSince = Date.parse("2026-07-16T12:00:00.000Z");

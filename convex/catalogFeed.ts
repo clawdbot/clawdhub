@@ -171,7 +171,13 @@ async function buildEntry(
   pkg: Doc<"packages">,
   assignedPublisher?: Doc<"publishers">,
 ): Promise<CatalogFeedPluginEntry | ExperimentalTemplateFeedEntry | null> {
-  if (pkg.softDeletedAt || pkg.channel !== "official" || !pkg.latestReleaseId) return null;
+  if (
+    pkg.consolidatedInto ||
+    pkg.softDeletedAt ||
+    pkg.channel !== "official" ||
+    !pkg.latestReleaseId
+  )
+    return null;
   const release = await ctx.db.get(pkg.latestReleaseId);
   if (!isPublishedPackageRelease(release, pkg._id)) return null;
 

@@ -393,8 +393,64 @@ async function resolvePluginMetadata(
       ? legacy
       : null;
   }
+  // Exact predecessor selectors are still valid installation records, not new
+  // public shortcuts. Never replace a historical pin with another package's bytes.
+  if (exact?.consolidatedInto && !templateDetail) return exact;
   if (exact && exact.family !== "code-plugin" && exact.family !== "bundle-plugin") return exact;
   return templateDetail ? ((await resolveOfficialPluginId(ctx, normalized))?.pkg ?? null) : null;
+}
+
+// OpenClaw asks for metadata *before* sending its version pin. Keep the
+// requested name in the response. A predecessor's own version always wins,
+// even when withdrawn. Only new native archives can follow a same-ID link.
+export async function resolvePluginUpdateSource(
+  ctx: DbReaderCtx,
+  source: Doc<"packages">,
+  version?: string,
+) {
+  if (
+    !source.consolidatedInto ||
+    source.channel === "private" ||
+    !source.runtimeId ||
+    isPackageBlockedFromPublic(source.scanStatus)
+  )
+    return source;
+  const target = await ctx.db.get(source.consolidatedInto);
+  if (
+    !target?.pluginConsolidation?.sources.includes(source._id) ||
+    target.family !== "code-plugin" ||
+    target.runtimeId !== source.runtimeId ||
+    target.ownerPublisherId !== source.ownerPublisherId ||
+    target.softDeletedAt !== undefined ||
+    target.channel === "private" ||
+    !target.latestReleaseId
+  )
+    return source;
+  const latest = await ctx.db.get(target.latestReleaseId);
+  if (
+    !isPublishedPackageRelease(latest, target._id) ||
+    isPackageBlockedFromPublic(resolvePublicPackageScanStatus(target, latest))
+  )
+    return source;
+  const selected =
+    version && version !== latest.version
+      ? await selectPublishedPackageRelease(ctx, target, { version })
+      : latest;
+  if (
+    !selected ||
+    selected.pluginFamily !== "code-plugin" ||
+    selected.runtimeId !== source.runtimeId ||
+    selected.artifactKind !== "npm-pack"
+  )
+    return source;
+  const reserved = await ctx.db
+    .query("packageReleases")
+    .withIndex("by_package_version", (q) =>
+      q.eq("packageId", source._id).eq("version", selected.version),
+    )
+    .first();
+  if (reserved) return source;
+  return { ...target, name: source.name };
 }
 
 export async function readPackageSnapshotForViewer(
@@ -406,10 +462,14 @@ export async function readPackageSnapshotForViewer(
     includeTemplateDetail?: boolean;
   },
 ) {
-  const pkg = args.resolvePluginRef
+  const original = args.resolvePluginRef
     ? await resolvePluginMetadata(ctx, args.name, args.viewerUserId, args.includeTemplateDetail)
     : await getReadablePackageByName(ctx, args.name, args.viewerUserId);
-  if (!pkg) return null;
+  if (!original) return null;
+  const pkg =
+    args.resolvePluginRef && original.consolidatedInto
+      ? await resolvePluginUpdateSource(ctx, original)
+      : original;
   const latestRelease = pkg.latestReleaseId ? await ctx.db.get(pkg.latestReleaseId) : null;
   const publicPackage = toPublicPackage(pkg, latestRelease);
   if (!publicPackage) return null;
@@ -440,8 +500,15 @@ export async function readPackageReleaseSnapshotForViewer(
     viewerUserId?: Id<"users">;
   } & PackageReleaseSelector,
 ) {
-  const pkg = await getReadablePackageByName(ctx, args.name, args.viewerUserId);
-  if (!pkg || (args.packageId && pkg._id !== args.packageId)) return null;
+  const original = await getReadablePackageByName(ctx, args.name, args.viewerUserId);
+  if (!original) return null;
+  const pkg =
+    original.consolidatedInto && !args.releaseId && (!args.tag || args.tag === "latest")
+      ? await resolvePluginUpdateSource(ctx, original, args.version)
+      : original;
+  // Metadata returns the selected package ID, while a direct archive read
+  // starts from the predecessor. Accept only these two verified identities.
+  if (args.packageId && original._id !== args.packageId && pkg._id !== args.packageId) return null;
   const release = await selectPublishedPackageRelease(ctx, pkg, args);
   if (!release) return null;
   const latestRelease =

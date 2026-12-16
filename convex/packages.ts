@@ -210,6 +210,7 @@ import {
   selectPublishedPackageRelease,
   readPublishedPackageTags,
   readPackageForViewer,
+  resolvePluginUpdateSource,
   readPackageSnapshotForViewer,
   readPackageReleaseSnapshotForViewer,
   readPackageVersionForViewer,
@@ -227,6 +228,7 @@ import {
   pluginCategoryClassificationValidator,
   type PluginCategoryClassification,
 } from "./lib/pluginCategoryClassificationContract";
+import { assertConsolidatedRelease, downloadPatch } from "./lib/pluginConsolidation";
 import { isEnglishPluginListing } from "./lib/pluginDiscovery";
 import { isPluginInspectorReleaseScanDispatchEnabled } from "./lib/pluginInspectorReleaseScan";
 import {
@@ -1880,7 +1882,11 @@ export const getTagsForViewerInternal = internalQuery({
     viewerUserId: v.optional(v.id("users")),
   },
   handler: async (ctx, args) => {
-    const pkg = await getReadablePackageByName(ctx, args.name, args.viewerUserId);
+    const original = await getReadablePackageByName(ctx, args.name, args.viewerUserId);
+    const pkg =
+      original?.consolidatedInto && args.packageId === original.consolidatedInto
+        ? await resolvePluginUpdateSource(ctx, original)
+        : original;
     return pkg && (!args.packageId || pkg._id === args.packageId)
       ? await readPublishedPackageTags(ctx, pkg)
       : {};
@@ -2931,8 +2937,11 @@ export const getVersionSecurityByNameForViewerInternal = internalQuery({
     viewerUserId: v.optional(v.id("users")),
   },
   handler: async (ctx, args) => {
-    const pkg = await getPackageReadableForPublicTrust(ctx, args.name, args.viewerUserId);
-    if (!pkg) return null;
+    const original = await getPackageReadableForPublicTrust(ctx, args.name, args.viewerUserId);
+    if (!original) return null;
+    const pkg = original.consolidatedInto
+      ? await resolvePluginUpdateSource(ctx, original, args.version)
+      : original;
     const release = await selectPublishedPackageRelease(ctx, pkg, { version: args.version });
     if (!release) return null;
     const latestRelease =
@@ -3057,7 +3066,7 @@ export const listAuditPage = query({
     const membershipCache = new Map<string, Promise<boolean>>();
     for (const pkg of result.page) {
       if (pkg.family !== "code-plugin" && pkg.family !== "bundle-plugin") continue;
-      if (hasNoPublishedPackageVersions(pkg)) continue;
+      if (pkg.consolidatedInto || hasNoPublishedPackageVersions(pkg)) continue;
       if (!(await canViewerReadPackage(ctx, pkg, undefined, membershipCache))) continue;
 
       const owner = toPublicPublisher(
@@ -5045,14 +5054,35 @@ export const processPackageStatEventsInternal = internalMutation({
       for (const dailyStats of dailyStatsByPackage.get(packageId) ?? []) {
         await bumpDailyPackageStats(ctx, { ...dailyStats, now });
       }
+      // Keep historical daily events on the original package; only the all-time
+      // credit moves. Record later downloads too so undo preserves both ledgers.
+      let creditedDownloads = pkg.creditedDownloads;
+      let localDownloads = stats.downloads;
+      if (pkg.consolidatedInto && stats.downloads) {
+        const target = await ctx.db.get(pkg.consolidatedInto);
+        // A removed or reassigned target must never stall the global event queue.
+        if (
+          target?.pluginConsolidation?.sources.includes(pkg._id) &&
+          target.ownerPublisherId === pkg.ownerPublisherId &&
+          target.softDeletedAt === undefined
+        ) {
+          await ctx.db.patch(
+            target._id,
+            downloadPatch(target, target.stats.downloads + stats.downloads, now),
+          );
+          creditedDownloads = (creditedDownloads ?? 0) + stats.downloads;
+          localDownloads = 0;
+        }
+      }
       const nextStats = {
-        downloads: (pkg.stats?.downloads ?? 0) + stats.downloads,
+        downloads: (pkg.stats?.downloads ?? 0) + localDownloads,
         installs: Math.max(0, (pkg.stats?.installs ?? 0) + stats.installs),
         stars: pkg.stats?.stars ?? 0,
         versions: pkg.stats?.versions ?? 0,
       };
       await ctx.db.patch(pkg._id, {
         stats: nextStats,
+        ...(creditedDownloads !== undefined ? { creditedDownloads } : {}),
         ...computePackageRecommendationPatch(nextStats, {
           createdAt: pkg.createdAt ?? pkg._creationTime,
           updatedAt: pkg.updatedAt,
@@ -5430,6 +5460,8 @@ async function hardDeletePackageDoc(
     reason?: string;
   },
 ) {
+  if (params.source === "admin" && (pkg.consolidatedInto || pkg.pluginConsolidation))
+    throw new ConvexError("Review the plugin consolidation before purging this listing");
   const releases = await ctx.db
     .query("packageReleases")
     .withIndex("by_package", (q) => q.eq("packageId", pkg._id))
@@ -9572,6 +9604,8 @@ async function patchPackageOwnerWithAudit(
     reason?: string;
   },
 ) {
+  if (args.pkg.consolidatedInto || args.pkg.pluginConsolidation)
+    throw new ConvexError("Review the plugin consolidation before transferring this listing");
   const now = Date.now();
   const publisherOfficial =
     args.publisherOfficial ?? (await isOfficialPublisher(ctx, args.ownerPublisher));
@@ -9811,6 +9845,8 @@ export const repairPackageIdentityInternal = internalMutation({
     const pkg = await getPackageByNormalizedName(ctx, normalizedName);
     if (!pkg || pkg.softDeletedAt) throw new ConvexError("Package not found");
 
+    if (pkg.consolidatedInto || pkg.pluginConsolidation)
+      throw new ConvexError("Review the plugin consolidation before changing its identity");
     const patch: Partial<Doc<"packages">> = { updatedAt: now };
     const metadata: Record<string, unknown> = {
       name: normalizedName,
@@ -11233,6 +11269,7 @@ export const publishPendingReleaseInternal = internalMutation({
     const now = Date.now();
     const firstPublishedRelease = hasNoPublishedPackageVersions(pkg);
     const pendingFamily = stringPendingField(metadata, "family", pkg.family) as PackageFamily;
+    await assertConsolidatedRelease(ctx, pkg, pendingFamily, release.runtimeId);
     const packageFamily = firstPublishedRelease ? pendingFamily : pkg.family;
     // Legacy user-owned Templates may not have a publisher row; keep their existing path.
     if (packageFamily === "claw" && pkg.ownerPublisherId) {
@@ -11581,6 +11618,7 @@ export const insertReleaseInternal = internalMutation({
         throw new ConvexError("Package already exists and belongs to another publisher");
       }
     }
+    if (existing) await assertConsolidatedRelease(ctx, existing, args.family, args.runtimeId);
     if (existing && existing.family !== args.family && !existingIsReservation) {
       throw new ConvexError(
         `Package "${nextNameLabel}" already exists as a ${toPublicPackageFamily(existing.family)}; family changes are not allowed`,

@@ -21,7 +21,8 @@ export async function upsertPackageSearchDigest(
   ctx: Pick<MutationCtx, "db">,
   fields: PackageSearchDigestFields,
 ) {
-  const nextFields = fields;
+  const { consolidatedInto, ...nextFields } = fields;
+  if (consolidatedInto) return deletePackageSearchDigests(ctx, nextFields.packageId);
   const existing = await ctx.db
     .query("packageSearchDigest")
     .withIndex("by_package", (q) => q.eq("packageId", nextFields.packageId))

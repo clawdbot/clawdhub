@@ -3,6 +3,7 @@
 
 import { register as registerRateLimiter } from "@convex-dev/rate-limiter/test";
 import { convexTest } from "convex-test";
+import { unzipSync } from "fflate";
 import { describe, expect, it, vi } from "vitest";
 
 // Registry tests never depend on a live vendor catalog.
@@ -17,6 +18,7 @@ vi.mock("./lib/verifiedClientIp", () => ({
 import { createPackageSeedDefaults } from "../src/__tests__/helpers/packageSeed";
 import { api, internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
+import { syncPackageSearchDigestForPackageId } from "./functions";
 import { compareCatalogSearchEntries } from "./lib/catalogPage";
 import { upsertPackageSearchDigest } from "./lib/packageSearchDigest";
 import { extractPackageDigestFields } from "./lib/packageSearchDigestProjection";
@@ -46,6 +48,7 @@ async function fixture(role: "user" | "admin" = "admin", categories = ["channels
       createdAt: Date.now(),
     });
     const storageId = await ctx.storage.store(new Blob(["fixture plugin"]));
+    const historicalStorageId = await ctx.storage.store(new Blob(["legacy payload"]));
     const variants = [
       { name: "whatsapp", channel: "private", published: false },
       { name: "whatsapp-reserved", published: false },
@@ -55,6 +58,7 @@ async function fixture(role: "user" | "admin" = "admin", categories = ["channels
       { name: "whatsapp-hidden", softDeletedAt: 1 },
       { name: "whatsapp-blocked", scanStatus: "malicious" },
       { name: "@openclaw/whatsapp" },
+      { name: "whatsapp-legacy" },
       { name: "whatsapp-bundle", family: "bundle-plugin" },
     ] as const;
     const leaderboardItems = [];
@@ -70,7 +74,8 @@ async function fixture(role: "user" | "admin" = "admin", categories = ["channels
         family?: "bundle-plugin";
       };
       const published = options.published !== false;
-      const version = options.emptyVersion ? "" : "1.0.0";
+      const historical = options.name === "whatsapp-legacy";
+      const version = options.emptyVersion ? "" : historical ? "0.9.0" : "1.0.0";
       const packageId = await ctx.db.insert("packages", {
         name: options.name,
         normalizedName: options.name,
@@ -97,7 +102,14 @@ async function fixture(role: "user" | "admin" = "admin", categories = ["channels
           publicationStatus: published ? "published" : "pending",
           changelog: "Initial release",
           distTags: ["latest"],
-          files: [{ path: "index.js", size: 14, storageId, sha256: "a".repeat(64) }],
+          files: [
+            {
+              path: "index.js",
+              size: 14,
+              storageId: historical ? historicalStorageId : storageId,
+              sha256: "a".repeat(64),
+            },
+          ],
           integritySha256: "b".repeat(64),
           createdAt: 1,
           createdBy: ownerUserId,
@@ -126,6 +138,18 @@ async function fixture(role: "user" | "admin" = "admin", categories = ["channels
         at: 1,
       });
     }
+    const find = (name: string) =>
+      ctx.db
+        .query("packages")
+        .withIndex("by_name", (q) => q.eq("normalizedName", name))
+        .unique();
+    const canonical = await find("@openclaw/whatsapp");
+    const legacy = await find("whatsapp-legacy");
+    if (!canonical || !legacy) throw new Error("Missing consolidation fixture");
+    // The row and its release stay published; the pre-existing digest, facets,
+    // badge and leaderboard slot must no longer give it a second catalog entry.
+    await ctx.db.patch(legacy._id, { consolidatedInto: canonical._id });
+    await syncPackageSearchDigestForPackageId(ctx, legacy._id);
     await ctx.db.insert("packageLeaderboards", {
       kind: PACKAGE_TRENDING_LEADERBOARD_KIND,
       generatedAt: 1,
@@ -250,6 +274,32 @@ describe("batched public discovery search", () => {
 });
 
 describe("normal plugin catalog visibility", () => {
+  it("keeps a consolidated plugin's release accessible but not independently discoverable", async () => {
+    const { t, ownerUserId } = await fixture("admin", ["web"]);
+    // An owner metadata refresh must not recreate the historical name in discovery.
+    await t.mutation(internal.functions.syncPackageSearchDigestsForOwnerUserIdInternal, {
+      ownerUserId,
+    });
+    const releases = await t.query(api.packages.listVersions, {
+      name: "whatsapp-legacy",
+      paginationOpts: { cursor: null, numItems: 5 },
+    });
+    expect(releases.page.map((release) => release.version)).toEqual(["0.9.0"]);
+    const download = await t.fetch("/api/v1/packages/whatsapp-legacy/download?version=0.9.0");
+    expect(download.status).toBe(200);
+    const archive = unzipSync(new Uint8Array(await download.arrayBuffer()));
+    expect(new TextDecoder().decode(archive["package/index.js"])).toBe("legacy payload");
+    const names = (await t.query(api.packages.searchPublic, { query: "whatsapp-legacy" })).map(
+      (result) => result.package.name,
+    );
+    expect(names).not.toContain("whatsapp-legacy");
+    expect(await t.query(api.packages.countPublicPlugins, {})).toBe(2);
+    const audit = await t.query(api.packages.listAuditPage, {
+      paginationOpts: { cursor: null, numItems: 50 },
+    });
+    expect(audit.page.map((row) => row.package.name)).not.toContain("whatsapp-legacy");
+  });
+
   it("bounds version requests and continues after an unpublished scan page", async () => {
     const { t, ownerUserId } = await fixture();
     await t.run(async (ctx) => {

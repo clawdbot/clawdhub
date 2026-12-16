@@ -30,8 +30,9 @@ export const lookupInternal = internalQuery({
     const items = [];
     for (const row of page.page) {
       const pkg = await ctx.db.get(row.packageId);
+      if (!pkg || pkg.consolidatedInto) continue;
       const release = await publicSdkUsageRelease(ctx, pkg);
-      if (!pkg || !release || release._id !== row.releaseId) continue;
+      if (!release || release._id !== row.releaseId) continue;
       if (args.releasedSince !== undefined && release.createdAt < args.releasedSince) continue;
       const scan = await currentSdkUsageScan(ctx, pkg, release);
       const status = sdkUsageStatus(scan);
@@ -74,6 +75,7 @@ export const coverageInternal = internalQuery({
     let unresolvedReferences = 0;
     const items = [];
     for (const pkg of page.page) {
+      if (pkg.consolidatedInto) continue;
       const release = await publicSdkUsageRelease(ctx, pkg);
       if (!release) continue;
       if (args.releasedSince !== undefined && release.createdAt < args.releasedSince) continue;

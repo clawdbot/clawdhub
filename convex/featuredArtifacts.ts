@@ -7,11 +7,13 @@ import { getSkillBadgeMap, isSkillHighlighted, isSkillOfficial } from "./lib/bad
 import type { CurrentFeaturedArtifact } from "./lib/featuredIntelligence";
 import { buildSkillInstallResolution } from "./lib/installResolver";
 import { isOfficialPublisher } from "./lib/officialPublishers";
+import { tryNormalizePackageName } from "./lib/packageReadName";
+import { isPublishedPackageRelease } from "./lib/packageReleaseVisibility";
 import {
   getPackageDownloadSecurityBlock,
   resolvePackageReleaseScanStatus,
 } from "./lib/packageSecurity";
-import { readPackageForViewer, readPackageVersionForViewer } from "./lib/packageViewerRead";
+import { readPackageSnapshotForViewer } from "./lib/packageViewerRead";
 import {
   resolvePublicBrowseVersionForSkill,
   shouldExcludeSkillFromPublicBrowse,
@@ -52,17 +54,21 @@ async function readPlugin(
   id: string,
   selection: "automatic" | "explicit-featured",
 ): Promise<SearchCurrentResult | null> {
-  const detail = await readPackageForViewer(ctx, { name: id.slice(7) });
+  const name = id.slice(7);
+  const detail = await readPackageSnapshotForViewer(ctx, { name });
+  // An alias may resolve for direct installs, but its telemetry or old badge does not
+  // create a second Featured identity or endorse the destination on its behalf.
   if (
     !detail ||
-    (detail.package.family !== "code-plugin" && detail.package.family !== "bundle-plugin")
+    detail.pkg.consolidatedInto ||
+    detail.pkg.normalizedName !== tryNormalizePackageName(name) ||
+    (detail.pkg.family !== "code-plugin" && detail.pkg.family !== "bundle-plugin")
   )
     return null;
-  const pkg = detail.package;
-  const version = pkg.latestVersion
-    ? await readPackageVersionForViewer(ctx, { name: pkg.name, version: pkg.latestVersion })
+  const pkg = detail.publicPackage;
+  const release = isPublishedPackageRelease(detail.latestRelease, pkg._id)
+    ? detail.latestRelease
     : null;
-  const release = version?.version;
   const badge = await ctx.db
     .query("packageBadges")
     .withIndex("by_package_kind", (q) => q.eq("packageId", pkg._id).eq("kind", "highlighted"))
@@ -216,7 +222,7 @@ export const readCurrentFeaturedInternal = internalQuery({
               })
             : `/management?view=${artifactKind === "plugin" ? "plugins" : "skills"}`,
           eligibleForFeatured: false,
-          eligibilityReasons: ["no-public-version"],
+          eligibilityReasons: [pkg?.consolidatedInto ? "consolidated" : "no-public-version"],
         }),
         featuredAt: badge.at,
       });
