@@ -27,6 +27,7 @@ import { MarkdownPreview } from "./MarkdownPreview";
 import { stripFrontmatter } from "./skillDetailUtils";
 import { TemplateDependencyIdentity } from "./TemplateDependencyIdentity";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "./ui/dialog";
+import { Skeleton } from "./ui/skeleton";
 
 export function TemplatePersonality({ markdown }: { markdown: string }) {
   const [expanded, setExpanded] = useState(false);
@@ -192,7 +193,22 @@ function ReleaseDocument({ source }: { source: PreviewSource }) {
       </p>
     );
   if (read.contents === undefined)
-    return <p role="status">{script ? "Loading script…" : "Loading skill…"}</p>;
+    return (
+      <div
+        role="status"
+        aria-label={script ? "Loading script" : "Loading skill"}
+        className="min-h-0 space-y-7 overflow-hidden"
+      >
+        {["w-1/3", "w-1/4", "w-2/5", "w-1/5", "w-1/2"].map((width) => (
+          <div key={width} aria-hidden="true" className="space-y-3">
+            <Skeleton className={`mb-5 h-4 motion-reduce:animate-none ${width}`} />
+            <Skeleton className="h-3 w-full motion-reduce:animate-none" />
+            <Skeleton className="h-3 w-11/12 motion-reduce:animate-none" />
+            <Skeleton className="h-3 w-2/3 motion-reduce:animate-none" />
+          </div>
+        ))}
+      </div>
+    );
   if (read.contents === null)
     return (
       <p>
@@ -297,7 +313,7 @@ function CapabilitySection({
                   <div className="template-automation-dialog-body">{row.details}</div>
                 </DialogContent>
               ) : (
-                <CatalogPreviewContent title={row.name}>
+                <CatalogPreviewContent title={row.name} fullHeight={Boolean(row.preview)}>
                   {row.preview ? (
                     <ReleaseDocument source={row.preview} />
                   ) : (
@@ -318,16 +334,33 @@ function CapabilitySection({
   );
 }
 
-function scheduleLabel(expression: string) {
-  // Ordinary daily/weekday schedules get words; retain other valid cron expressions verbatim.
-  const fields = /^(\d{1,2}) (\d{1,2}) \* \* (\*|1-5)$/.exec(expression);
-  if (!fields || +fields[1] > 59 || +fields[2] > 23) return expression;
+function zoneLabel(timeZone: string) {
+  if (timeZone === "UTC") return timeZone;
+  try {
+    // A recurring schedule needs a generic name, not today's daylight/standard offset.
+    const name = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longGeneric" })
+      .formatToParts(Date.UTC(2024, 0, 1))
+      .find((part) => part.type === "timeZoneName")?.value;
+    return name && !name.startsWith("GMT") ? name : timeZone;
+  } catch {
+    return timeZone;
+  }
+}
+
+const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+function scheduleLabel(expression: string, timeZone: string) {
+  const fields = /^(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+(\*|1-5|[0-7])$/.exec(expression.trim());
+  if (!fields || +fields[1] > 59 || +fields[2] > 23) return `${expression} · ${timeZone}`;
+  const day = fields[3];
+  const cadence = day === "*" ? "Daily" : day === "1-5" ? "Weekdays" : `Every ${days[+day % 7]}`;
+  // The cron fields already express wall time in the declared zone. Do not shift them.
   const time = new Intl.DateTimeFormat("en-US", {
     hour: "numeric",
     minute: "2-digit",
     timeZone: "UTC",
   }).format(Date.UTC(2024, 0, 1, +fields[2], +fields[1]));
-  return (fields[3] === "*" ? "Daily" : "Weekdays") + " at " + time;
+  return `${cadence} at ${time} ${zoneLabel(timeZone)}`;
 }
 
 /** Named release contents paint even while CLAW.md is loading. */
@@ -418,8 +451,7 @@ export function TemplateReleaseInventory({
     key: job.name + ":" + index,
     name: job.name,
     description: [
-      scheduleLabel(job.schedule),
-      job.timezone,
+      scheduleLabel(job.schedule, job.timezone),
       job.enabled ? "Enabled" : "Disabled",
     ].join(" · "),
     details: documentLoading ? (

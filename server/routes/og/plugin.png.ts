@@ -24,6 +24,20 @@ type OgQuery = {
   v?: string;
 };
 
+function auditLabel(status: string | null | undefined) {
+  switch (status) {
+    case "clean":
+    case "suspicious":
+    case "malicious":
+    case "pending":
+      return status.toUpperCase();
+    case "not-run":
+      return "NOT RUN";
+    default:
+      return null;
+  }
+}
+
 export default defineEventHandler(async (event) => {
   const query = getQuery(event) as OgQuery;
   const name = cleanString(query.name);
@@ -40,14 +54,11 @@ export default defineEventHandler(async (event) => {
   const meta = needFetch ? await fetchPluginOgMeta(name, getApiBase(getRequestHost(event))) : null;
   const packageName = meta?.name || name;
   const owner = ownerFromQuery || meta?.owner || "";
-  const ownerLabel = owner ? `@${owner}` : "clawhub";
+  const ownerLabel = owner ? `@${owner}` : "ClawHub";
   const title = titleFromQuery || meta?.displayName || packageName;
   const description =
     descriptionFromQuery || meta?.summary || "OpenClaw plugin published on ClawHub.";
 
-  const cacheKey = meta?.latestVersion
-    ? "public, max-age=31536000, immutable"
-    : "public, max-age=3600";
   const [markDataUrl, watermarkDataUrl, fontBuffers] = await Promise.all([
     getMarkDataUrl(),
     getWatermarkDataUrl(),
@@ -59,6 +70,12 @@ export default defineEventHandler(async (event) => {
     : await fetchPublisherProfileImageDataUrl(meta?.icon);
   const avatarDataUrl =
     pluginIconDataUrl ?? (await fetchImageDataUrl(avatarFromQuery || meta?.ownerImage));
+
+  // Never attach a registry result to caller-supplied plugin identity or copy.
+  const customCard = ownerFromQuery || titleFromQuery || descriptionFromQuery || avatarFromQuery;
+  const audit = customCard ? null : auditLabel(meta?.scanStatus);
+  const stats = [buildOgDownloadsStat(resolveOgDownloadsDisplay(query, meta?.stats.downloads))];
+  if (audit) stats.push({ label: "Audit", value: audit });
 
   const svg = buildPluginOgSvg({
     markDataUrl,
@@ -73,8 +90,11 @@ export default defineEventHandler(async (event) => {
       action: "install",
       target: `clawhub:${packageName}`,
     },
-    stats: [buildOgDownloadsStat(resolveOgDownloadsDisplay(query, meta?.stats.downloads))],
+    stats,
   });
 
-  return pngResponse(svg, fontBuffers, cacheKey, { mode: "width", value: 1200 });
+  // Scans and icons can change without a release. Retry incomplete renders on the next fetch.
+  const cacheControl =
+    audit && (!meta?.icon || pluginIconDataUrl) ? "public, max-age=300" : "no-store";
+  return pngResponse(svg, fontBuffers, cacheControl, { mode: "width", value: 1200 });
 });

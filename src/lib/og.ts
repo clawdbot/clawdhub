@@ -53,7 +53,7 @@ type BasicMeta = {
 };
 
 const OG_SKILL_IMAGE_LAYOUT_VERSION = "10";
-const OG_PLUGIN_IMAGE_LAYOUT_VERSION = "6";
+const OG_PLUGIN_IMAGE_LAYOUT_VERSION = "7";
 const OG_PUBLISHER_IMAGE_LAYOUT_VERSION = "8";
 
 function getSiteUrl() {

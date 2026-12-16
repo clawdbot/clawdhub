@@ -471,7 +471,7 @@ test("publishes, polls, retries, and downloads the exact Template tarball", asyn
         const dialog = page.getByRole("dialog", { name, exact: true });
         await expect(dialog).toContainText(evidence);
         if (section === "Automations") {
-          await expect(dialog).toContainText("Daily at 9:00 AM · UTC · Disabled");
+          await expect(dialog).toContainText("Daily at 9:00 AM UTC · Disabled");
           await expect(dialog.getByRole("button", { name: "Close" })).toHaveCount(1);
         }
         expect(

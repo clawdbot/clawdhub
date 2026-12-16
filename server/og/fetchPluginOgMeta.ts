@@ -9,6 +9,7 @@ export type PluginOgMeta = {
   owner: string | null;
   ownerImage: string | null;
   latestVersion: string | null;
+  scanStatus: string | null;
   stats: {
     downloads: number;
   };
@@ -33,6 +34,8 @@ export async function fetchPluginOgMeta(
           summary?: string | null;
           icon?: string | null;
           latestVersion?: string | null;
+          scanStatus?: string | null;
+          verification?: { scanStatus?: string | null } | null;
           stats?: unknown;
         } | null;
         owner?: { handle?: string | null; image?: string | null } | null;
@@ -48,6 +51,7 @@ export async function fetchPluginOgMeta(
       owner: payload.owner?.handle ?? null,
       ownerImage: payload.owner?.image ?? null,
       latestVersion: payload.package?.latestVersion ?? null,
+      scanStatus: payload.package?.scanStatus ?? payload.package?.verification?.scanStatus ?? null,
       stats: {
         downloads: readNumber(stats.downloads),
       },

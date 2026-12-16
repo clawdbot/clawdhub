@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { buildPluginOgSvg } from "./pluginOgSvg";
 
 describe("plugin OG card", () => {
-  it("labels the card as a ClawHub plugin rather than with the publisher handle", () => {
+  it("shows only the publisher handle in the eyebrow", () => {
     const svg = buildPluginOgSvg({
       markDataUrl: "data:image/png;base64,AAA=",
       title: "Suno",
@@ -14,8 +14,7 @@ describe("plugin OG card", () => {
       stats: [{ value: "2", label: "Downloads" }],
     });
 
-    expect(svg).toContain(">ClawHub / Plugin<");
-    expect(svg).not.toContain("@openclaw / Plugin");
-    expect(svg).not.toContain("Audit");
+    expect(svg).toContain(">@openclaw<");
+    expect(svg).not.toContain(" / Plugin");
   });
 });
