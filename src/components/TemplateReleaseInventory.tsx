@@ -26,6 +26,7 @@ import { MarkdownPreview } from "./MarkdownPreview";
 import { stripFrontmatter } from "./skillDetailUtils";
 import { TemplateDependencyIdentity } from "./TemplateDependencyIdentity";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "./ui/dialog";
+import { Skeleton } from "./ui/skeleton";
 
 export function TemplatePersonality({ markdown }: { markdown: string }) {
   const [expanded, setExpanded] = useState(false);
@@ -186,7 +187,19 @@ function SkillDocument({ source }: { source: PreviewSource }) {
         </button>
       </p>
     );
-  if (read.contents === undefined) return <p role="status">Loading skill…</p>;
+  if (read.contents === undefined)
+    return (
+      <div role="status" aria-label="Loading skill" className="min-h-0 space-y-7 overflow-hidden">
+        {["w-1/3", "w-1/4", "w-2/5", "w-1/5", "w-1/2"].map((width) => (
+          <div key={width} aria-hidden="true" className="space-y-3">
+            <Skeleton className={`mb-5 h-4 motion-reduce:animate-none ${width}`} />
+            <Skeleton className="h-3 w-full motion-reduce:animate-none" />
+            <Skeleton className="h-3 w-11/12 motion-reduce:animate-none" />
+            <Skeleton className="h-3 w-2/3 motion-reduce:animate-none" />
+          </div>
+        ))}
+      </div>
+    );
   if (read.contents === null) return <p>Skill preview is unavailable for this release.</p>;
   return (
     <MarkdownPreview className="template-catalog-document">
@@ -278,7 +291,7 @@ function CapabilitySection({
                   <div className="template-automation-dialog-body">{row.details}</div>
                 </DialogContent>
               ) : (
-                <CatalogPreviewContent title={row.name}>
+                <CatalogPreviewContent title={row.name} fullHeight={Boolean(row.preview)}>
                   {row.preview ? (
                     <SkillDocument source={row.preview} />
                   ) : (

@@ -864,7 +864,10 @@ describe("Template detail composition and interactions", () => {
     expect(mocks.fetchPackageFile).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Research" }));
     const dialog = within(screen.getByRole("dialog", { name: "Research" }));
+    const loading = dialog.getByRole("status", { name: "Loading skill" });
+    expect(loading.textContent).toBe("");
     expect(await dialog.findByRole("heading", { name: "Workspace instructions" })).toBeTruthy();
+    expect(dialog.queryByRole("status")).toBeNull();
     expect(mocks.fetchPackageFile).toHaveBeenCalledWith(
       "@maker/release-brief",
       "skills/research/SKILL.md",
