@@ -28,7 +28,8 @@ vi.mock("./skills", () => ({
   publishVersionForUser: vi.fn(),
 }));
 
-const { __handlers } = await import("./httpApiV1");
+const { skillsGetRouterV1Handler } = await import("./httpApiV1/skillsV1");
+const { packagesGetRouterV1Handler } = await import("./httpApiV1/packagesV1");
 
 type ActionCtx = import("./_generated/server").ActionCtx;
 
@@ -49,12 +50,12 @@ describe("ambiguous skill slug responses", () => {
   it.each([
     [
       "returns structured owner choices for slug-only skill detail requests",
-      __handlers.skillsGetRouterV1Handler,
+      skillsGetRouterV1Handler,
       "skills",
     ],
     [
       "returns structured owner choices for package skill fallback requests",
-      __handlers.packagesGetRouterV1Handler,
+      packagesGetRouterV1Handler,
       "packages",
     ],
   ] as const)("%s", async (_name, handler, resource) => {
