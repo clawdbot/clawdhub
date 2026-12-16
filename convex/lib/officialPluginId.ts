@@ -33,23 +33,16 @@ export async function pluginOwnerHandle(ctx: Pick<QueryCtx, "db">, pkg: Doc<"pac
   return publisher.handle;
 }
 
-async function officialShortlinkTarget(
-  ctx: QueryCtx,
-  pkg: Doc<"packages">,
-  cache: ReturnType<typeof createPackageListReadCache>,
-) {
+export async function publicPluginTarget(ctx: QueryCtx, pkg: Doc<"packages">) {
   if (
     (pkg.family !== "code-plugin" && pkg.family !== "bundle-plugin") ||
-    (pkg.consolidatedInto &&
-      (await ctx.db.get(pkg.consolidatedInto))?.runtimeId === pkg.runtimeId) ||
     pkg.channel === "private" ||
     pkg.softDeletedAt !== undefined ||
-    hasNoPublishedPackageVersions(pkg) ||
-    !(await hasOfficialPluginClaim(ctx, pkg, cache))
+    hasNoPublishedPackageVersions(pkg)
   )
     return null;
   const ownerHandle = await pluginOwnerHandle(ctx, pkg);
-  if (!ownerHandle || getPackageScopeOwnerMismatch(pkg.name, ownerHandle)) return null;
+  if (!ownerHandle) return null;
   const latest = pkg.latestReleaseId ? await ctx.db.get(pkg.latestReleaseId) : null;
   if (
     (pkg.latestReleaseId && !isPublishedPackageRelease(latest, pkg._id)) ||
@@ -61,15 +54,29 @@ async function officialShortlinkTarget(
 
 // The same runtime ID is legal across community publishers. Never select a
 // package by insertion order if pre-existing official claims are ambiguous.
-export async function resolveOfficialPluginId(ctx: QueryCtx, runtimeId: string) {
-  const cache = createPackageListReadCache();
+export async function resolveOfficialPluginId(
+  ctx: QueryCtx,
+  runtimeId: string,
+  options: { maxCandidates?: number; cache?: ReturnType<typeof createPackageListReadCache> } = {},
+) {
+  const cache = options.cache ?? createPackageListReadCache();
   const candidates = ctx.db
     .query("packages")
     .withIndex("by_runtime_id", (q) => q.eq("runtimeId", runtimeId));
   let match = null;
+  let examined = 0;
   for await (const candidate of candidates) {
-    const target = await officialShortlinkTarget(ctx, candidate, cache);
-    if (!target) continue;
+    // Batch link generation can safely keep the stored name on overflow. Existing
+    // CLI/HTTP and single official shortcut reads keep their exhaustive semantics.
+    if (options.maxCandidates !== undefined && ++examined > options.maxCandidates) return null;
+    if (
+      (candidate.consolidatedInto &&
+        (await ctx.db.get(candidate.consolidatedInto))?.runtimeId === candidate.runtimeId) ||
+      !(await hasOfficialPluginClaim(ctx, candidate, cache))
+    )
+      continue;
+    const target = await publicPluginTarget(ctx, candidate);
+    if (!target || getPackageScopeOwnerMismatch(candidate.name, target.ownerHandle)) continue;
     if (match) return null;
     match = target;
   }

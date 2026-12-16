@@ -20,7 +20,7 @@ import {
   type HomeSkillApp,
 } from "../lib/homeApps";
 import { OPENCLAW_LOGO_URL } from "../lib/nav-items";
-import { buildPluginDetailHref } from "../lib/pluginRoutes";
+import { usePluginRouteLinks } from "../lib/usePluginRouteLinks";
 
 function homeAppsTileLogoClassName(id: string) {
   return `home-v2-apps-tile-logo home-v2-apps-tile-logo--${id}`;
@@ -75,12 +75,10 @@ function HomeAppsCompactSkill({ app }: { app: HomeSkillApp }) {
 }
 
 function HomeAppsCompactPlugin({ plugin: shortcut }: { plugin: HomePluginShortcut }) {
+  const item = { name: shortcut.packageName, ownerHandle: shortcut.ownerHandle };
+  const getPluginHref = usePluginRouteLinks([item]);
   return (
-    <Link
-      to={buildPluginDetailHref(shortcut.packageName, { ownerHandle: shortcut.ownerHandle })}
-      className="home-v2-apps-tile"
-      title={shortcut.description}
-    >
+    <Link to={getPluginHref(item)} className="home-v2-apps-tile" title={shortcut.description}>
       <span className="home-v2-apps-tile-icon" aria-hidden="true">
         <HomeAppsIconMark icon={homeAppIcon(shortcut.id)} id={shortcut.id} />
       </span>

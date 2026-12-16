@@ -520,7 +520,7 @@ export async function fetchPluginCatalog(params: {
 
 export async function fetchPackageDetail(
   name: string,
-  view?: "template-detail" | "template-inventory",
+  view?: "template-detail" | "template-inventory" | "stored-package",
   viewerMode: PackageApiViewerMode = "request",
 ): Promise<PackageDetailResponse> {
   const url = await packageApiUrl(`${ApiRoutes.packages}/${encodeURIComponent(name)}`);

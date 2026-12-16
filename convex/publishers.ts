@@ -678,6 +678,8 @@ function toPublisherPackageCatalogItem(
   return {
     _id: pkg._id,
     kind: isTemplate ? "template" : "plugin",
+    // The href alone cannot distinguish a legacy bare package from @owner/name.
+    ...(isTemplate ? {} : { slug: pkg.name }),
     displayName: pkg.displayName,
     summary: pkg.summary ?? null,
     topics: pkg.topics,

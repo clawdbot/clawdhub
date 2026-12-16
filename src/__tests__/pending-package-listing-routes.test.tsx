@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   pending: vi.fn(),
   detail: vi.fn(),
   shortcut: vi.fn(),
+  publisherRoute: vi.fn(),
   skillShortcut: vi.fn(),
   skillDetail: vi.fn(),
   file: vi.fn(),
@@ -63,6 +64,7 @@ vi.mock("convex/react", async (importOriginal) => {
 vi.mock("../lib/publicPluginBrowse", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/publicPluginBrowse")>()),
   fetchOfficialShortlinkTarget: mocks.shortcut,
+  fetchPublisherPluginRoute: mocks.publisherRoute,
   fetchOfficialSkillShortcut: mocks.skillShortcut,
 }));
 vi.mock("../lib/skillPage", () => ({ fetchSkillPageData: mocks.skillDetail }));
@@ -129,6 +131,7 @@ beforeEach(() => {
   );
   Object.assign(mocks.auth, { isLoading: false, isAuthenticated: true });
   mocks.detail.mockResolvedValue({ package: null, owner: null });
+  mocks.publisherRoute.mockResolvedValue(null);
   mocks.file.mockResolvedValue(null);
   mocks.version.mockResolvedValue(null);
   mocks.pending.mockReturnValue(pending);
@@ -185,6 +188,149 @@ it.each([
   expect(response.headers.get("location")).toBe(expected);
   expect(mocks.shortcut).toHaveBeenCalledTimes(path.includes("acme") ? 0 : 1);
   expect(mocks.detail).not.toHaveBeenCalled();
+});
+
+const communityRoute = {
+  name: "@maker/brief-plugin",
+  ownerHandle: "maker",
+  routeId: "brief",
+  officialId: null,
+};
+function mockPublisherPlugin(name = communityRoute.name) {
+  mocks.detail.mockResolvedValue({
+    package: {
+      name,
+      runtimeId: "brief",
+      family: "code-plugin",
+      channel: "community",
+      latestVersion: "1.0.0",
+      displayName: "Public Brief",
+      tags: {},
+      createdAt: 1,
+      updatedAt: 2,
+    },
+    owner: { handle: "maker" },
+  });
+}
+
+it.each([
+  [communityRoute, "/maker/plugins/brief"],
+  [{ ...communityRoute, routeId: null, officialId: "brief" }, "/plugins/brief"],
+] as const)(
+  "permanently redirects an old package link to its verified route %o",
+  async (target, path) => {
+    mocks.publisherRoute.mockResolvedValue(target);
+    const response = await requestListing(
+      "plugin",
+      "/maker/plugins/brief-plugin?version=1.0.0%2Bbuild&ref=docs",
+    );
+    expect(response.status).toBe(301);
+    expect(response.headers.get("location")).toBe(path + "?version=1.0.0%2Bbuild&ref=docs");
+    expect(mocks.detail).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["@maker/brief-plugin", "brief-plugin"])(
+  "serves an ID via the exact package %s, not the ID as a package",
+  async (name) => {
+    mocks.publisherRoute.mockResolvedValue({ ...communityRoute, name });
+    mockPublisherPlugin(name);
+    const response = await requestListing("plugin", "/maker/plugins/brief");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("location")).toBeNull();
+    if (name.startsWith("@")) expect(mocks.detail).toHaveBeenCalledWith(name);
+    else expect(mocks.detail).toHaveBeenCalledWith(name, "stored-package");
+    expect(mocks.version).toHaveBeenCalledWith(name, "1.0.0");
+    expect(await response.text()).toContain("Public Brief");
+  },
+);
+
+it("rejects a different distribution if the selected owner mapping changed", async () => {
+  mocks.publisherRoute.mockResolvedValue(communityRoute);
+  mockPublisherPlugin("@other/brief");
+  expect((await requestListing("plugin", "/maker/plugins/brief")).status).toBe(404);
+});
+
+it("keeps an ambiguous ID on its package URL", async () => {
+  mocks.publisherRoute.mockResolvedValue({ ...communityRoute, routeId: null });
+  mockPublisherPlugin();
+  const response = await requestListing("plugin", "/maker/plugins/brief-plugin");
+  expect(response.status).toBe(200);
+  expect(response.headers.get("location")).toBeNull();
+});
+
+it("uses the exact stored distribution even when an ambiguous bare ID has no shortcut", async () => {
+  mocks.publisherRoute.mockResolvedValue({
+    ...communityRoute,
+    name: "brief-plugin",
+    routeId: null,
+  });
+  mockPublisherPlugin("brief-plugin");
+  const response = await requestListing("plugin", "/maker/plugins/brief-plugin");
+  expect(response.status).toBe(200);
+  expect(response.headers.get("location")).toBeNull();
+  expect(mocks.detail.mock.calls).toEqual([["brief-plugin", "stored-package"]]);
+  expect(mocks.version).toHaveBeenCalledWith("brief-plugin", "1.0.0");
+});
+
+it("takes an ID audit to the original distribution without losing its version", async () => {
+  mocks.publisherRoute.mockResolvedValue(communityRoute);
+  const response = await requestListing(
+    "plugin",
+    "/maker/plugins/brief/security-audit?version=1.0.0%2Bpre&ref=docs",
+  );
+  expect(response.status).toBe(307);
+  expect(response.headers.get("location")).toBe(
+    "/maker/plugins/brief-plugin/security-audit?version=1.0.0%2Bpre&ref=docs",
+  );
+});
+
+it("checks pending updates by package slug after a publisher ID redirect", async () => {
+  mocks.publisherRoute.mockResolvedValue(communityRoute);
+  mockPublisherPlugin();
+  mocks.pending.mockReturnValue({ ...pending, name: communityRoute.name });
+  render(<RouterProvider router={await listingRouter("plugin")} />);
+  expect(await screen.findByText("Version 1.2.0 is under review")).toBeTruthy();
+  expect(mocks.pending).toHaveBeenCalledWith({
+    owner: "maker",
+    slug: "brief-plugin",
+    routeKind: "plugin",
+  });
+});
+
+it("keeps the client-only published update notice after an official redirect", async () => {
+  mocks.shortcut.mockResolvedValue({
+    kind: "plugin",
+    name: communityRoute.name,
+    ownerHandle: "maker",
+  });
+  mocks.detail.mockResolvedValue({
+    package: {
+      name: communityRoute.name,
+      family: "code-plugin",
+      runtimeId: "brief",
+      isOfficial: true,
+      channel: "official",
+      latestVersion: "1.0.0",
+      displayName: "Public Brief",
+      tags: {},
+      createdAt: 1,
+      updatedAt: 2,
+    },
+    owner: { handle: "maker" },
+  });
+  mocks.pending.mockReturnValue({ ...pending, name: communityRoute.name });
+  const router = makeRouter("plugin");
+  router.history.replace("/plugins/brief");
+  await router.load();
+  render(<RouterProvider router={router} />);
+  expect(await screen.findByText("Version 1.2.0 is under review")).toBeTruthy();
+  expect(mocks.pending).toHaveBeenCalledWith({
+    owner: "maker",
+    slug: "brief-plugin",
+    routeKind: "plugin",
+  });
+  expect(screen.queryByText(pending.summary)).toBeNull();
 });
 
 it("renders the selected official plugin in place and reads releases by stored name", async () => {

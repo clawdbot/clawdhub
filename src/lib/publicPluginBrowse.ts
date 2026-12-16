@@ -13,6 +13,34 @@ function createAnonymousBrowseClient(signal?: AbortSignal) {
   });
 }
 
+export async function fetchPublisherPluginRoute(
+  ownerHandle: string,
+  slug: string,
+  signal?: AbortSignal,
+) {
+  const client = createAnonymousBrowseClient(signal);
+  try {
+    return await client.query(api.publicPluginDiscovery.resolvePublisherPluginRoute, {
+      ownerHandle,
+      slug,
+    });
+  } catch (error) {
+    signal?.throwIfAborted();
+    // A frontend preview or rolling deploy may be ahead of Convex. Production
+    // masks missing functions with a request ID. Fall back to the original
+    // package loader; never infer an ID redirect from an unsuccessful read.
+    if (
+      error instanceof Error &&
+      (error.message.includes(
+        "Could not find public function for 'publicPluginDiscovery:resolvePublisherPluginRoute'",
+      ) ||
+        /^\[Request ID: [0-9a-f]+\] Server Error$/.test(error.message.trim()))
+    )
+      return null;
+    throw error;
+  }
+}
+
 export async function fetchOfficialShortlinkTarget(
   slug: string,
   signal?: AbortSignal,

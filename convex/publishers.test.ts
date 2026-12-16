@@ -4215,6 +4215,7 @@ describe("publishers membership controls", () => {
     // Public plugins mirror the manifest icon used on browse cards.
     expect(byName["Example Plugin"]).toMatchObject({
       kind: "plugin",
+      slug: "@openclaw/example-plugin",
       icon: "https://cdn.simpleicons.org/github/111111",
     });
     // Blocked plugin icon URLs also stay out of public publisher profiles.
