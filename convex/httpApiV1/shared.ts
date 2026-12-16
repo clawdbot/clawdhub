@@ -104,6 +104,29 @@ export type AmbiguousSkillSlugChoice = {
   url: string;
 };
 
+export function buildAmbiguousSkillChoices(
+  origin: string,
+  matches: Array<{ slug: string; ownerHandle?: string | null }> | undefined,
+): AmbiguousSkillSlugChoice[] {
+  return (matches ?? []).flatMap((match) => {
+    const ownerHandle = match.ownerHandle?.trim().replace(/^@+/, "");
+    if (!ownerHandle) return [];
+    const slug = match.slug.trim().toLowerCase();
+    if (!slug) return [];
+    return [
+      {
+        ownerHandle,
+        slug,
+        ref: `@${ownerHandle}/${slug}`,
+        url: new URL(
+          `/${encodeURIComponent(ownerHandle)}/skills/${encodeURIComponent(slug)}`,
+          origin,
+        ).toString(),
+      },
+    ];
+  });
+}
+
 export function ambiguousSkillSlugMessage(slug: string, examplePath?: string) {
   if (!examplePath) {
     return `Found multiple skills with the slug "${slug}"; specify which one you want to install:`;

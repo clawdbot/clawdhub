@@ -1,6 +1,7 @@
 /* @vitest-environment node */
 
 import { describe, expect, it } from "vitest";
+import { buildPluginMeta } from "./og";
 import {
   buildLegacyPluginRedirectHref,
   buildPluginDetailHref,
@@ -11,6 +12,38 @@ import {
 } from "./pluginRoutes";
 
 describe("plugin routes", () => {
+  it("only uses a confirmed public ID for detail links", () => {
+    expect(buildPluginDetailHref("@acme/foo-plugin", { ownerHandle: "acme", routeId: "foo" })).toBe(
+      "/acme/plugins/foo",
+    );
+    expect(
+      buildPluginDetailHref("@acme/foo-plugin", { ownerHandle: "acme", officialId: "foo" }),
+    ).toBe("/plugins/foo");
+    expect(buildPluginDetailHref("@acme/foo-plugin", { ownerHandle: "acme", routeId: null })).toBe(
+      "/acme/plugins/foo-plugin",
+    );
+    expect(
+      buildPluginSecurityAuditHref("@acme/foo-plugin", { ownerHandle: "acme", officialId: "foo" }),
+    ).toBe("/acme/plugins/foo-plugin/security-audit");
+    expect(
+      buildLegacyPluginRedirectHref(
+        "/acme/plugins/foo",
+        { pathname: "/acme/plugins/foo-plugin", searchStr: "?ref=external", hash: "readme" },
+        3,
+      ),
+    ).toBe("/acme/plugins/foo?ref=external#readme");
+  });
+
+  it.each([
+    [{ officialId: "demo" }, "/plugins/demo"],
+    [{ routeId: "demo" }, "/acme/plugins/demo"],
+    [{}, "/acme/plugins/demo-plugin"],
+  ] as const)("keeps canonical and social links aligned with the ID decision %o", (ids, path) => {
+    const meta = buildPluginMeta({ name: "@acme/demo-plugin", owner: "acme", ...ids });
+    expect(new URL(meta.url).pathname).toBe(path);
+    expect(new URL(meta.image).searchParams.get("name")).toBe("@acme/demo-plugin");
+  });
+
   it("keeps scoped package routes readable", () => {
     expect(buildPluginDetailHref("@openclaw/codex")).toBe("/openclaw/plugins/codex");
     expect(buildPluginSecurityAuditHref("@openclaw/codex")).toBe(

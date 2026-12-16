@@ -44,6 +44,7 @@ import "./-plugin-catalog-detail.css";
 import { MarketplaceIcon } from "../../components/MarketplaceIcon";
 import { OfficialBadge } from "../../components/OfficialBadge";
 import { buildOpenClawInstallHref, OpenClawInstall } from "../../components/OpenClawInstall";
+import { PendingPackageListing } from "../../components/PendingPackageListing";
 import { PluginCatalogOverview } from "../../components/PluginCatalogOverview";
 import { PluginCatalogRail } from "../../components/PluginCatalogRail";
 import {
@@ -87,7 +88,10 @@ import {
   type PackageVersionDetail,
 } from "../../lib/packageApi";
 import { familyLabel } from "../../lib/packageLabels";
-import { packageNameFromPublisherPluginRoute } from "../../lib/pluginRoutes";
+import {
+  displayPluginPackageName,
+  packageNameFromPublisherPluginRoute,
+} from "../../lib/pluginRoutes";
 import { formatValidationFindingMessage } from "../../lib/pluginValidationFormat";
 import { presentationTitle } from "../../lib/presentationTitle";
 import { buildReadmeAssetBaseUrl } from "../../lib/readmeAssetBaseUrl";
@@ -131,6 +135,8 @@ type PluginInspectorValidationSummary = {
 };
 
 export type PluginDetailLoaderData = {
+  routeId?: string | null;
+  officialId?: string | null;
   detail: PackageDetailResponse;
   version: PackageVersionDetail | null;
   versions: Awaited<ReturnType<typeof fetchPackageVersions>> | null | undefined;
@@ -185,6 +191,7 @@ export async function loadPluginDetail(
   requestedName: string,
   candidateNames = getOpenClawPackageCandidateNames(requestedName),
   acceptDetail?: (detail: PackageDetailResponse) => boolean,
+  view?: "stored-package",
 ): Promise<PluginDetailLoaderData> {
   let resolvedName = requestedName;
   let detail: PackageDetailResponse = { package: null, owner: null };
@@ -192,7 +199,9 @@ export async function loadPluginDetail(
   for (const candidateName of candidateNames) {
     let candidateDetail: PackageDetailResponse;
     try {
-      candidateDetail = await fetchPackageDetail(candidateName);
+      candidateDetail = view
+        ? await fetchPackageDetail(candidateName, view)
+        : await fetchPackageDetail(candidateName);
     } catch (error) {
       if (isRateLimitedPackageApiError(error)) {
         return {
@@ -269,6 +278,8 @@ export async function loadPluginDetail(
 
 export function pluginDetailHead(name: string, loaderData?: PluginDetailLoaderData) {
   const meta = buildPluginMeta({
+    routeId: loaderData?.routeId,
+    officialId: loaderData?.officialId,
     name: loaderData?.detail.package?.name ?? name,
     displayName: loaderData?.detail.package?.displayName,
     summary: loaderData?.detail.package?.summary,
@@ -280,11 +291,11 @@ export function pluginDetailHead(name: string, loaderData?: PluginDetailLoaderDa
 
 export const Route = createFileRoute("/plugins/$name")({
   beforeLoad: resolveLegacyPluginShortcut,
-  loader: ({ params, context }) => {
+  loader: async ({ params, context }) => {
     const target = context.officialPlugin;
     // A bare metadata lookup names a runtime ID, which can differ from the stored name.
     const lookup = target.name.startsWith("@") ? target.name : params.name;
-    return loadPluginDetail(lookup, [lookup], ({ package: pkg, owner }) =>
+    const data = await loadPluginDetail(lookup, [lookup], ({ package: pkg, owner }) =>
       Boolean(
         pkg &&
         (pkg.family === "code-plugin" || pkg.family === "bundle-plugin") &&
@@ -297,6 +308,7 @@ export const Route = createFileRoute("/plugins/$name")({
         pkg.barePluginIdAvailable !== false,
       ),
     );
+    return { ...data, officialId: data.detail.package?.runtimeId };
   },
   head: ({ loaderData }) =>
     loaderData?.detail.package ? pluginDetailHead(loaderData.detail.package.name, loaderData) : {},
@@ -307,8 +319,21 @@ export const Route = createFileRoute("/plugins/$name")({
 function OfficialPluginDetailRoute() {
   const { name } = Route.useParams();
   const loaderData = Route.useLoaderData();
+  const pkg = loaderData.detail.package;
+  const owner = loaderData.detail.owner?.handle;
   return (
-    <PluginDetailPage name={loaderData.detail.package?.name ?? name} loaderData={loaderData} />
+    <PluginDetailPage
+      name={pkg?.name ?? name}
+      loaderData={loaderData}
+      pendingNotice={
+        pkg && owner ? (
+          <PendingPackageListing
+            target={{ owner, slug: displayPluginPackageName(pkg.name), routeKind: "plugin" }}
+            publishedName={pkg.name}
+          />
+        ) : null
+      }
+    />
   );
 }
 

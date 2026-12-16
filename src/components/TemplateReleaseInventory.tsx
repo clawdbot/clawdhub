@@ -16,11 +16,12 @@ import { useContext, useEffect, useId, useRef, useState, type ReactNode } from "
 import { api } from "../../convex/_generated/api";
 import { sha256Hex } from "../../convex/lib/hash";
 import { type fetchPackageFile, fetchTemplateScript } from "../lib/packageApi";
-import { buildPluginDetailHref, parseScopedPackageName } from "../lib/pluginRoutes";
+import { parseScopedPackageName } from "../lib/pluginRoutes";
 import { publicApiUrl } from "../lib/publicApiUrl";
 import type { TemplateWorkspaceContents } from "../lib/templateDetail";
 import type { TemplateDisplayInventory } from "../lib/templateDisplayInventory";
 import { TemplateFileReader } from "../lib/templateFileReader";
+import { usePluginRouteLinks } from "../lib/usePluginRouteLinks";
 import { CatalogPreviewContent } from "./CatalogPreviewContent";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { stripFrontmatter } from "./skillDetailUtils";
@@ -225,13 +226,14 @@ function UnscopedPluginDependencyLink({ name }: { name: string }) {
     return (
       <p>{result === undefined ? "Loading plugin listing…" : "Plugin listing unavailable."}</p>
     );
-  return <PluginListingLink href={buildPluginDetailHref(name, { ownerHandle })} />;
+  return <PluginListingLink name={name} ownerHandle={ownerHandle} />;
 }
 
-function PluginListingLink({ href }: { href: string }) {
+function PluginListingLink(item: { name: string; ownerHandle?: string }) {
+  const getPluginHref = usePluginRouteLinks([item]);
   return (
     <p>
-      <a href={href}>View plugin on ClawHub</a>
+      <a href={getPluginHref(item)}>View plugin on ClawHub</a>
     </p>
   );
 }
@@ -375,7 +377,7 @@ export function TemplateReleaseInventory({
               {kind === "plugin" ? "Plugin" : "Skill"} · {entry.version}
               {kind === "plugin" &&
                 (parseScopedPackageName(entry.ref) ? (
-                  <PluginListingLink href={buildPluginDetailHref(entry.ref)} />
+                  <PluginListingLink name={entry.ref} />
                 ) : (
                   <UnscopedPluginDependencyLink name={entry.ref} />
                 ))}

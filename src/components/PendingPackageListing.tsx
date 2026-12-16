@@ -29,7 +29,11 @@ export function isPublisherListingPath(pathname: string) {
 export function PendingPackageListing(props: Props) {
   // Fuzzy route matches and nested audit URLs are never private listing previews.
   const isListing = useRouterState({
-    select: (state) => isPublisherListingPath(state.location.pathname),
+    select: (state) =>
+      isPublisherListingPath(state.location.pathname) ||
+      ("publishedName" in props &&
+        props.target.routeKind === "plugin" &&
+        /^\/plugins\/[^/]+\/?$/.test(state.location.pathname)),
   });
   if (!isListing) return "notFound" in props ? props.notFound : null;
   // The server can only confirm the public 404. Without JS that is the final state;
@@ -64,8 +68,9 @@ function ViewerPendingListing(props: Props) {
     void router
       .invalidate({
         filter: (match) =>
-          match.routeId ===
-          (routeKind === "plugin" ? "/$owner/plugins/$slug" : "/$owner/templates/$slug"),
+          routeKind === "plugin"
+            ? match.routeId === "/$owner/plugins/$slug" || match.routeId === "/plugins/$name"
+            : match.routeId === "/$owner/templates/$slug",
       })
       .then(
         () => setSawPending(false),

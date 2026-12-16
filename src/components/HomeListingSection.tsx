@@ -29,9 +29,9 @@ import {
 import { consumeManualCatalogSearch, type ManualCatalogSearch } from "../lib/manualCatalogSearch";
 import { formatCompactStat } from "../lib/numberFormat";
 import { fetchPluginCatalog, type PackageListItem } from "../lib/packageApi";
-import { buildPluginDetailHref } from "../lib/pluginRoutes";
 import { presentationTitle } from "../lib/presentationTitle";
 import { PUBLIC_CATALOG_NAME_PREVIEW_LENGTH, truncateText } from "../lib/truncateText";
+import { usePluginRouteLinks } from "../lib/usePluginRouteLinks";
 import {
   BrowseControlsDivider,
   BrowseCategorySelect,
@@ -153,7 +153,8 @@ function HomeListingPluginRow({
   showFeaturedPublisherArt: boolean;
 }) {
   const name = presentationTitle(plugin.displayName, plugin.name);
-  const pluginHref = buildPluginDetailHref(plugin.name, { ownerHandle: plugin.ownerHandle });
+  const getPluginHref = usePluginRouteLinks([plugin]);
+  const pluginHref = getPluginHref(plugin);
   const trendingDownloads = plugin.trending24h?.downloads;
   const downloadLabel = trendingDownloads == null ? "Downloads" : "24-hour downloads";
   const publisherFallback =

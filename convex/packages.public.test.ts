@@ -1699,20 +1699,33 @@ function makeDigestCtx(options: {
                   ) {
                     indexFilters.push({ indexName, filters });
                     const indexedQuery = withIndex(table, indexName);
+                    type Predicate = (q: {
+                      field(name: string): unknown;
+                      eq: typeof Object.is;
+                    }) => boolean;
+                    const first = (predicate?: Predicate) =>
+                      vi.fn(
+                        async () =>
+                          (rowsByTable.get(table) ?? []).find(
+                            (row) =>
+                              (!predicate ||
+                                predicate({
+                                  field: (name) => readTestField(row, name),
+                                  eq: Object.is,
+                                })) &&
+                              filters.every(
+                                ({ field, value }) => readTestField(row, field) === value,
+                              ) &&
+                              rangeFilters.every(({ field, value }) => {
+                                const current = readTestField(row, field);
+                                return typeof current === "number" && current < value;
+                              }),
+                          ) ?? null,
+                      );
                     return {
                       ...indexedQuery,
-                      first: vi.fn().mockResolvedValue(
-                        (rowsByTable.get(table) ?? []).find(
-                          (row) =>
-                            filters.every(
-                              ({ field, value }) => readTestField(row, field) === value,
-                            ) &&
-                            rangeFilters.every(({ field, value }) => {
-                              const current = readTestField(row, field);
-                              return typeof current === "number" && current < value;
-                            }),
-                        ) ?? null,
-                      ),
+                      first: first(),
+                      filter: (predicate: Predicate) => ({ first: first(predicate) }),
                     };
                   }
                   if (indexName !== "by_name" && indexName !== "by_runtime_id") {

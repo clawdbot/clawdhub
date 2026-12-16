@@ -20,6 +20,8 @@ type SkillMeta = {
 };
 
 type PluginMetaSource = {
+  routeId?: string | null;
+  officialId?: string | null;
   name: string;
   displayName?: string | null;
   summary?: string | null;
@@ -92,7 +94,7 @@ export function buildPluginMeta(source: PluginMetaSource): BasicMeta {
   const latestVersion = clean(source.latestVersion);
   const title = `${displayName} — ClawHub Plugins`;
   const description = summary || (owner ? `Plugin by @${owner} on ClawHub.` : SITE_DESCRIPTION);
-  const url = `${siteUrl}${buildPluginDetailHref(source.name, { ownerHandle: owner })}`;
+  const url = `${siteUrl}${buildPluginDetailHref(source.name, { ownerHandle: owner, routeId: source.routeId, officialId: source.officialId })}`;
   const imageParams = new URLSearchParams();
   imageParams.set("v", OG_PLUGIN_IMAGE_LAYOUT_VERSION);
   imageParams.set("name", source.name);

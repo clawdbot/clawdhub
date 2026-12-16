@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchOfficialShortlinkTarget, fetchOfficialSkillShortcut } from "./publicPluginBrowse";
+import {
+  fetchPublisherPluginRoute,
+  fetchOfficialShortlinkTarget,
+  fetchOfficialSkillShortcut,
+} from "./publicPluginBrowse";
 
 const { query, consistentQuery } = vi.hoisted(() => ({ query: vi.fn(), consistentQuery: vi.fn() }));
 vi.mock("convex/browser", () => ({
@@ -94,5 +98,31 @@ describe("official shortlink rollout compatibility", () => {
       .mockResolvedValueOnce({ target: null, nextCursor: "next" })
       .mockRejectedValueOnce(missing);
     await expect(fetchOfficialShortlinkTarget("meta")).rejects.toThrow(missing.message);
+  });
+});
+
+describe("publisher URL rollout compatibility", () => {
+  beforeEach(() => query.mockReset());
+  it.each([
+    "[Request ID: 0123456789abcdef] Server Error",
+    "Could not find public function for 'publicPluginDiscovery:resolvePublisherPluginRoute'.",
+  ])("retains package lookup without an ID redirect on a previous backend: %s", async (message) => {
+    query.mockRejectedValueOnce(new Error(message));
+    await expect(fetchPublisherPluginRoute("openclaw", "codex")).resolves.toBeNull();
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+  it("does not swallow an aborted navigation", async () => {
+    const controller = new AbortController();
+    query.mockImplementationOnce(async () => {
+      controller.abort();
+      throw new Error("[Request ID: 0123456789abcdef] Server Error");
+    });
+    await expect(
+      fetchPublisherPluginRoute("maker", "demo", controller.signal),
+    ).rejects.toMatchObject({ name: "AbortError" });
+  });
+  it("propagates other errors", async () => {
+    query.mockRejectedValueOnce(new Error("network unavailable"));
+    await expect(fetchPublisherPluginRoute("maker", "demo")).rejects.toThrow("network unavailable");
   });
 });

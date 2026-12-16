@@ -3,10 +3,21 @@
 import { describe, expect, it, vi } from "vitest";
 import { indexedUnique } from "../../src/__tests__/helpers/convexQuery";
 import { createPackageSeedDefaults } from "../../src/__tests__/helpers/packageSeed";
+import { digestMatchesFilters } from "./packageCatalogRead";
 import { deletePackageSearchDigests, upsertPackageSearchDigest } from "./packageSearchDigest";
 import { extractPackageDigestFields } from "./packageSearchDigestProjection";
 
 describe("packageSearchDigest", () => {
+  it("excludes consolidated package rows used by metric-sorted browse pages", () => {
+    const digest = extractPackageDigestFields({
+      ...createPackageSeedDefaults(),
+      _id: "packages:old-name",
+      consolidatedInto: "packages:canonical-name",
+      latestVersionSummary: { version: "1.0.0" },
+    } as never);
+    expect(digestMatchesFilters(digest, {})).toBe(false);
+  });
+
   it.each([
     { categories: ["travel", "personal"], expected: ["travel", "personal"] },
     { categories: ["research"], expected: ["research"] },

@@ -19,6 +19,10 @@ Search ranking should first separate matching results into curated (Official or 
 
 Numeric scores, popularity, and recency may order results inside those broad tiers. Curated status may place a weaker-evidence match before a stronger community match, but it must never make an otherwise unrelated item eligible.
 
+## Creator search
+
+For nonempty queries, put matching official users and organizations ahead of community creators, then paginate. The header suggestions and full search results share this order. Preserve the directory’s downloads, stars, published count, and display name ordering within each group and for unfiltered browsing. Official status does not bypass visibility or text matching.
+
 ## Canonical mixed skill search
 
 `search.searchSkills` is the one ordered search contract for native ClawHub skills and publicly activated skills.sh mirror rows. It is separate from browse recommendation and Trending.

@@ -6,7 +6,7 @@ import { getPersonalPublisherForUser } from "./publishers";
 
 type PluginClaim = Pick<
   Doc<"packages">,
-  "family" | "channel" | "isOfficial" | "runtimeId" | "ownerPublisherId"
+  "family" | "channel" | "isOfficial" | "runtimeId" | "ownerPublisherId" | "consolidatedInto"
 > & {
   _id?: Id<"packages">;
 };
@@ -37,6 +37,14 @@ export async function findConflictingOfficialPlugin(
   for await (const other of candidates) {
     if (
       other._id !== claim._id &&
+      !(
+        claim.consolidatedInto === other._id && other.ownerPublisherId === claim.ownerPublisherId
+      ) &&
+      !(
+        claim._id &&
+        other.consolidatedInto === claim._id &&
+        other.ownerPublisherId === claim.ownerPublisherId
+      ) &&
       other.softDeletedAt === undefined &&
       isPublicPluginClaim(other) &&
       (await hasOfficialPluginClaim(ctx, other, cache))
@@ -125,7 +133,11 @@ export async function assertPackageRuntimeIdAvailable(
   }
   for (const claim of claims) {
     for await (const candidate of claim) {
-      if (candidate._id === identity._id) continue;
+      if (
+        candidate._id === identity._id ||
+        (identity._id && candidate.consolidatedInto === identity._id)
+      )
+        continue;
       throw new ConvexError(
         `Plugin id "${identity.runtimeId}" is already claimed by another package in this publisher namespace`,
       );

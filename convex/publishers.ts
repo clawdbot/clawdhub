@@ -57,7 +57,7 @@ import {
   PUBLISHER_HANDLE_REQUIREMENTS_MESSAGE,
   normalizePublisherHandle,
 } from "./lib/publishers";
-import { publisherHasBaseStats } from "./lib/publisherStats";
+import { getPackagePublisherContribution, publisherHasBaseStats } from "./lib/publisherStats";
 import {
   getLatestActiveReservedHandle,
   isHandleReservedForAnotherUser,
@@ -72,8 +72,8 @@ const MAX_PUBLIC_PUBLISHER_LIST_LIMIT = 500;
 const LEGACY_PUBLISHER_DOWNLOAD_FALLBACK_LIMIT = MAX_PUBLIC_PUBLISHER_LIST_LIMIT;
 const MAX_PUBLISHER_HANDLE_PREFIX_CANDIDATES = 100;
 const PUBLISHER_LIST_PREVIEW_LIMIT = 3;
-// Directory cards show a few public packages. Read past private rows so a
-// high-download private package cannot take those slots.
+// Directory cards show a few public packages. Read past private and consolidated
+// rows so they do not take the preview slots.
 const PUBLISHER_LIST_PREVIEW_SCAN_LIMIT = 50;
 const GITHUB_AUTH_ACCOUNT_RECOVERY_MATCH_LIMIT = 10;
 const PERSONAL_PUBLISHER_RECOVERY_OWNER_MIGRATION_LIMIT = 100;
@@ -193,13 +193,11 @@ async function publicPublishedSkills(ctx: Pick<QueryCtx, "db">, skills: Doc<"ski
   return rows.filter((row) => row !== null);
 }
 
-function isPublicPublisherCatalogPackage(
-  pkg: Pick<Doc<"packages">, "channel" | "latestReleaseId" | "latestVersionSummary" | "stats">,
-) {
-  return pkg.channel !== "private" && !hasNoPublishedPackageVersions(pkg);
+function isPublicPublisherCatalogPackage(pkg: Doc<"packages">) {
+  return !pkg.consolidatedInto && pkg.channel !== "private" && !hasNoPublishedPackageVersions(pkg);
 }
 
-function withoutPrivatePackages(rows: PublisherPublishedRows): PublisherPublishedRows {
+function withPublicCatalogPackages(rows: PublisherPublishedRows): PublisherPublishedRows {
   return {
     skills: rows.skills,
     packages: rows.packages.filter(isPublicPublisherCatalogPackage),
@@ -441,7 +439,10 @@ async function getPublisherPublishedPreviewRows(
   };
 }
 
-function getIndexedPublisherStatsFromRows(rows: PublisherPublishedRows): PublisherListStats {
+function getIndexedPublisherStatsFromRows(
+  rows: PublisherPublishedRows,
+  { excludePrivatePackages = false } = {},
+): PublisherListStats {
   const stats = emptyPublisherListStats();
 
   for (const skill of rows.skills) {
@@ -452,10 +453,12 @@ function getIndexedPublisherStatsFromRows(rows: PublisherPublishedRows): Publish
   }
 
   for (const pkg of rows.packages) {
-    stats.packages += 1;
-    stats.installs += pkg.stats.installs;
-    stats.downloads += pkg.stats.downloads;
-    stats.stars += pkg.stats.stars;
+    if (excludePrivatePackages && pkg.channel === "private") continue;
+    const contribution = getPackagePublisherContribution(pkg);
+    stats.packages += contribution.publishedPackages;
+    stats.installs += contribution.totalInstalls;
+    stats.downloads += contribution.totalDownloads;
+    stats.stars += contribution.totalStars;
   }
 
   return stats;
@@ -675,6 +678,8 @@ function toPublisherPackageCatalogItem(
   return {
     _id: pkg._id,
     kind: isTemplate ? "template" : "plugin",
+    // The href alone cannot distinguish a legacy bare package from @owner/name.
+    ...(isTemplate ? {} : { slug: pkg.name }),
     displayName: pkg.displayName,
     summary: pkg.summary ?? null,
     topics: pkg.topics,
@@ -772,10 +777,10 @@ async function toPublisherListItem(
     return publishedRows;
   };
   const getPreviewRows = async () =>
-    // Full rows stay unfiltered for owner inventory and computed counts.
-    // Public previews must not reuse private names from that cache.
+    // Owner inventory and usage totals use the full rows. Public previews
+    // must not reuse private or consolidated names from that cache.
     publishedRows
-      ? withoutPrivatePackages(publishedRows)
+      ? withPublicCatalogPackages(publishedRows)
       : await getPublisherPublishedPreviewRows(ctx, publisher._id);
   const stats =
     !options.forceComputedStats && publisherHasBaseStats(publisher)
@@ -2434,10 +2439,10 @@ async function toPublisherDeletionInventory(
   const rows = await getPublisherPublishedRows(ctx, publisher._id, {
     includeUnpublishedPackages: true,
   });
-  const stats = getIndexedPublisherStatsFromRows(rows);
   return {
     handle: publisher.handle,
-    stats: { skills: stats.skills, packages: stats.packages },
+    // Deletion affects every owned row, including staged and consolidated packages.
+    stats: { skills: rows.skills.length, packages: rows.packages.length },
     publishedItems: getPublisherPublishedItems(rows, Number.POSITIVE_INFINITY),
   };
 }
@@ -2646,7 +2651,8 @@ export const getOgMetaByHandle = query({
     const stats = publisherHasBaseStats(visibility.publisher)
       ? getPublisherDenormalizedStats(visibility.publisher)
       : getIndexedPublisherStatsFromRows(
-          withoutPrivatePackages(await getPublisherPublishedRows(ctx, visibility.publisher._id)),
+          await getPublisherPublishedRows(ctx, visibility.publisher._id),
+          { excludePrivatePackages: true },
         );
     return {
       ...publicPublisher,
@@ -2868,7 +2874,7 @@ export const listPublishedPage = query({
       const safeOffset = Number.isFinite(offset) && offset > 0 ? Math.trunc(offset) : 0;
       const items = getPublisherCatalogItems(
         visiblePublisher,
-        withoutPrivatePackages(await getPublisherPublishedRows(ctx, visiblePublisher._id)),
+        withPublicCatalogPackages(await getPublisherPublishedRows(ctx, visiblePublisher._id)),
         publisherOfficial,
         sort,
       );
@@ -2989,11 +2995,13 @@ export const listPublishedPage = query({
         q.eq("ownerPublisherId", visiblePublisher._id).eq("softDeletedAt", undefined),
       )
       .order("desc")
-      // The family test runs inside the paginated scan, so a publisher with both
-      // kinds still gets full pages. The index range already limits the scan to
-      // this publisher's packages.
+      // Filter inside the scan so aliases and packages of the other family do
+      // not consume page slots. The index already scopes it to this publisher.
       .filter((q) =>
-        wantsTemplates ? q.eq(q.field("family"), "claw") : q.neq(q.field("family"), "claw"),
+        q.and(
+          q.eq(q.field("consolidatedInto"), undefined),
+          wantsTemplates ? q.eq(q.field("family"), "claw") : q.neq(q.field("family"), "claw"),
+        ),
       )
       .paginate({
         ...paginationOpts,
@@ -3182,13 +3190,31 @@ export const listPublicPage = query({
     const publisherSummaries = await getVisiblePublisherListSummaries(ctx, activeRows, {
       includeEmptyPublishers,
     });
-    const itemSummaries = publisherSummaries
-      .filter(
-        (summary) =>
-          (!kindFilter || summary.item.kind === kindFilter) &&
-          matchesPublisherQuery(summary.item, queryText?.toLowerCase() ?? ""),
-      )
-      .sort((a, b) => comparePublisherListItems(a.item, b.item));
+    const itemSummaries = publisherSummaries.filter(
+      (summary) =>
+        (!kindFilter || summary.item.kind === kindFilter) &&
+        matchesPublisherQuery(summary.item, queryText?.toLowerCase() ?? ""),
+    );
+    // Summaries don't carry badges. Rank before slicing, without hydrating every match.
+    const officialIds =
+      queryText && itemSummaries.length > 1
+        ? new Set(
+            (
+              await ctx.db
+                .query("officialPublishers")
+                .withIndex("by_created", (q) => q)
+                .take(MAX_OFFICIAL_PUBLISHER_COUNT)
+            ).map((row) => row.publisherId),
+          )
+        : null;
+    itemSummaries.sort((a, b) => {
+      if (officialIds) {
+        const priority =
+          Number(officialIds.has(b.publisher._id)) - Number(officialIds.has(a.publisher._id));
+        if (priority) return priority;
+      }
+      return comparePublisherListItems(a.item, b.item);
+    });
     const globalPublisherSummaries = kindFilter
       ? officialRows
         ? await getVisiblePublisherListSummaries(ctx, officialRows)

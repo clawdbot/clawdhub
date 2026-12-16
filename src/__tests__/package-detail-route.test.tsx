@@ -94,6 +94,9 @@ vi.mock("@tanstack/react-router", () => ({
   ),
 }));
 
+// Pending notices have their own authenticated route tests; this suite renders
+// the public detail component without a Convex provider.
+vi.mock("../components/PendingPackageListing", () => ({ PendingPackageListing: () => null }));
 vi.mock("convex/react", () => ({
   ConvexReactClient: class {
     query = convexQueryMock;
@@ -765,10 +768,9 @@ describe("plugin detail route", () => {
     );
     const art = container.querySelector(".catalog-detail__icon")!;
     expect(art.querySelector("img")?.getAttribute("src")).toBe(icon);
-    expect(art.querySelector(".marketplace-icon-publisher-mark")).toBeNull();
     fireEvent.error(art.querySelector("img")!);
     expect(art.querySelector("img")?.getAttribute("src")).toBe(logo);
-    expect(art.querySelector(".marketplace-icon-publisher-mark")).toBeTruthy();
+    expect(art.querySelector(".marketplace-icon img:only-child")).toBeTruthy();
     fireEvent.error(art.querySelector("img")!);
     expect(art.querySelector(".lucide-plug")).toBeTruthy();
     rerender(

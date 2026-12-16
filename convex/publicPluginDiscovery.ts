@@ -1,17 +1,44 @@
 import { isPluginCategorySlug } from "clawhub-schema/pluginCategories";
 import { paginationOptsValidator } from "convex/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { internalQuery, query } from "./_generated/server";
 import { resolveOfficialPluginId } from "./lib/officialPluginId";
 import { packageListScanStatusValidator } from "./lib/packageCatalogRead";
 import { tryNormalizePackageName } from "./lib/packageReadName";
 import { listCuratedPluginCategoryPage } from "./lib/pluginDiscoveryQueries";
 import { withPublicPluginArtwork } from "./lib/publicPluginArtwork";
+import { publisherPluginRoutes } from "./lib/publisherPluginRoutes";
 import {
   isSkillShortcutCursor,
   readOfficialSkillShortcutMatches,
   resolveOfficialSkillShortcut,
 } from "./lib/skills/slugResolution";
+
+const pluginRoute = v.union(
+  v.null(),
+  v.object({
+    name: v.string(),
+    ownerHandle: v.string(),
+    routeId: v.union(v.string(), v.null()),
+    officialId: v.union(v.string(), v.null()),
+  }),
+);
+
+export const resolvePublisherPluginRoute = query({
+  args: { ownerHandle: v.string(), slug: v.string() },
+  returns: pluginRoute,
+  handler: (ctx, args) => publisherPluginRoutes(ctx).resolve(args.ownerHandle, args.slug),
+});
+
+export const pluginRouteIds = query({
+  args: { items: v.array(v.object({ name: v.string(), ownerHandle: v.string() })) },
+  returns: v.array(pluginRoute),
+  handler: (ctx, { items }) => {
+    if (items.length > 30) throw new ConvexError("At most 30 plugin routes may be requested");
+    const routes = publisherPluginRoutes(ctx);
+    return Promise.all(items.map(({ name, ownerHandle }) => routes.forListing(name, ownerHandle)));
+  },
+});
 
 export const listOfficialSkillShortcutMatches = query({
   args: {

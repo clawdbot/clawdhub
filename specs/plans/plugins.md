@@ -388,9 +388,23 @@ Plugin releases persist an optional admitted `pluginFamily` snapshot. A legacy
 release without one retains its parent-family fallback. Version-specific public,
 security, detail and scanner metadata use the snapshot for plugin parents;
 package-wide listing and admission keep the current registry family. Plugin
-snapshots cannot change Template or skill projection boundaries. A future guarded
-parent-family repair must snapshot historical releases before changing the
-parent, preserving genuine bundle history and all original artifacts.
+snapshots cannot change Template or skill projection boundaries. The internal
+`maintenance:consolidatePluginListings` operation snapshots legacy bundle releases
+before admitting native code on their parent. It requires a live organization,
+one bundle target and one to four same-owner predecessors, bounded to 32 releases
+each. A single transaction keeps the catalog, ID claims, counters and historical
+artifacts consistent; no table scan or background batch can expose partial state.
+Preview first, then submit the exact group and returned digest with `dryRun: false`.
+Repeat to verify `changed: false`. Preview `rollback: true` separately; a new native
+release prevents an automatic family reversal. No release bytes are changed.
+
+Consolidated predecessors stay addressable but leave public discovery. The target
+receives their all-time downloads once; the original rows retain reversible credit,
+daily history and install counts. Do not double-count credited downloads. A client
+asks for package metadata before specifying a version, so retain its saved package
+name. A new published native archive may satisfy a same-runtime-ID update only when
+the predecessor never reserved that version. Different IDs stay on their original
+release line; no automatic configuration or permission transfer is implied.
 
 Already-admitted scan jobs are distinct from new publication admission. Retained
 legacy bundles may contain several supported harness manifests or only a native
@@ -1067,7 +1081,14 @@ them. Bundled IDs continue to select bundled plugins first.
 The plugin detail Install card uses the official plugin runtime ID for a bare
 shortcut, and `@publisher/package` for community plugins. Keep the explicit
 version for a beta-only release. CLI copy, prompt and desktop install must target
-the same distribution. Keep canonical publisher URLs based on package names.
+the same distribution. Public detail URLs use `/plugins/{id}` for uniquely resolved
+trusted official shortcuts, and `/{publisher}/plugins/{id}` for unambiguous
+community IDs (lowercase, final segment). Preserve exact package paths first:
+an ID must never take over another distribution's link. Keep package URLs when
+claims conflict or are not safe to resolve. Redirect moved detail URLs with 301,
+preserving search and fragment; metadata and generated links use the same
+verified target. Historical audit, version, file and install operations retain the
+stored distribution identity. A URL ID is not a package rename.
 
 A live official plugin ID belongs to one package across publishers, including
 code and bundle plugins. Reject new conflicting official publications, restores,

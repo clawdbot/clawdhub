@@ -163,7 +163,7 @@ import {
   safeStoredFileResponse,
   softDeleteErrorToResponse,
   ambiguousSkillSlugResponse,
-  type AmbiguousSkillSlugChoice,
+  buildAmbiguousSkillChoices,
   formatAuthzMessage,
   formatUserFacingErrorMessage,
   text,
@@ -3341,29 +3341,6 @@ async function getSkillDetailForRequest(ctx: ActionCtx, slug: string, ownerHandl
   } | null;
 }
 
-function ambiguousSkillChoicesForPackageRequest(
-  request: Request,
-  matches: Array<{ slug: string; ownerHandle?: string | null }> | undefined,
-): AmbiguousSkillSlugChoice[] {
-  return (matches ?? []).flatMap((match) => {
-    const ownerHandle = match.ownerHandle?.trim().replace(/^@+/, "");
-    if (!ownerHandle) return [];
-    const slug = match.slug.trim().toLowerCase();
-    if (!slug) return [];
-    return [
-      {
-        ownerHandle,
-        slug,
-        ref: `@${ownerHandle}/${slug}`,
-        url: new URL(
-          `/${encodeURIComponent(ownerHandle)}/skills/${encodeURIComponent(slug)}`,
-          request.url,
-        ).toString(),
-      },
-    ];
-  });
-}
-
 type PackageExactVersionModeratedSkill = Pick<
   Doc<"skills">,
   | "_id"
@@ -3931,7 +3908,7 @@ export async function packagesGetRouterV1Handler(ctx: ActionCtx, request: Reques
         normalizedPackageName,
         `/api/v1/packages/${encodeURIComponent(normalizedPackageName)}?ownerHandle=<owner>`,
         rate.headers,
-        ambiguousSkillChoicesForPackageRequest(request, skillDetail.ambiguousMatches),
+        buildAmbiguousSkillChoices(request.url, skillDetail.ambiguousMatches),
       );
     }
     return text("Package not found", 404, rate.headers);
