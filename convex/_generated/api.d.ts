@@ -194,6 +194,7 @@ import type * as lib_pluginCategoryClassification from "../lib/pluginCategoryCla
 import type * as lib_pluginCategoryClassificationContract from "../lib/pluginCategoryClassificationContract.js";
 import type * as lib_pluginCategoryReview from "../lib/pluginCategoryReview.js";
 import type * as lib_pluginConnections from "../lib/pluginConnections.js";
+import type * as lib_pluginConsolidation from "../lib/pluginConsolidation.js";
 import type * as lib_pluginDiscovery from "../lib/pluginDiscovery.js";
 import type * as lib_pluginDiscoveryQueries from "../lib/pluginDiscoveryQueries.js";
 import type * as lib_pluginInspectorReleaseScan from "../lib/pluginInspectorReleaseScan.js";
@@ -605,6 +606,7 @@ declare const fullApi: ApiFromModules<{
   "lib/pluginCategoryClassificationContract": typeof lib_pluginCategoryClassificationContract;
   "lib/pluginCategoryReview": typeof lib_pluginCategoryReview;
   "lib/pluginConnections": typeof lib_pluginConnections;
+  "lib/pluginConsolidation": typeof lib_pluginConsolidation;
   "lib/pluginDiscovery": typeof lib_pluginDiscovery;
   "lib/pluginDiscoveryQueries": typeof lib_pluginDiscoveryQueries;
   "lib/pluginInspectorReleaseScan": typeof lib_pluginInspectorReleaseScan;

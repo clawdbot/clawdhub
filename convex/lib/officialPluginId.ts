@@ -40,6 +40,8 @@ async function officialShortlinkTarget(
 ) {
   if (
     (pkg.family !== "code-plugin" && pkg.family !== "bundle-plugin") ||
+    (pkg.consolidatedInto &&
+      (await ctx.db.get(pkg.consolidatedInto))?.runtimeId === pkg.runtimeId) ||
     pkg.channel === "private" ||
     pkg.softDeletedAt !== undefined ||
     hasNoPublishedPackageVersions(pkg) ||

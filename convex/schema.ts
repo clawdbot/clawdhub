@@ -1611,6 +1611,15 @@ const skillTopicSearchDigest = defineTable({
   ]);
 
 const packages = defineTable({
+  // Hidden predecessors remain addressable by exact package and version.
+  consolidatedInto: v.optional(v.id("packages")),
+  creditedDownloads: v.optional(v.number()),
+  pluginConsolidation: v.optional(
+    v.object({
+      sources: v.array(v.id("packages")),
+      originalLatest: v.id("packageReleases"),
+    }),
+  ),
   templateRankIndexed: v.optional(v.literal(true)),
   name: v.string(),
   normalizedName: v.string(),

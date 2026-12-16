@@ -64,6 +64,8 @@ const FACET_SHARED_KEYS = [
 >[];
 
 export type PackageSearchDigestFields = Pick<Doc<"packages">, (typeof SHARED_KEYS)[number]> & {
+  // Source-only: compatibility listings have no persisted search or facet rows.
+  consolidatedInto?: Id<"packages">;
   packageId: Id<"packages">;
   latestVersion?: string;
   ownerHandle?: string;
@@ -83,6 +85,7 @@ export function extractPackageDigestFields(pkg: Doc<"packages">): PackageSearchD
     Boolean(pkg.latestReleaseId) && pkg.latestReleaseId === pkg.inferredFromReleaseId;
   return {
     ...pick(pkg, [...SHARED_KEYS]),
+    ...(pkg.consolidatedInto ? { consolidatedInto: pkg.consolidatedInto } : {}),
     categories,
     topics: resolveCatalogTopics({
       declared: pkg.topics,
