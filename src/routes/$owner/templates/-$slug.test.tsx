@@ -670,8 +670,7 @@ describe("Template detail composition and interactions", () => {
     const included = screen.getByRole("region", { name: "Included in this release" });
     for (const name of ["release-triage", "review-notes", "release-watcher", "Weekly report"])
       expect(included.textContent).toContain(name);
-    expect(included.textContent).toContain("0 17 * * 5");
-    expect(included.textContent).toContain("UTC");
+    expect(included.textContent).toContain("Every Friday at 5:00 PM UTC · Disabled");
     expect(mocks.fetchPackageFile.mock.calls).toEqual([
       ["@maker/release-brief", "template/CLAW.md", "0.1.0"],
     ]);
@@ -700,7 +699,7 @@ describe("Template detail composition and interactions", () => {
     try {
       renderTemplate();
       const trigger = screen.getByRole("button", { name: /^Weekday release brief/ });
-      expect(trigger.textContent).toContain("Weekdays at 9:00 AM · America/Los_Angeles");
+      expect(trigger.textContent).toContain("Weekdays at 9:00 AM Pacific Time");
     } finally {
       zone.mockRestore();
     }
@@ -1000,6 +999,22 @@ describe("Template detail composition and interactions", () => {
     }
   });
 
+  it.each([
+    ["0 9 * * 1", "Every Monday at 9:00 AM UTC"],
+    ["15 0 * * 0", "Every Sunday at 12:15 AM UTC"],
+    ["30 13 * * 7", "Every Sunday at 1:30 PM UTC"],
+    ["0 9 1 * 1", "0 9 1 * 1 · UTC"],
+  ])("shows the same schedule in the row and dialog for %s", (cron, label) => {
+    const job = { ...manifest.automations[0], schedule: { cron, timezone: "UTC" } };
+    renderTemplate({
+      contents: `---\n${JSON.stringify({ ...manifest, automations: [job] })}\n---\n# Instructions`,
+    });
+    const row = screen.getByRole("button", { name: /^Weekday release brief/ });
+    expect(row.textContent).toContain(`${label} · Disabled`);
+    fireEvent.click(row);
+    expect(screen.getByRole("dialog").textContent).toContain(`${label} · Disabled`);
+  });
+
   it("shows the readable schedule and instructions without a duplicate cron footer", () => {
     renderTemplate();
     const automation = within(screen.getByRole("region", { name: "Automations" }));
@@ -1007,7 +1022,7 @@ describe("Template detail composition and interactions", () => {
     expect(automation.queryByText("Summarize the approved release sources.")).toBeNull();
     fireEvent.click(trigger);
     const job = screen.getByRole("dialog", { name: "Weekday release brief" });
-    expect(job.textContent).toContain("Weekdays at 9:00 AM · America/Los_Angeles · Disabled");
+    expect(job.textContent).toContain("Weekdays at 9:00 AM Pacific Time · Disabled");
     expect(job.textContent).not.toContain("Declared schedule:");
     expect(job.textContent).not.toContain("0 9 * * 1-5");
     expect(job.textContent).toContain("Summarize the approved release sources.");
