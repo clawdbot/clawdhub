@@ -144,8 +144,6 @@ export const ServerPackagePublishRequestSchema = type({
   "+": "reject",
   ...PackagePublishMetadataFields,
   artifact: PackagePublishArtifactSchema.optional(),
-  templateExecutablePaths: "string[]?",
-  templateScriptDirectories: "string[]?",
   files: CliPublishFileSchema.array(),
 });
 export type ServerPackagePublishRequest = (typeof ServerPackagePublishRequestSchema)[inferred];

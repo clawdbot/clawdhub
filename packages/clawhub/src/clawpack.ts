@@ -120,10 +120,7 @@ function nextTarOffset(offset: number, size: number) {
   return offset + Math.ceil(size / TAR_BLOCK_SIZE) * TAR_BLOCK_SIZE;
 }
 
-function parseTarEntries(
-  bytes: Uint8Array,
-  scriptDirectories: Map<string, string>,
-): ClawPackEntry[] {
+function parseTarEntries(bytes: Uint8Array, scriptDirectories: Set<string>): ClawPackEntry[] {
   const entries: ClawPackEntry[] = [];
   const paths = new Set<string>();
   let offset = 0;
@@ -170,10 +167,7 @@ function parseTarEntries(
       const member = templateDirectoryMember(path.replace(/\/$/, ""), "package/template-scripts/");
       if (member && (typeflag === "5" || member !== path)) {
         const relative = member.slice("package/".length);
-        const visible = relative.split("/", MAX_TEMPLATE_DIRECTORY_DEPTH + 1).join("/");
-        if (visible !== relative || !scriptDirectories.has(visible)) {
-          scriptDirectories.set(visible, relative);
-        }
+        scriptDirectories.add(relative.split("/", MAX_TEMPLATE_DIRECTORY_DEPTH + 1).join("/"));
       }
     }
 
@@ -206,9 +200,9 @@ export function parseClawPack(
     throw new Error("ClawPack must be a gzip-compressed npm pack tarball", { cause: error });
   }
 
-  const scriptDirectories = new Map<string, string>();
+  const scriptDirectories = new Set<string>();
   const pack = readClawPackEnvelope(parseTarEntries(tarBytes, scriptDirectories));
-  if (scriptDirectories.size) pack.scriptDirectories = [...scriptDirectories.values()];
+  if (scriptDirectories.size) pack.scriptDirectories = [...scriptDirectories];
   return pack;
 }
 

@@ -170,20 +170,26 @@ plugins:
   - path: plugins/alerts
 ```
 
-For public Templates, place scripts in `template-scripts/` at the package root.
+To offer a script for review before installation, put it in `template-scripts/` at the package root.
 The rest of the path is the destination in the new agent’s workspace. For
 example, use `template-scripts/scripts/brief.py` or
 `template-scripts/skills/research/scripts/search.py`. Leave these files out of
 `workspace.files` and the bundled skill folders. Older clients ignore them.
 
-Keep the script extension in the destination name, such as `brief.py`.
-For an extensionless text script, mark the file executable or start it with
-an interpreter line such as `#!/bin/sh`. The `#!` must be the first two bytes.
-Save the file as UTF-8 without a byte order mark.
+ClawHub accepts the original archive even if it cannot preview a script.
+For a preview, save the script as UTF-8 text and keep its extension. For a
+script without an extension, mark it executable or start the file with
+`#!` at byte zero. A byte order mark before `#!` does not count.
 
-Open **Optional scripts** to read the code. Adding the agent leaves the
-scripts out. In versions that support optional scripts, open **Settings → Agents** in OpenClaw, choose
-the agent and open **Files**. Review each script before turning it on.
+Open **Optional scripts** on the release page to read the code. In OpenClaw
+versions with script review, choose the agent in **Settings → Agents → Files**
+to review and turn on each script. Older clients can copy scripts embedded in
+workspace files or bundled skills when adding the agent.
+
+Remote MCP connections can declare the HTTP header names a recipient needs
+in `headerInputs`. Use distinct names such as `["X-Notes-Key"]` and leave out
+values. Older OpenClaw versions that do not recognize this field can reject
+the Template.
 
 A bundled skill includes its complete directory, including `SKILL.md`,
 references and binary assets. Its `SKILL.md` must contain valid frontmatter and

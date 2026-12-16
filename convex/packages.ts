@@ -28,7 +28,6 @@ import {
   resolveStoredPluginCategories,
 } from "clawhub-schema/pluginCategories";
 import { selectPluginManifest } from "clawhub-schema/pluginInput";
-import { decodeUtf8Text } from "clawhub-schema/textFiles";
 import { getPage, type IndexKey } from "convex-helpers/server/pagination";
 import { paginationOptsValidator, type PaginationOptions } from "convex/server";
 import { ConvexError, v } from "convex/values";
@@ -8421,26 +8420,9 @@ async function publishPackageImpl(
   if (family === "code-plugin" && !pluginManifest) {
     throw new ConvexError("openclaw.plugin.json is required for plugin packages");
   }
-  const executables = new Set(payload.templateExecutablePaths);
   const templateTextByPath = new Map<string, string>();
-  const publicTemplate =
-    family === "claw" &&
-    derivePackagePublisherChannel({
-      requestedChannel: payload.channel,
-      currentChannel: existingPackage?.channel,
-      currentIsReservation: isReservedPackagePlaceholder(existingPackage),
-      publisherOfficial: false,
-    }) !== "private";
   if (templateManifestEntry) {
     templateTextByPath.set(templateManifestEntry.file.path, templateManifestEntry.text);
-    if (publicTemplate) {
-      for (const { path, bytes } of legacyZipEntries) {
-        if (path.startsWith("template-scripts/") || executables.has(path)) {
-          const text = decodeUtf8Text(bytes);
-          if (text !== null) templateTextByPath.set(path, text);
-        }
-      }
-    }
     for (const path of templateBundledMetadataPaths(
       templateManifestEntry.text,
       templateManifestEntry.file.path,
@@ -8471,13 +8453,10 @@ async function publishPackageImpl(
       templateTextByPath.set(bootstrapEntry.file.path, bootstrapEntry.text);
     }
   }
-  const templateValidationFiles = legacyZipEntries.map(({ path, bytes }) => ({
-    path,
-    bytes,
-    size: bytes.byteLength,
-    shebang: bytes[0] === 35 && bytes[1] === 33,
-    executable: executables.has(path),
-    ...(templateTextByPath.has(path) ? { text: templateTextByPath.get(path) } : {}),
+  const templateValidationFiles = files.map((file) => ({
+    path: file.path,
+    size: file.size,
+    ...(templateTextByPath.has(file.path) ? { text: templateTextByPath.get(file.path) } : {}),
   }));
   const templatePackage =
     family === "claw"
@@ -8486,8 +8465,6 @@ async function publishPackageImpl(
           version,
           packageJson,
           files: templateValidationFiles,
-          publicSubmission: publicTemplate,
-          scriptDirectories: payload.templateScriptDirectories,
         })
       : null;
   if (templatePackage && !templatePackage.ok) {

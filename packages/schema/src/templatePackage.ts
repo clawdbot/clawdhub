@@ -1,6 +1,5 @@
 import { isScalar, parseDocument, visit } from "yaml";
 import {
-  MAX_FILE_BYTES,
   MAX_TEMPLATE_DIRECTORY_ENTRIES,
   validateTemplateBundledSources,
   validateTemplateDirectory,
@@ -11,12 +10,9 @@ import {
   findTemplatePackagePathHierarchyCollision,
   isSafeTemplatePackagePath,
   isTemplateScriptDestination,
-  isTemplateDirectoryFile,
-  templateSkillFileLookup,
   portablePathKey,
 } from "./templatePaths.js";
 import {
-  TEMPLATE_BOOTSTRAP_FILE_NAMES,
   summarizeTemplateManifest,
   templateDependencyInventory,
   type TemplateDependencyInventory,
@@ -25,7 +21,6 @@ import {
   type TemplateManifestSummary,
   TEMPLATE_DEPENDENCY_INVENTORY_MAX_BYTES,
 } from "./templates.js";
-import { decodeUtf8Text } from "./textFiles.js";
 
 export { MAX_TEMPLATE_DIRECTORY_ENTRIES };
 export {
@@ -33,11 +28,7 @@ export {
   MAX_DEPTH as MAX_TEMPLATE_DIRECTORY_DEPTH,
 } from "./templateBundled.js";
 export { templateDirectoryMember } from "./templatePaths.js";
-export type TemplatePackageTextFile = TemplatePackageFile & {
-  bytes?: Uint8Array;
-  shebang?: boolean;
-  executable?: boolean;
-};
+export type TemplatePackageTextFile = TemplatePackageFile;
 export type TemplatePackageValidationIssue = {
   code: string;
   path: string;
@@ -249,7 +240,7 @@ export function templateScriptLayout(manifest: TemplateManifest, manifestPath: s
     const path = source.slice(scriptPrefix.length);
     return isTemplateScriptDestination(path, targets) ? path : undefined;
   };
-  return { workspaceTargets, sources, skills, isBundledSource, scriptDestination };
+  return { isBundledSource, scriptDestination };
 }
 
 export function validateTemplatePackageContents(input: {
@@ -257,8 +248,6 @@ export function validateTemplatePackageContents(input: {
   version: string;
   packageJson: unknown;
   files: readonly TemplatePackageTextFile[];
-  publicSubmission?: boolean;
-  scriptDirectories?: readonly string[];
 }):
   | { ok: true; value: ValidatedTemplatePackage }
   | { ok: false; issues: TemplatePackageValidationIssue[] } {
@@ -308,7 +297,6 @@ export function validateTemplatePackageContents(input: {
 
   const fileByPath = new Map<string, TemplatePackageTextFile>();
   const portablePaths = new Set<string>();
-  let usesScriptFolder = Boolean(input.scriptDirectories?.length);
   for (const file of input.files) {
     if (!isSafeTemplatePackagePath(file.path)) {
       issues.push(
@@ -321,7 +309,6 @@ export function validateTemplatePackageContents(input: {
       continue;
     }
     const key = portablePathKey(file.path);
-    usesScriptFolder ||= key === "template-scripts" || key.startsWith(scriptPrefix);
     if (portablePaths.has(key)) {
       issues.push(
         issue(
@@ -381,10 +368,10 @@ export function validateTemplatePackageContents(input: {
   }
   const hasTemplateMarkdownBody = (parsed.templateMarkdownBody?.trim().length ?? 0) > 0;
   const implicitSoulPath = "SOUL.md";
-  const { workspaceTargets, sources, skills, scriptDestination } = templateScriptLayout(
-    validated.manifest,
-    manifestPath,
-  );
+  const workspaceTargets = [
+    ...Object.keys(validated.manifest.workspace?.bootstrapFiles ?? {}),
+    ...(validated.manifest.workspace?.files ?? []).map((entry) => entry.path),
+  ];
   const hasImplicitSoulConflict =
     workspaceTargets.some((path) => portablePathKey(path) === portablePathKey(implicitSoulPath)) ||
     findTemplatePackagePathHierarchyCollision([implicitSoulPath, ...workspaceTargets]) !== null;
@@ -451,91 +438,12 @@ export function validateTemplatePackageContents(input: {
     }
   }
 
-  const instructionNames = new Set(TEMPLATE_BOOTSTRAP_FILE_NAMES.map(portablePathKey));
-  const instructions = new Set([
-    "BOOTSTRAP.md",
-    ...Object.values(validated.manifest.workspace?.bootstrapFiles ?? {}).map((row) => row.source),
-    ...(validated.manifest.workspace?.files ?? [])
-      .filter((row) => instructionNames.has(portablePathKey(row.path)))
-      .map((row) => row.source),
-  ]);
-  const scripts: TemplatePackageTextFile[] = [];
-  for (const file of input.publicSubmission ? input.files : []) {
-    const key = portablePathKey(file.path);
-    if (key.startsWith(scriptPrefix) && sources.includes(file.path)) {
-      issues.push(
-        issue(
-          "invalid_template_script",
-          file.path,
-          "Keep workspace sources outside template-scripts/.",
-        ),
-      );
-      continue;
-    }
-    const executable = file.executable && file.text !== undefined && !file.text.includes("\0");
-    const script = hasTemplateScriptMarker(
-      file.path,
-      file.shebang ?? file.text?.startsWith("#!") ?? false,
-      executable,
-    );
-    if (key === "template-scripts" || isTemplateDirectoryFile(key, scriptPrefix)) {
-      if (
-        !script ||
-        !scriptDestination(file.path) ||
-        file.text === undefined ||
-        file.text.includes("\0")
-      ) {
-        issues.push(
-          issue(
-            "invalid_template_script",
-            file.path,
-            script
-              ? "Use a separate text file for each optional script."
-              : "Use a script extension, add an interpreter line (#!), or mark the file executable.",
-          ),
-        );
-      }
-      scripts.push(file);
-    } else if (
-      (script && (file.path === "BOOTSTRAP.md" || sources.includes(file.path))) ||
-      (validated.manifest.workspace?.files ?? []).some(
-        (row) => row.source === file.path && hasTemplateScriptMarker(row.path, false, executable),
-      ) ||
-      skills.some(
-        (dir) =>
-          isTemplateDirectoryFile(file.path, dir) && file.path !== dir + "SKILL.md" && script,
-      )
-    ) {
-      if (!usesScriptFolder && !instructions.has(file.path)) {
-        const size =
-          file.bytes?.byteLength ?? file.size ?? new TextEncoder().encode(file.text).byteLength;
-        if (size <= MAX_FILE_BYTES) {
-          const text = file.text ?? (file.bytes && decodeUtf8Text(file.bytes));
-          if (typeof text === "string" && !text.includes("\0")) continue;
-        }
-      }
-      issues.push(
-        issue(
-          "embedded_template_script",
-          file.path,
-          "Move this script to template-scripts/ before publishing.",
-        ),
-      );
-    }
-  }
-  if (scripts.length || (input.publicSubmission && input.scriptDirectories?.length)) {
-    try {
-      validateTemplateScriptDirectory(scripts, input.scriptDirectories);
-    } catch (error) {
-      issues.push(
-        issue(
-          "invalid_template_script",
-          scriptPrefix,
-          error instanceof Error ? error.message : "Invalid script directory.",
-        ),
-      );
-    }
-  }
+  const sources = [
+    ...Object.values(validated.manifest.workspace?.bootstrapFiles ?? {}).map(
+      (entry) => entry.source,
+    ),
+    ...(validated.manifest.workspace?.files ?? []).map((entry) => entry.source),
+  ];
   for (const source of sources) {
     if (!fileByPath.has(source)) {
       issues.push(
@@ -562,26 +470,6 @@ export function validateTemplatePackageContents(input: {
         ),
       ],
     };
-  }
-  if (scripts.length) {
-    const occupied = templateSkillFileLookup(
-      [...fileByPath.keys()],
-      bundledSources.filter((item) => item.kind === "skill"),
-    );
-    for (const file of scripts) {
-      if (occupied(file.path.slice(scriptPrefix.length))) {
-        return {
-          ok: false,
-          issues: [
-            issue(
-              "invalid_template_script",
-              file.path,
-              "A bundled skill already uses this file name. Choose another name for the script.",
-            ),
-          ],
-        };
-      }
-    }
   }
   const summary = summarizeTemplateManifest(validated.manifest, {
     templateMarkdownBody: hasTemplateMarkdownBody,

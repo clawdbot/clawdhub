@@ -2,7 +2,7 @@
 /* @vitest-environment edge-runtime */
 import { convexTest } from "convex-test";
 import { afterEach, expect, it, vi } from "vitest";
-import { npmPackFixture, npmPackFixtureEntries } from "../packages/clawhub/test/npmPack";
+import { npmPackFixture } from "../packages/clawhub/test/npmPack";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { parseClawPack } from "./lib/clawpack";
@@ -15,24 +15,15 @@ const version = "1.0.0";
 const manifest = (label: string) =>
   `---\nschemaVersion: 1\nagent: { id: source-test, name: ${label} }\ncategories: [productivity]\n---\nInternal guide text.\n`;
 
-async function fixture(archiveName = name, largeBundle = false, legacyScript = false) {
+async function fixture(archiveName = name, largeBundle = false) {
   vi.useFakeTimers();
   const t = convexTest(schema, modules);
   const envelope = (packageName: string) =>
     JSON.stringify({ name: packageName, version, openclaw: { template: "CLAW.md" } });
   const bundle = largeBundle ? "x".repeat(8 * 1024 * 1024) : undefined;
-  const script = new Uint8Array([...new TextEncoder().encode("#!/bin/sh\n# caf"), 0xe9]);
-  const document = (label: string) =>
-    legacyScript
-      ? manifest(label).replace(
-          "categories:",
-          "workspace: { files: [{ source: workspace/run, path: run }] }\ncategories:",
-        )
-      : manifest(label);
   const archive = npmPackFixture({
-    ...(legacyScript ? { "package/workspace/run": script } : {}),
     "package/package.json": envelope(archiveName),
-    "package/CLAW.md": document("Exact archive"),
+    "package/CLAW.md": manifest("Exact archive"),
     ...(bundle ? { "package/workspace/bundle.txt": bundle } : {}),
   });
   const parsed = await parseClawPack(archive);
@@ -44,11 +35,10 @@ async function fixture(archiveName = name, largeBundle = false, legacyScript = f
     const files = [];
     for (const [path, body] of Object.entries({
       "package.json": envelope(name),
-      ...(legacyScript ? { "workspace/run": script } : {}),
-      "CLAW.md": document(largeBundle ? "Exact archive" : "Staged marker"),
+      "CLAW.md": manifest(largeBundle ? "Exact archive" : "Staged marker"),
       ...(bundle ? { "workspace/bundle.txt": bundle } : {}),
     })) {
-      const bytes = typeof body === "string" ? new TextEncoder().encode(body) : body;
+      const bytes = new TextEncoder().encode(body);
       files.push({
         path,
         size: bytes.length,
@@ -97,65 +87,34 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("rejects a public workspace shebang even with a non-UTF-8 comment", async () => {
-  const { publish } = await fixture(name, false, true);
-  await expect(publish()).rejects.toThrow("Move this script");
-});
-
 it.each([
-  ["executable", ["research/scripts/run", "echo hello", 0o755], /scripts\/run: Move this script/],
-  ["deep directory", ["template-scripts/" + "x/".repeat(17), ""], /directory depth limit/],
-  ["first-run instructions", ["BOOTSTRAP.md", "#!/bin/sh\necho hello"], /Move this script/],
-  ["first-run byte order mark", ["BOOTSTRAP.md", "\uFEFF#!/bin/sh\necho hello"], null],
   [
-    "numeric skill name",
-    ["template-scripts/skills/123/SKILL.md", "#!/bin/sh\necho hello"],
-    /A bundled skill already uses/,
-  ],
-  ["reserved directory", ["template-scripts/aux/", ""], /folder names/],
-  ["file as folder", ["template-scripts/scripts/brief.py/empty/", ""], /cannot also be a folder/],
-  [
-    "mapped ignored source",
-    ["template-scripts/node_modules/notes.txt", "Notes"],
-    /Keep workspace sources outside/,
+    "workspace/brief.ps1",
+    Uint8Array.from([
+      0xff,
+      0xfe,
+      ...Array.from('Write-Output "café"', (c) => [c.charCodeAt(0), 0]).flat(),
+    ]),
   ],
   [
-    "ignored asset",
-    ["template-scripts/node_modules/tool/data.bin", new Uint8Array([0, 255])],
-    null,
+    "research/scripts/brief.bat",
+    Uint8Array.from([...new TextEncoder().encode("@echo caf"), 0xe9, 13, 10]),
   ],
-  [
-    "byte order mark",
-    ["template-scripts/scripts/brief", "\uFEFF#!/bin/sh\necho hello"],
-    /Use a script extension/,
-  ],
-] as const)("checks the exact script archive (%s)", async (scenario, entry, error) => {
-  const [path, content, mode] = entry;
+] as const)("publishes %s without decoding script bytes", async (path, bytes) => {
   const { t, actorUserId } = await fixture();
-  const skillName = scenario === "numeric skill name" ? "123" : "research";
-  const workspace =
-    scenario === "mapped ignored source"
-      ? `workspace: { files: [{ source: ${path}, path: notes.txt }] }\n`
-      : "";
-  const bytes = npmPackFixtureEntries([
-    ["package/package.json", JSON.stringify({ name, version, openclaw: { template: "CLAW.md" } })],
-    [
-      "package/CLAW.md",
-      manifest("Script").replace(
-        "categories:",
-        workspace + "skills: [{path: research}]\ncategories:",
-      ),
-    ],
-    [
-      "package/research/SKILL.md",
-      `---\nname: ${skillName}\ndescription: Read sources.\n---\nRead sources.`,
-    ],
-    ["package/research/scripts/README.md", "Guide", 0o755],
-    ["package/" + path, content, mode],
-    ["package/template-scripts/scripts/brief.py", "print(1)"],
-  ]);
+  const declaration = path.startsWith("workspace/")
+    ? `workspace: { files: [{ source: ${path}, path: scripts/brief.ps1 }] }`
+    : "skills: [{ path: research }]";
+  const archive = npmPackFixture({
+    "package/package.json": JSON.stringify({ name, version, openclaw: { template: "CLAW.md" } }),
+    "package/CLAW.md": manifest("Research").replace("categories:", declaration + "\ncategories:"),
+    "package/research/SKILL.md":
+      "---\nname: research\ndescription: Read sources.\n---\nRead sources.",
+    ["package/" + path]: bytes,
+  });
+  const digest = await sha256Hex(archive);
   const artifactStorageId = await t.run((ctx) =>
-    ctx.storage.store(new Blob([Uint8Array.from(bytes)])),
+    ctx.storage.store(new Blob([Uint8Array.from(archive)])),
   );
   const { payloadJson } = await t.action(internal.packageClawpackNode.prepareClawPackInternal, {
     artifactStorageId,
@@ -164,15 +123,15 @@ it.each([
       family: "template",
       version,
       changelog: "First",
-      expectedArtifactSha256: await sha256Hex(bytes),
+      expectedArtifactSha256: digest,
     }),
   });
-  const publication = t.action(internal.packages.publishPackageForUserInternal, {
-    actorUserId,
-    payload: JSON.parse(payloadJson),
-  });
-  if (error) await expect(publication).rejects.toThrow(error);
-  else await expect(publication).resolves.toMatchObject({ publicationStatus: "pending" });
+  await expect(
+    t.action(internal.packages.publishPackageForUserInternal, {
+      actorUserId,
+      payload: JSON.parse(payloadJson),
+    }),
+  ).resolves.toMatchObject({ publicationStatus: "pending", artifactSha256: digest });
 });
 
 it("binds the stored archive's display data to the pending release without exposing it or rebinding on retry", async () => {

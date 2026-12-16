@@ -82,17 +82,25 @@ artifact digest.
 
 ## Optional scripts
 
-Public submissions keep scripts under `template-scripts/<workspace path>`.
+Script previews are a read operation. Publication accepts the same archive
+contents as before and preserves the exact uploaded bytes. Script encoding,
+location, executability and preview limits never decide publication.
+
+Preview eligible scripts under `template-scripts/<workspace path>`.
 This directory sits outside all installable folders and workspace mappings.
 The strict version-one manifest stays readable by existing clients. The
 release details can flag possible scripts even when the full inventory is too
 large. The page requests verified paths separately for that exact public
 version. The separate request uses the package reader in Node to verify
 archive identity, file digests and executable bits under the existing package
-limits. Ordinary detail reads keep their smaller display limits. Reject paths
+limits. Ordinary detail reads keep their smaller display limits. Omit preview paths
 that conflict with an installed file, including its parent or child paths.
 Read code as text from the same published version. Only the recipient’s
 OpenClaw installation can enable a script. Private copies keep their existing layout.
+
+Remote MCP servers may declare a nonempty `headerInputs` array of HTTP
+field names. Reject duplicates ignoring case and keep the object closed to
+header values. This optional manifest field requires a supporting reader.
 
 ## Detail description disclosure
 

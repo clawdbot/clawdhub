@@ -173,13 +173,10 @@ export const readTemplateScriptsInternal = internalAction({
         checked.bundledSources.filter((item) => item.kind === "skill"),
       );
       if ((pack.scriptDirectories?.length ?? 0) > MAX_TEMPLATE_DIRECTORY_ENTRIES) return [];
-      const directories = new Set<string>();
+      const directories = new Set(pack.scriptDirectories);
       const inventory = [];
       const eligible = new Set<string>();
       const limit = MAX_TEMPLATE_DIRECTORY_DEPTH + 1;
-      for (const dir of pack.scriptDirectories ?? []) {
-        directories.add(dir.split("/", limit).join("/"));
-      }
       for (const entry of pack.entries) {
         if (!isTemplateDirectoryFile(entry.path, "template-scripts/")) continue;
         const parts = entry.path.split("/");

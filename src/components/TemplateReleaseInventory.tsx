@@ -477,8 +477,8 @@ export function TemplateReleaseInventory({
       <CapabilitySection label="Optional scripts" icon={FileCode} rows={scripts} />
       {scripts.length > 0 && (
         <p>
-          Adding this agent leaves scripts out. If your version of OpenClaw supports optional
-          scripts, review and turn them on in Settings → Agents → Files.
+          These optional scripts stay off when you add this agent. If your version of OpenClaw
+          supports optional scripts, review and turn them on in Settings → Agents → Files.
         </p>
       )}
       <CapabilitySection label="Plugins" dialog="metadata" icon={Plug} rows={plugins} />
