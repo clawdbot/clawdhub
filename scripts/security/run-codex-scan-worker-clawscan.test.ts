@@ -115,6 +115,26 @@ it.each([
   await expect(resolveClawScanTarget(workspace, job)).resolves.toBe(`./artifact/${selected}`);
 });
 
+it("recognizes only a standalone Agent Plugins 1.0.0 manifest for an agent release", async () => {
+  const root = await tempDirs.create();
+  const dir = join(root, "artifact");
+  await mkdir(dir);
+  const job = {
+    job: { targetKind: "packageRelease" },
+    target: { package: { family: "bundle-plugin" }, release: { bundleManifestFormat: "agent" } },
+  } as unknown as ClaimedJob;
+  const path = join(dir, "plugin.json");
+  const $schema = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
+  for (const invalid of [{ name: "other" }, { $schema, name: " " }]) {
+    await writeFile(path, JSON.stringify(invalid));
+    await expect(resolveClawScanTarget(root, job)).rejects.toThrow("does not match");
+  }
+  await writeFile(path, JSON.stringify({ $schema, name: "trip-planner" }));
+  await expect(resolveClawScanTarget(root, job)).resolves.toBe("./artifact/plugin.json");
+  await writeFile(join(dir, "openclaw.plugin.json"), "{}");
+  await expect(resolveClawScanTarget(root, job)).rejects.toThrow("does not match");
+});
+
 it("scans the admitted host manifest for new multi-host bundles", async () => {
   const workspace = await tempDirs.create();
   for (const format of ["claude", "cursor"]) {

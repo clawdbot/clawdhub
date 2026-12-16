@@ -1,7 +1,7 @@
 import { type Infer, v } from "convex/values";
 
 export const bundleManifestFormatValidator = v.optional(
-  v.union(v.literal("codex"), v.literal("cursor"), v.literal("claude")),
+  v.union(v.literal("codex"), v.literal("cursor"), v.literal("claude"), v.literal("agent")),
 );
 
 export const packagePublishActorValidator = v.optional(

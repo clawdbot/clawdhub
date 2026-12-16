@@ -1,4 +1,5 @@
 import type { TemplateManifest } from "clawhub-schema";
+import { isSafeTemplatePackagePath } from "clawhub-schema/templatePaths";
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
@@ -33,12 +34,39 @@ export function bundledPluginIconSourceUrl(source: IconSource | undefined) {
   return `https://raw.githubusercontent.com/openclaw/openclaw/${source.sourceCommit}/${source.sourcePath}/${PORTABLE_PACKAGE_ICON}`;
 }
 
-/** Use the same fixed asset convention as OpenClaw; never interpret a manifest path as a URL. */
-export function resolvePackageIcon(
+/** Fixed OpenClaw artwork wins. Bundle fallbacks can only select a PNG already in the upload. */
+export async function resolvePackageIcon(
   ctx: IconContext,
-  args: { files: IconFiles; trustedSource?: IconSource; dryRun?: boolean },
+  args: {
+    files: IconFiles;
+    trustedSource?: IconSource;
+    dryRun?: boolean;
+    bundleIconPaths?: readonly string[];
+  },
 ): Promise<string | undefined> {
-  return resolvePortablePackageIcon(ctx, args, "require-readable");
+  if (!args.bundleIconPaths?.length)
+    return resolvePortablePackageIcon(ctx, args, "require-readable");
+  const hasFixedAsset = args.files.some((file) => file.path === PORTABLE_PACKAGE_ICON);
+  if (hasFixedAsset) {
+    const portable = await resolvePortablePackageIcon(ctx, args, "require-readable");
+    if (portable) return portable;
+  }
+  for (const path of args.bundleIconPaths) {
+    if (
+      path === PORTABLE_PACKAGE_ICON ||
+      !path.toLowerCase().endsWith(".png") ||
+      !isSafeTemplatePackagePath(path)
+    )
+      continue;
+    const file = args.files.find((entry) => entry.path === path);
+    if (!file) continue;
+    const icon = await hostPackageRaster(ctx, file, args.dryRun);
+    if (icon) return icon;
+  }
+  // Only the original immutable OpenClaw source convention can recover missing artwork remotely.
+  return !hasFixedAsset && args.trustedSource
+    ? resolvePortablePackageIcon(ctx, args, "require-readable")
+    : undefined;
 }
 
 export async function resolveTemplatePackageIcon(
@@ -151,7 +179,7 @@ export async function withThemeBackgrounds(
     for (const { mode, path } of declared.filter((entry) => entry.id === theme.id)) {
       const file = args.files.find((candidate) => candidate.path === path);
       const url = file
-        ? await hostThemeBackground(ctx, file, args.dryRun).catch(() => undefined)
+        ? await hostPackageRaster(ctx, file, args.dryRun).catch(() => undefined)
         : undefined;
       if (url) backgrounds[mode] = url;
     }
@@ -160,7 +188,7 @@ export async function withThemeBackgrounds(
   return themes;
 }
 
-async function hostThemeBackground(ctx: IconContext, file: ReleaseImageFile, dryRun?: boolean) {
+async function hostPackageRaster(ctx: IconContext, file: ReleaseImageFile, dryRun?: boolean) {
   if (file.size > MAX_SKILL_PRESENTATION_ICON_BYTES) return undefined;
   const blob = await ctx.storage.get(file.storageId as Id<"_storage">);
   if (!blob || blob.size > MAX_SKILL_PRESENTATION_ICON_BYTES) return undefined;
@@ -168,7 +196,12 @@ async function hostThemeBackground(ctx: IconContext, file: ReleaseImageFile, dry
   const sha256 = await sha256Hex(bytes);
   if (sha256 !== file.sha256.toLowerCase()) return undefined;
   // Checks the 512 KiB cap and the PNG/JPEG/WebP structure named by the extension.
-  const { contentType } = validateSkillPresentationIcon({ path: file.path, bytes });
+  let contentType: ReturnType<typeof validateSkillPresentationIcon>["contentType"];
+  try {
+    ({ contentType } = validateSkillPresentationIcon({ path: file.path, bytes }));
+  } catch {
+    return undefined;
+  }
   if (contentType === "image/svg+xml") return undefined;
   if (!(await isDecodableSkillPresentationRaster(ctx, { bytes, contentType }))) return undefined;
   if (dryRun) return buildSkillPresentationIconPath(sha256);

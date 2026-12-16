@@ -9,7 +9,14 @@ import {
   listMissingOpenClawExternalCodePluginFieldPaths,
   normalizeOpenClawExternalPluginCompatibility,
 } from "clawhub-schema/openclawContract";
-import { bundlePluginRuntimeId } from "clawhub-schema/pluginInput";
+import {
+  bundlePluginRuntimeId,
+  normalizeBundlePresentation,
+  normalizePluginRecommendedPrompts,
+  type BundlePresentation,
+  type PluginBundleFormat,
+} from "clawhub-schema/pluginInput";
+import { isSafeTemplatePackagePath } from "clawhub-schema/templatePaths";
 import { ConvexError } from "convex/values";
 import semver from "semver";
 import { tryNormalizePackageName } from "./packageReadName";
@@ -329,27 +336,81 @@ function parseSkillMarkdownMetadata(text: string | undefined) {
   };
 }
 
-// Mirrors OpenClaw's validatePluginRecommendedPrompts (max 3, 128 code points each):
-// an invalid list is dropped whole, never truncated, and never blocks publication.
-function extractRecommendedPrompts(value: unknown): string[] | undefined {
-  if (!Array.isArray(value) || value.length === 0 || value.length > 3) return undefined;
-  const prompts = value.map((entry) =>
-    typeof entry === "string" ? entry.replace(/\s+/gu, " ").trim() : "",
-  );
-  return prompts.every((prompt) => prompt && Array.from(prompt).length <= 128)
-    ? prompts
-    : undefined;
-}
-
 function declaredCapabilityNames(value: unknown): string[] {
   return Array.isArray(value)
     ? uniq(value.filter((entry): entry is string => typeof entry === "string")).sort()
     : [];
 }
 
+export const MAX_BUNDLE_MCP_INVENTORY_BYTES = 64 * 1024;
+
+// Follow at most one bounded local file, never a URL, environment expansion or command.
+export function bundleMcpInventoryPath(format: PluginBundleFormat | undefined, manifest: unknown) {
+  if (!format || !isRecord(manifest)) return undefined;
+  if (format === "agent") return "mcp.json";
+  const reference = manifest.mcpServers;
+  const path = typeof reference === "string" ? reference.replace(/^\.\//, "") : ".mcp.json";
+  return path.length <= 512 && path.endsWith(".json") && isSafeTemplatePackagePath(path)
+    ? path
+    : undefined;
+}
+
+function referencedMcpServerNames(
+  format: PluginBundleFormat,
+  manifest: unknown,
+  files: PluginManifestSummaryFile[],
+) {
+  const path = bundleMcpInventoryPath(format, manifest);
+  const file = files.find((entry) => entry.path === path);
+  if (!file?.text || file.size > MAX_BUNDLE_MCP_INVENTORY_BYTES) return [];
+  let config: unknown;
+  try {
+    config = JSON.parse(file.text);
+  } catch {
+    return [];
+  }
+  if (!isRecord(config)) return [];
+  if (
+    format === "agent" &&
+    (config.$schema !== "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json" ||
+      Object.keys(config).some((key) => key !== "$schema" && key !== "mcpServers"))
+  )
+    return [];
+  const servers = config.mcpServers ?? (format !== "agent" ? config.servers : undefined);
+  if (!isRecord(servers)) return [];
+  // Referenced configs may contain credentials in arbitrary fields. Project only server names.
+  return Object.entries(servers)
+    .filter(
+      ([name, server]) =>
+        /^[\w.-]{1,128}$/.test(name) && isRecord(server) && server.disabled !== true,
+    )
+    .map(([name]) => ({ name }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .slice(0, 128);
+}
+
+export function resolveBundleReleasePresentation(
+  format: PluginBundleFormat | undefined,
+  manifest: JsonRecord | undefined,
+  nativeManifest?: JsonRecord,
+  publisherTitle?: string,
+) {
+  if (!format || !manifest) return undefined;
+  const presentation = normalizeBundlePresentation(format, manifest);
+  const displayName = optionalString(publisherTitle) ?? optionalString(nativeManifest?.name);
+  const shortDescription = optionalString(nativeManifest?.description);
+  return {
+    ...presentation,
+    ...(displayName ? { displayName } : {}),
+    ...(shortDescription ? { shortDescription } : {}),
+  };
+}
+
 export function derivePluginManifestSummary(params: {
   pluginManifest: JsonRecord;
   skillManifest?: JsonRecord;
+  bundleFormat?: PluginBundleFormat;
+  bundlePresentation?: BundlePresentation;
   files: PluginManifestSummaryFile[];
   compatibility?: PackageCompatibility;
   categories?: readonly string[];
@@ -367,15 +428,33 @@ export function derivePluginManifestSummary(params: {
       .map(([key, value]) => [key, declaredCapabilityNames(value)] as const)
       .filter(([, names]) => names.length > 0),
   );
-  const recommendedPrompts = extractRecommendedPrompts(params.pluginManifest.recommendedPrompts);
+  const skillManifest = params.skillManifest ?? params.pluginManifest;
+  const bundle =
+    params.bundlePresentation ??
+    resolveBundleReleasePresentation(params.bundleFormat, skillManifest);
+  const recommendedPrompts =
+    normalizePluginRecommendedPrompts(params.pluginManifest.recommendedPrompts) ??
+    bundle?.recommendedPrompts;
+  const presentation = {
+    ...(bundle?.displayName ? { displayName: bundle.displayName } : {}),
+    ...(bundle?.shortDescription ? { shortDescription: bundle.shortDescription } : {}),
+    ...(bundle?.longDescription ? { longDescription: bundle.longDescription } : {}),
+  };
   const themes = extractThemePreviews(params.pluginManifest, params.files);
   const providers = declaredCapabilityNames(params.pluginManifest.providers);
   const channels = declaredCapabilityNames(params.pluginManifest.channels);
-  const skillManifest = params.skillManifest ?? params.pluginManifest;
-  const skillRoots = uniq([
+  const declaredRoots = uniq([
     ...normalizeSkillRootPaths(skillManifest.skills),
     ...normalizeSkillRootPaths(skillManifest.bundledSkills),
   ]);
+  // Agent has only its conventional directory. Codex declarations replace that default;
+  // Claude and Cursor add declared directories to it. Native plugins remain declaration-only.
+  const skillRoots =
+    params.bundleFormat === "agent"
+      ? ["skills"]
+      : params.bundleFormat && (params.bundleFormat !== "codex" || !declaredRoots.length)
+        ? uniq(["skills", ...declaredRoots])
+        : declaredRoots;
   const bundledSkills = skillRoots
     .flatMap((rootPath) => findSkillMarkdownFiles(params.files, rootPath))
     .map(({ rootPath, file }) => {
@@ -397,8 +476,19 @@ export function derivePluginManifestSummary(params: {
       return firstIndex === index;
     });
 
+  const mcpServers =
+    params.bundleFormat === "agent" ? [] : extractMcpServerSummaries(params.pluginManifest);
+  if (params.bundleFormat) {
+    const inlineNames = new Set(mcpServers.map(({ name }) => name));
+    mcpServers.push(
+      ...referencedMcpServerNames(params.bundleFormat, skillManifest, params.files).filter(
+        ({ name }) => !inlineNames.has(name),
+      ),
+    );
+  }
   return {
     schemaVersion: 1 as const,
+    ...(Object.keys(presentation).length ? { presentation } : {}),
     ...(params.categories ? { categories: [...params.categories] } : {}),
     ...(compatibility ? { compatibility } : {}),
     ...(manifestIdentity ? { manifestIdentity } : {}),
@@ -408,7 +498,7 @@ export function derivePluginManifestSummary(params: {
     ...(providers.length ? { providers } : {}),
     ...(channels.length ? { channels } : {}),
     configFields: extractConfigFields(params.pluginManifest),
-    mcpServers: extractMcpServerSummaries(params.pluginManifest),
+    mcpServers,
     bundledSkills,
   };
 }

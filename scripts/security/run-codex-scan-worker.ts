@@ -22,7 +22,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { PLUGIN_BUNDLE_MANIFESTS } from "clawhub-schema";
+import { findPluginBundleManifest, PLUGIN_BUNDLE_MANIFESTS } from "clawhub-schema";
 import { ConvexHttpClient } from "convex/browser";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -2542,7 +2542,17 @@ export async function resolveClawScanTarget(workspace: string, job: ClaimedJob) 
       const available = PLUGIN_BUNDLE_MANIFESTS.filter((_, index) => present[index + 2]);
       const admitted = job.target.release?.bundleManifestFormat;
       if (admitted !== undefined) {
-        const selected = available[0]; // OpenClaw host precedence, independent of archive order.
+        const paths = manifests.filter((_, index) => present[index]);
+        let rootPluginJson: unknown;
+        if (available[0]?.format === "agent" && !present[1]) {
+          const path = join(workspace, root, "plugin.json");
+          if ((await lstat(path)).size > 256 * 1024)
+            throw new Error("Agent manifest exceeds 256 KiB");
+          rootPluginJson = JSON.parse(
+            new TextDecoder("utf-8", { fatal: true }).decode(await readFile(path)),
+          );
+        }
+        const selected = findPluginBundleManifest(paths, rootPluginJson);
         if (!selected || selected.format !== admitted) {
           throw new Error("Bundle scan manifest does not match its admitted format");
         }

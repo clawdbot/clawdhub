@@ -718,6 +718,13 @@ const themeChipValidator = v.object({
 
 export const pluginManifestSummaryValidator = v.object({
   schemaVersion: v.literal(1),
+  presentation: v.optional(
+    v.object({
+      displayName: v.optional(v.string()),
+      shortDescription: v.optional(v.string()),
+      longDescription: v.optional(v.string()),
+    }),
+  ),
   contracts: v.optional(v.record(v.string(), v.array(v.string()))),
   providers: v.optional(v.array(v.string())),
   channels: v.optional(v.array(v.string())),
