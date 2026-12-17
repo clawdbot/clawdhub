@@ -2,6 +2,8 @@ version: 2
 updates:
   - package-ecosystem: "bun"
     directory: "/"
+    cooldown:
+      default-days: 7
     schedule:
       interval: "daily"
       time: "09:00"
@@ -42,6 +44,8 @@ updates:
 
   - package-ecosystem: "github-actions"
     directory: "/"
+    cooldown:
+      default-days: 7
     schedule:
       interval: "daily"
       time: "09:00"
