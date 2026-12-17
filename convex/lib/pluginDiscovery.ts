@@ -19,13 +19,6 @@ const PINNED_PACKAGES: Partial<Record<PluginCategorySlug, readonly string[]>> = 
     "@openclaw/feishu",
   ],
   models: ["@openclaw/openai-provider", "@openclaw/anthropic-provider", "@openclaw/google-plugin"],
-  memory: [
-    "@honcho-ai/openclaw-honcho",
-    "@mem0/openclaw-mem0",
-    "@supermemory/openclaw-supermemory",
-    "@hyperspell/openclaw-hyperspell",
-    "@cognee/cognee-openclaw",
-  ],
   voice: ["@openclaw/google-meet", "@openclaw/zoom-meetings", "@openclaw/teams-meetings"],
   web: [
     "@openclaw/brave-plugin",
