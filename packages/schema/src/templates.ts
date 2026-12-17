@@ -43,6 +43,12 @@ const RemoteMcpServerSchema = type({
   url: "string",
   transport: '"sse"|"streamable-http"',
   auth: '"oauth"?',
+  "headerInputs?": StringArraySchema.narrow(
+    (names) =>
+      names.length > 0 &&
+      names.every((name) => /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name)) &&
+      new Set(names.map((name) => name.toLowerCase())).size === names.length,
+  ),
   toolFilter: ToolFilterSchema.optional(),
   timeout: "number?",
   connectTimeout: "number?",

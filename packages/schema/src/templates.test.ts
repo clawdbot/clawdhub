@@ -403,6 +403,22 @@ describe("Template manifest contract", () => {
     expect(result.issues.map((issue) => issue.path)).toContain("$.workspace.files.1.path");
   });
 
+  it("accepts only distinct HTTP header names as remote Template inputs", () => {
+    const remote = fixture.mcpServers.filings;
+    const accepts = (server: unknown) =>
+      validateTemplateManifest({ ...fixture, mcpServers: { filings: server } }).ok;
+    expect(accepts({ ...remote, headerInputs: ["Authorization", "X-Notes-Key"] })).toBe(true);
+    for (const headerInputs of [
+      [],
+      ["X-Notes", "x-notes"],
+      ["X-Notes: value"],
+      { "X-Notes": "value" },
+    ]) {
+      expect(accepts({ ...remote, headerInputs })).toBe(false);
+    }
+    expect(accepts({ command: "notes", headerInputs: ["X-Notes"] })).toBe(false);
+  });
+
   it("rejects credentials embedded in remote MCP URLs", () => {
     const result = validateTemplateManifest({
       ...fixture,

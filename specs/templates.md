@@ -262,6 +262,10 @@ process environment keys follow OpenClaw's host-wide safety policy, and tool
 filters accept only exact names plus `*` wildcards. Registry validation must
 not accept a declaration that the applying OpenClaw client rejects.
 
+Remote MCP servers may declare a nonempty `headerInputs` array of HTTP
+field names. Reject duplicates ignoring case and keep the object closed to
+header values. This optional manifest field requires a supporting reader.
+
 `OPENCLAW_TEMPLATE_HOST_ENV_POLICY_V1` is the versioned cross-repository
 compatibility artifact for that environment policy. It records the exact
 OpenClaw source path, consumer commit, and source-file SHA-256; ClawHub derives
