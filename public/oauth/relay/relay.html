@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>OpenClaw sign-in · ClawHub</title>
+    <link rel="stylesheet" href="/oauth/relay/relay.css" />
+    <script type="module" src="/oauth/relay/relay.js"></script>
+  </head>
+  <body>
+    <main id="relay" aria-labelledby="title">
+      <header><span class="brand">ClawHub</span><span>OpenClaw sign-in</span></header>
+      <h1 id="title" tabindex="-1" aria-live="polite">Connecting to OpenClaw</h1>
+      <noscript
+        ><p>
+          JavaScript is required to complete this sign-in. Enable it and return to OpenClaw to try
+          again.
+        </p></noscript
+      >
+      <p id="message"></p>
+      <samp id="gateway" dir="ltr" hidden></samp>
+      <div id="actions" hidden>
+        <button id="continue" type="button">Continue</button>
+        <button id="cancel" type="button">Cancel</button>
+      </div>
+      <button id="forget" type="button" hidden>Forget saved gateways</button>
+    </main>
+  </body>
+</html>

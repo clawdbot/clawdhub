@@ -1,0 +1,119 @@
+:root {
+  color-scheme: light dark;
+  --bg: #fafafa;
+  --surface: #fff;
+  --ink: #0a0a0a;
+  --muted: #525252;
+  --accent: #b91c1c;
+  --line: #d9d9d9;
+  font:
+    100%/1.55 system-ui,
+    sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0a0a0a;
+    --surface: #121212;
+    --ink: #fafafa;
+    --muted: #b0b0b0;
+    --accent: #dc2626;
+    --line: #414141;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  margin: 0;
+  padding: clamp(2rem, 12vh, 8rem) 1rem;
+}
+main {
+  max-width: 35rem;
+  margin: 0 auto;
+  padding: clamp(1.25rem, 5vw, 2.5rem);
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: var(--surface);
+}
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.75rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.brand {
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 750;
+}
+h1 {
+  margin: 1.75rem 0 0.75rem;
+  font-size: clamp(1.5rem, 5vw, 2rem);
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+}
+p {
+  margin: 0;
+  color: var(--muted);
+}
+samp {
+  display: block;
+  margin-top: 1.25rem;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  padding: 0.75rem 1rem;
+  overflow-wrap: anywhere;
+  font:
+    600 1.05rem/1.5 ui-monospace,
+    monospace;
+}
+#actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1.5rem;
+}
+button {
+  min-height: 44px;
+  padding: 0.5rem 1.25rem;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+}
+button:hover {
+  border-color: var(--ink);
+}
+button:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 3px;
+}
+#continue {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+#continue:hover {
+  filter: brightness(0.9);
+}
+#forget {
+  margin-top: 1rem;
+  padding: 0.5rem 0;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  font-size: 0.875rem;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
