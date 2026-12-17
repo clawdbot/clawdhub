@@ -965,7 +965,14 @@ describe("Template detail composition and interactions", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("opens the corresponding release metadata for each row in the Plugins section", () => {
+  it("opens the pinned registry summary and preserves metadata for the other plugin rows", async () => {
+    mocks.fetchPackageVersion.mockResolvedValue({
+      package: { name: "@maker/release-alerts", family: "code-plugin" },
+      version: {
+        version: "2.0.0",
+        pluginManifestSummary: { manifestIdentity: { description: "Sends release alerts." } },
+      },
+    });
     const workspacePath = ".openclaw/extensions/alerts/openclaw.plugin.json";
     renderTemplate({
       contents:
@@ -986,14 +993,15 @@ describe("Template detail composition and interactions", () => {
     });
     const plugins = within(screen.getByRole("region", { name: "Plugins" }));
     for (const [name, metadata] of [
-      ["@maker/release-alerts", "2.0.0"],
+      ["@maker/release-alerts", "Sends release alerts."],
       ["plugins/handoff", "Bundled · plugins/handoff"],
       ["alerts", "Workspace file · " + workspacePath],
       ["filings", "MCP server"],
     ] as const) {
       fireEvent.click(plugins.getByRole("button", { name: (label) => label.startsWith(name) }));
       const dialog = screen.getByRole("dialog", { name });
-      expect(dialog.textContent).toContain(metadata);
+      await waitFor(() => expect(dialog.textContent).toContain(metadata));
+      expect(dialog.textContent).not.toContain("2.0.0");
       fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
       expect(screen.queryByRole("dialog")).toBeNull();
     }
