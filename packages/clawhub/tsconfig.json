@@ -7,7 +7,6 @@
     "rootDir": "src",
     "strict": true,
     "declaration": true,
-    "sourceMap": true,
     "skipLibCheck": true
   },
   "include": ["src/**/*.ts"],
