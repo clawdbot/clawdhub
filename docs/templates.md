@@ -131,6 +131,11 @@ them in `workspace.files`. Package names and versions must match `package.json`,
 dependency versions must be exact, and MCP environment values must remain
 unresolved `${ENV_VAR}` references.
 
+For remote MCP connections, list the HTTP header names the recipient needs
+in `headerInputs`, for example `headerInputs: [Authorization, X-Key]`. Leave
+out header values. Omit the field when no headers are needed. Older OpenClaw
+versions can reject Templates that use this field.
+
 ## Native settings and bootstrap
 
 Keep native agent settings directly under `agent` in the same `CLAW.md` frontmatter.
