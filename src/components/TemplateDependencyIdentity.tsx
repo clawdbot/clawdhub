@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../../convex/_generated/api";
 import { convexHttp } from "../convex/client";
 import { parseScopedPackageName } from "../lib/pluginRoutes";
@@ -50,9 +50,11 @@ async function lookup(kind: Kind, ref: string) {
 export function TemplateDependencyIdentity({
   kind,
   packageRef,
+  children,
 }: {
   kind: Kind;
   packageRef: string;
+  children?: (label: ReactNode, identity: Awaited<ReturnType<typeof lookup>>) => ReactNode;
 }) {
   const element = useRef<HTMLSpanElement>(null);
   const [identity, setIdentity] = useState<Awaited<ReturnType<typeof lookup>>>(null);
@@ -88,7 +90,7 @@ export function TemplateDependencyIdentity({
       observer?.disconnect();
     };
   }, [kind, packageRef]);
-  return (
+  const label = (
     <span ref={element} className="template-catalog-dependency" title={packageRef}>
       <MarketplaceIcon
         kind={kind}
@@ -109,4 +111,5 @@ export function TemplateDependencyIdentity({
       )}
     </span>
   );
+  return children ? children(label, identity) : label;
 }

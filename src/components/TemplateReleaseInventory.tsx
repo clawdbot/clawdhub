@@ -1,7 +1,6 @@
 import "clawhub-schema/arkConfig";
 import { type } from "arktype";
 import type { TemplateDependencyInventory, TemplateManifest } from "clawhub-schema";
-import { useQuery } from "convex/react";
 import {
   ChevronDown,
   ChevronRight,
@@ -12,20 +11,19 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { api } from "../../convex/_generated/api";
 import { sha256Hex } from "../../convex/lib/hash";
 import type { fetchPackageFile } from "../lib/packageApi";
-import { parseScopedPackageName } from "../lib/pluginRoutes";
 import { publicApiUrl } from "../lib/publicApiUrl";
 import type { TemplateWorkspaceContents } from "../lib/templateDetail";
 import type { TemplateDisplayInventory } from "../lib/templateDisplayInventory";
 import { TemplateFileReader } from "../lib/templateFileReader";
-import { usePluginRouteLinks } from "../lib/usePluginRouteLinks";
 import { CatalogPreviewContent } from "./CatalogPreviewContent";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { stripFrontmatter } from "./skillDetailUtils";
+import { TemplateCapabilityDialog } from "./TemplateCapabilityDialog";
 import { TemplateDependencyIdentity } from "./TemplateDependencyIdentity";
-import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "./ui/dialog";
+import { TemplatePluginDependency } from "./TemplatePluginDependency";
+import { Dialog, DialogDescription, DialogTrigger } from "./ui/dialog";
 import { Skeleton } from "./ui/skeleton";
 
 export function TemplatePersonality({ markdown }: { markdown: string }) {
@@ -96,8 +94,9 @@ type Row = {
   key: string;
   name: string;
   description?: string;
-  catalogKind?: "skill" | "plugin";
-  details: ReactNode;
+  catalogSkill?: boolean;
+  pluginVersion?: string;
+  details?: ReactNode;
   preview?: PreviewSource;
 };
 
@@ -208,30 +207,6 @@ function SkillDocument({ source }: { source: PreviewSource }) {
   );
 }
 
-function UnscopedPluginDependencyLink({ name }: { name: string }) {
-  // A bare dependency is an exact registry package, not an official web shortcut.
-  const result = useQuery(api.packages.getByName, { name });
-  const pkg = result?.package;
-  const ownerHandle =
-    pkg?.name === name && (pkg.family === "code-plugin" || pkg.family === "bundle-plugin")
-      ? result?.owner?.handle
-      : null;
-  if (!ownerHandle)
-    return (
-      <p>{result === undefined ? "Loading plugin listing…" : "Plugin listing unavailable."}</p>
-    );
-  return <PluginListingLink name={name} ownerHandle={ownerHandle} />;
-}
-
-function PluginListingLink(item: { name: string; ownerHandle?: string }) {
-  const getPluginHref = usePluginRouteLinks([item]);
-  return (
-    <p>
-      <a href={getPluginHref(item)}>View plugin on ClawHub</a>
-    </p>
-  );
-}
-
 function CapabilitySection({
   label,
   icon: Icon,
@@ -249,10 +224,14 @@ function CapabilitySection({
       <h2>{label}</h2>
       <div className="template-catalog-group">
         {rows.map((row) => {
+          if (row.pluginVersion !== undefined)
+            return (
+              <TemplatePluginDependency key={row.key} name={row.name} version={row.pluginVersion} />
+            );
           const rowContent = (
             <>
-              {row.catalogKind ? (
-                <TemplateDependencyIdentity kind={row.catalogKind} packageRef={row.name} />
+              {row.catalogSkill ? (
+                <TemplateDependencyIdentity kind="skill" packageRef={row.name} />
               ) : (
                 <>
                   <span className="template-catalog-row-icon">
@@ -275,21 +254,19 @@ function CapabilitySection({
                 </button>
               </DialogTrigger>
               {dialog === "automation" ? (
-                <DialogContent
-                  className="template-automation-dialog"
-                  {...(!row.description && { "aria-describedby": undefined })}
-                >
-                  <header>
+                <TemplateCapabilityDialog
+                  title={row.name}
+                  icon={
                     <span className="template-automation-dialog-icon">
                       <Icon aria-hidden="true" />
                     </span>
-                    <div>
-                      <DialogTitle>{row.name}</DialogTitle>
-                      {row.description && <DialogDescription>{row.description}</DialogDescription>}
-                    </div>
-                  </header>
-                  <div className="template-automation-dialog-body">{row.details}</div>
-                </DialogContent>
+                  }
+                  subtitle={
+                    row.description && <DialogDescription>{row.description}</DialogDescription>
+                  }
+                >
+                  {row.details}
+                </TemplateCapabilityDialog>
               ) : (
                 <CatalogPreviewContent title={row.name} fullHeight={Boolean(row.preview)}>
                   {row.preview ? (
@@ -364,35 +341,31 @@ export function TemplateReleaseInventory({
   const packages = (kind: "skill" | "plugin"): Row[] =>
     dependencies
       .filter((entry) => entry.kind === kind)
-      .map((entry) => ({
-        key: entry.source === "bundled" ? entry.path : entry.ref,
-        name: entry.source === "bundled" ? entry.name || entry.path : entry.ref,
-        catalogKind: entry.source === "clawhub" ? kind : undefined,
-        preview:
-          kind !== "skill"
-            ? undefined
-            : entry.source === "clawhub"
-              ? { skill: entry.ref, version: entry.version }
-              : releaseVersion
-                ? { package: packageName, version: releaseVersion, path: entry.path + "/SKILL.md" }
-                : undefined,
-        details:
-          entry.source === "bundled" ? (
+      .map((entry) => {
+        if (entry.source === "clawhub") {
+          if (kind === "plugin")
+            return { key: entry.ref, name: entry.ref, pluginVersion: entry.version };
+          return {
+            key: entry.ref,
+            name: entry.ref,
+            catalogSkill: true,
+            preview: { skill: entry.ref, version: entry.version },
+          };
+        }
+        return {
+          key: entry.path,
+          name: entry.name || entry.path,
+          preview:
+            kind === "skill" && releaseVersion
+              ? { package: packageName, version: releaseVersion, path: entry.path + "/SKILL.md" }
+              : undefined,
+          details: (
             <>
               Bundled · <code>{entry.path}</code>
             </>
-          ) : (
-            <>
-              {kind === "plugin" ? "Plugin" : "Skill"} · {entry.version}
-              {kind === "plugin" &&
-                (parseScopedPackageName(entry.ref) ? (
-                  <PluginListingLink name={entry.ref} />
-                ) : (
-                  <UnscopedPluginDependencyLink name={entry.ref} />
-                ))}
-            </>
           ),
-      }));
+        };
+      });
   const workspaceRows = (kind: "skills" | "plugins"): Row[] =>
     (workspace?.[kind] ?? []).map((entry) => {
       const path =
