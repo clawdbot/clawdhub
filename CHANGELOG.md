@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Wait seven days before Dependabot proposes routine Bun or GitHub Actions updates.
 - Shrink the CLI download by omitting maps that point to unpublished TypeScript files. Shared schema maps still include their sources.
 
 ## 0.28.0 - 2026-12-09
