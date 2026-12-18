@@ -45,9 +45,27 @@ including #5010 (SkillSpector 2.13.7 `complete_with_caveats`).
   semantic-analyzer accounting; until it exists, a pin bump needs a manual trial
   on real uploads in the Test environment before merge.
 
-## ClawScan judge input limit binding
+## ClawScan complete-bundle reader binding
 
-The default host source for both workers is `ed969ee5cba3cd1577ec402506e66704e6c1f9c5` (merged [ClawScan #227](https://github.com/openclaw/clawscan/pull/227)), with source tree `96e45ed5f58c05c87f1b78dd6c823b875b35ff3f`. The runtime tree is unchanged at `b2a30606b8e045254a197690a453efaf676e2b1b`, so plugins and Templates keep the immutable tools image `ghcr.io/openclaw/clawscan-runtime@sha256:72c4c360b8761d190a60d873528c9e72748cc5a32b907e8dd51d30e7ca37ab53` and the scanner tools qualified for the SkillSpector 2.13.7 binding below.
+The host source for both workers is `ab1b3e4918f6006da25e73b32da2e880e3be0edf`
+(merged [ClawScan #231](https://github.com/openclaw/clawscan/pull/231)), with source
+tree `b002ec55030b15c0781aa92c6ec2d97a2f2e26e9`. The scanner runtime tree and
+immutable image below are unchanged. Fixed-original diagnostic source overrides
+remain separate from this default.
+
+Qualified code-plugin and bundle-plugin jobs use the native whole-plugin AIG MCP
+route; Templates use native Template AIG MCP. Neither passes the legacy bundled
+SkillSpector aggregate to ClawScan. Ordinary skills retain native SkillSpector and
+AIG. The older bundled producer and its consumer policy remain unchanged: support
+for a complete wrapper in the reader alone does not authorize a new production
+producer or weaker evidence admission.
+
+Qualification for this source change still requires the replay gate and real Test
+upload trial above. Source-reader tests alone do not establish consumer qualification.
+
+## Previous ClawScan judge input limit binding
+
+The previous host source for both workers was `ed969ee5cba3cd1577ec402506e66704e6c1f9c5` (merged [ClawScan #227](https://github.com/openclaw/clawscan/pull/227)), with source tree `96e45ed5f58c05c87f1b78dd6c823b875b35ff3f`. The runtime tree is unchanged at `b2a30606b8e045254a197690a453efaf676e2b1b`, so plugins and Templates keep the immutable tools image `ghcr.io/openclaw/clawscan-runtime@sha256:72c4c360b8761d190a60d873528c9e72748cc5a32b907e8dd51d30e7ca37ab53` and the scanner tools qualified for the SkillSpector 2.13.7 binding below.
 
 Changes since that binding:
 
