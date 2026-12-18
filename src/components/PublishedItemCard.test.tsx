@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
   displaySectionsToCatalogGroups,
@@ -186,6 +186,46 @@ describe("PublishedItemCard", () => {
     expect(link.getAttribute("href")).toBe("/expediagroup/plugins/travel-gateway");
     expect(screen.getByText("@expediagroup")).toBeTruthy();
   });
+});
+
+it("resolves exact publisher package names but never reconstructs one from a legacy href", async () => {
+  const fetcher = vi.fn((_url: string, init: RequestInit & { body: string }) => {
+    const items = JSON.parse(init.body).args[0].items as Array<{
+      name: string;
+      ownerHandle: string;
+    }>;
+    return Promise.resolve(
+      Response.json({
+        status: "success",
+        logLines: [],
+        value: items.map((item) => ({ ...item, officialId: "confirmed" })),
+      }),
+    );
+  });
+  vi.stubEnv("VITE_CONVEX_URL", "https://test.convex.cloud");
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    const item = { ...basePlugin, icon: null, href: "/owner/plugins/test-plugin" };
+    await act(async () =>
+      render(
+        <>
+          <PublishedItemCard item={item} pluginOwner="owner" />
+          <PublishedItemCard item={{ ...item, slug: "test-plugin" }} pluginOwner="owner" />
+        </>,
+      ),
+    );
+    expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
+      item.href,
+      "/plugins/confirmed",
+    ]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetcher.mock.calls[0]![1].body).args[0].items).toEqual([
+      { name: "test-plugin", ownerHandle: "owner" },
+    ]);
+  } finally {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  }
 });
 
 describe("PublisherGroupedCatalog", () => {

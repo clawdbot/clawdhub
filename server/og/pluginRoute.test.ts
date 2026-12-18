@@ -11,6 +11,8 @@ const getWatermarkDataUrlMock = vi.fn();
 const ensureResvgWasmMock = vi.fn();
 const getFontBuffersMock = vi.fn();
 const buildPluginOgSvgMock = vi.fn();
+const fetchImageDataUrlMock = vi.fn();
+const fetchPublisherProfileImageDataUrlMock = vi.fn();
 const renderAsPngMock = vi.fn();
 const freeMock = vi.fn();
 const imageFreeMock = vi.fn();
@@ -51,7 +53,9 @@ vi.mock("./ogAssets", () => ({
 }));
 
 vi.mock("./fetchImageDataUrl", () => ({
-  fetchImageDataUrl: vi.fn(async () => null),
+  fetchImageDataUrl: (...args: unknown[]) => fetchImageDataUrlMock(...args),
+  fetchPublisherProfileImageDataUrl: (...args: unknown[]) =>
+    fetchPublisherProfileImageDataUrlMock(...args),
 }));
 
 vi.mock("./pluginOgSvg", () => ({
@@ -72,6 +76,8 @@ beforeEach(() => {
   ensureResvgWasmMock.mockReset();
   getFontBuffersMock.mockReset();
   buildPluginOgSvgMock.mockReset();
+  fetchImageDataUrlMock.mockReset();
+  fetchPublisherProfileImageDataUrlMock.mockReset();
   renderAsPngMock.mockReset();
   freeMock.mockReset();
   imageFreeMock.mockReset();
@@ -82,6 +88,8 @@ beforeEach(() => {
   ensureResvgWasmMock.mockResolvedValue(undefined);
   getFontBuffersMock.mockResolvedValue([new Uint8Array([1, 2, 3])]);
   buildPluginOgSvgMock.mockReturnValue("<svg>plugin</svg>");
+  fetchImageDataUrlMock.mockResolvedValue(null);
+  fetchPublisherProfileImageDataUrlMock.mockResolvedValue(null);
   renderAsPngMock.mockReturnValue(new Uint8Array([7, 8, 9]));
 });
 
@@ -103,18 +111,18 @@ describe("plugin og route", () => {
     expect(resvgCtorMock).not.toHaveBeenCalled();
   });
 
-  it("does not render pending plugin scans as passing", async () => {
+  it("keeps downloads but omits an unavailable audit", async () => {
     getQueryMock.mockReturnValue({ name: "@openclaw/codex" });
     getRequestHostMock.mockReturnValue("preview.clawhub.ai");
     fetchPluginOgMetaMock.mockResolvedValue({
       name: "@openclaw/codex",
       owner: "openclaw",
+      icon: null,
       ownerImage: null,
-      latestVersion: null,
+      latestVersion: "1.0.0",
       displayName: "Codex",
       summary: "OpenClaw Codex harness.",
       stats: { downloads: 1200 },
-      verification: { scanStatus: "pending" },
     });
 
     const handler = (await import("../routes/og/plugin.png")).default;
@@ -125,50 +133,74 @@ describe("plugin og route", () => {
       "https://preview.clawhub.ai",
     );
     expect(response.headers.get("Content-Type")).toBe("image/png");
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(buildPluginOgSvgMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        stats: [
-          { value: "1.2k", label: "Downloads" },
-          { value: "PENDING", label: "Audit" },
-        ],
+        stats: [{ value: "1.2k", label: "Downloads" }],
       }),
     );
   });
 
-  it("only renders PASS for explicit clean plugin scans", async () => {
-    getQueryMock.mockReturnValue({ name: "@openclaw/codex" });
-    fetchPluginOgMetaMock.mockResolvedValue({
-      name: "@openclaw/codex",
-      owner: "openclaw",
-      ownerImage: null,
-      latestVersion: "1.0.0",
-      displayName: "Codex",
-      summary: "OpenClaw Codex harness.",
-      stats: { downloads: 1200 },
-      verification: { scanStatus: "clean" },
-    });
+  it.each(["clean", "suspicious", "malicious", "pending", "not-run"])(
+    "shows the registry audit (%s) alongside the plugin icon, ignoring query claims",
+    async (scanStatus) => {
+      getQueryMock.mockReturnValue({ name: "@warden-protocol/warden", audit: "PASS" });
+      fetchPluginOgMetaMock.mockResolvedValue({
+        name: "@warden-protocol/warden",
+        owner: "warden-protocol",
+        icon: "https://clawhub.ai/api/v1/skill-icons/abc",
+        latestVersion: "1.0.0",
+        scanStatus,
+        stats: { downloads: 10 },
+      });
+      fetchPublisherProfileImageDataUrlMock.mockResolvedValue("data:image/png;base64,ICON");
+      const handler = (await import("../routes/og/plugin.png")).default;
+      const response = (await handler({} as never)) as Response;
+      expect(buildPluginOgSvgMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          avatarDataUrl: "data:image/png;base64,ICON",
+          ownerLabel: "@warden-protocol",
+          stats: [
+            { value: "10", label: "Downloads" },
+            { value: scanStatus.toUpperCase().replace("-", " "), label: "Audit" },
+          ],
+        }),
+      );
+      expect(response.headers.get("Cache-Control")).toBe("public, max-age=300");
+    },
+  );
 
+  it("does not cache a transient plugin icon failure", async () => {
+    getQueryMock.mockReturnValue({ name: "example" });
+    fetchPluginOgMetaMock.mockResolvedValue({
+      icon: "https://clawhub.ai/api/v1/skill-icons/abc",
+      latestVersion: "1.0.0",
+      scanStatus: "clean",
+      stats: { downloads: 3 },
+    });
     const handler = (await import("../routes/og/plugin.png")).default;
     const response = (await handler({} as never)) as Response;
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+  });
 
-    expect(response.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
+  it("does not attach the registry audit to custom display fields", async () => {
+    getQueryMock.mockReturnValue({ name: "example", title: "Another plugin" });
+    fetchPluginOgMetaMock.mockResolvedValue({ scanStatus: "clean", stats: { downloads: 3 } });
+    const handler = (await import("../routes/og/plugin.png")).default;
+    await handler({} as never);
     expect(buildPluginOgSvgMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        stats: [
-          { value: "1.2k", label: "Downloads" },
-          { value: "PASS", label: "Audit" },
-        ],
-      }),
+      expect.objectContaining({ stats: [{ value: "3", label: "Downloads" }] }),
     );
   });
 
-  it("renders unknown audit state when metadata is not fetched", async () => {
+  it("ignores an audit query param", async () => {
     getQueryMock.mockReturnValue({
       name: "@openclaw/codex",
       owner: "openclaw",
       title: "Codex",
       description: "OpenClaw Codex harness.",
       downloads: "0",
+      audit: "Audit PASS",
     });
 
     const handler = (await import("../routes/og/plugin.png")).default;
@@ -177,11 +209,58 @@ describe("plugin og route", () => {
     expect(fetchPluginOgMetaMock).not.toHaveBeenCalled();
     expect(buildPluginOgSvgMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        stats: [
-          { value: "0", label: "Downloads" },
-          { value: "UNKNOWN", label: "Audit" },
-        ],
+        stats: [{ value: "0", label: "Downloads" }],
       }),
+    );
+  });
+
+  it("shows the plugin's own icon instead of the publisher avatar", async () => {
+    getQueryMock.mockReturnValue({ name: "@openclaw/suno" });
+    fetchPluginOgMetaMock.mockResolvedValue({
+      name: "@openclaw/suno",
+      owner: "openclaw",
+      icon: "https://clawhub.ai/api/v1/skill-icons/abc",
+      ownerImage: "https://avatars.githubusercontent.com/u/1",
+      latestVersion: "1.0.0",
+      displayName: "Suno",
+      summary: "Create songs.",
+      stats: { downloads: 2 },
+    });
+    fetchPublisherProfileImageDataUrlMock.mockResolvedValue("data:image/png;base64,ICON");
+    fetchImageDataUrlMock.mockResolvedValue("data:image/png;base64,OWNER");
+
+    const handler = (await import("../routes/og/plugin.png")).default;
+    await handler({} as never);
+
+    expect(fetchPublisherProfileImageDataUrlMock).toHaveBeenCalledWith(
+      "https://clawhub.ai/api/v1/skill-icons/abc",
+    );
+    expect(fetchImageDataUrlMock).not.toHaveBeenCalled();
+    expect(buildPluginOgSvgMock).toHaveBeenCalledWith(
+      expect.objectContaining({ avatarDataUrl: "data:image/png;base64,ICON" }),
+    );
+  });
+
+  it("falls back to the publisher avatar when the plugin has no usable icon", async () => {
+    getQueryMock.mockReturnValue({ name: "@openclaw/codex" });
+    fetchPluginOgMetaMock.mockResolvedValue({
+      name: "@openclaw/codex",
+      owner: "openclaw",
+      icon: null,
+      ownerImage: "https://avatars.githubusercontent.com/u/1",
+      latestVersion: "1.0.0",
+      displayName: "Codex",
+      summary: "OpenClaw Codex harness.",
+      stats: { downloads: 1200 },
+    });
+    fetchImageDataUrlMock.mockResolvedValue("data:image/png;base64,OWNER");
+
+    const handler = (await import("../routes/og/plugin.png")).default;
+    await handler({} as never);
+
+    expect(fetchImageDataUrlMock).toHaveBeenCalledWith("https://avatars.githubusercontent.com/u/1");
+    expect(buildPluginOgSvgMock).toHaveBeenCalledWith(
+      expect.objectContaining({ avatarDataUrl: "data:image/png;base64,OWNER" }),
     );
   });
 
@@ -201,10 +280,7 @@ describe("plugin og route", () => {
     expect(fetchPluginOgMetaMock).not.toHaveBeenCalled();
     expect(buildPluginOgSvgMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        stats: [
-          { value: "0", label: "Downloads" },
-          { value: "UNKNOWN", label: "Audit" },
-        ],
+        stats: [{ value: "0", label: "Downloads" }],
       }),
     );
   });

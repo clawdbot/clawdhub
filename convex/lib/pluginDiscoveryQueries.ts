@@ -127,8 +127,10 @@ export async function listCuratedPluginCategoryPage(
   // Within a tier, downloads descend and canonical names ascend across page boundaries.
   let remaining = MAX_PUBLIC_LIST_FILTER_SCAN_DOCUMENTS;
   while (page.length < targetCount && remaining > 0) {
+    let rows: PackageDigestLike[] = [];
     if (!state.name) {
-      const next = await ctx.db
+      const limit = Math.min(remaining, targetCount - page.length, 8) + 1;
+      const batch = await ctx.db
         .query("packagePluginCategorySearchDigest")
         .withIndex("by_active_category_downloads_name", (q) => {
           const range = q.eq("softDeletedAt", undefined).eq("pluginCategory", args.category);
@@ -137,34 +139,54 @@ export async function listCuratedPluginCategoryPage(
             : range.lt("stats.downloads", state.downloads ?? undefined);
         })
         .order("desc")
-        .first();
-      if (!next) {
+        .take(limit);
+      if (!batch.length) {
         if (state.tier !== "official" || args.isOfficial === true) return result(true);
         state.tier = "community";
         delete state.downloads;
         delete state.name;
         continue;
       }
-      state.downloads = next.stats?.downloads ?? null;
-      state.name = "";
+      // A descending scan reverses names too. Only invert complete download groups;
+      // a tie cut by the batch boundary must start from its lowest name.
+      for (let first = 0; first < batch.length;) {
+        let end = first + 1;
+        while (end < batch.length && batch[end].stats?.downloads === batch[first].stats?.downloads)
+          end++;
+        if (end === limit) break;
+        for (let i = end - 1; i >= first; i--) rows.push(batch[i]);
+        first = end;
+      }
+      if (!rows.length) {
+        state.downloads = batch[0].stats?.downloads ?? null;
+        state.name = "";
+      }
     }
-    const rows = await ctx.db
-      .query("packagePluginCategorySearchDigest")
-      .withIndex("by_active_category_downloads_name", (q) =>
-        q
-          .eq("softDeletedAt", undefined)
-          .eq("pluginCategory", args.category)
-          .eq("stats.downloads", state.downloads ?? undefined)
-          .gt("name", state.name!),
-      )
-      .order("asc")
-      .take(Math.min(remaining, Math.max(targetCount - page.length, 20)));
-    if (rows.length === 0) {
-      delete state.name;
-      continue;
+    const completeGroups = rows.length > 0;
+    if (!completeGroups) {
+      const count = Math.min(
+        remaining,
+        state.name ? Math.max(20, targetCount - page.length) : targetCount - page.length,
+      );
+      rows = await ctx.db
+        .query("packagePluginCategorySearchDigest")
+        .withIndex("by_active_category_downloads_name", (q) =>
+          q
+            .eq("softDeletedAt", undefined)
+            .eq("pluginCategory", args.category)
+            .eq("stats.downloads", state.downloads ?? undefined)
+            .gt("name", state.name!),
+        )
+        .order("asc")
+        .take(count);
+      if (rows.length === 0) {
+        delete state.name;
+        continue;
+      }
     }
     for (const digest of rows) {
       remaining -= 1;
+      state.downloads = digest.stats?.downloads ?? null;
       state.name = digest.name;
       if (
         !pinNames.has(digest.name) &&
@@ -179,6 +201,7 @@ export async function listCuratedPluginCategoryPage(
         page.push(digest);
       if (page.length >= targetCount) return result(false);
     }
+    if (completeGroups && remaining > 0) delete state.name;
   }
   return result(false);
 }

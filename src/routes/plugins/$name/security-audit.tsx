@@ -37,7 +37,7 @@ export async function loadPluginSecurityAudit(
       const candidateDetail = await fetchPackageDetail(candidateName);
       if (candidateDetail.package) {
         detail = candidateDetail;
-        resolvedName = candidateName;
+        resolvedName = candidateDetail.package.name;
         break;
       }
       detail = candidateDetail;

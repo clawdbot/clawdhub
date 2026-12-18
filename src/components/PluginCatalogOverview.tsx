@@ -4,11 +4,15 @@ import { defaultUrlTransform } from "react-markdown";
 import { resolvePackageReadmeHref } from "../lib/skillReadmeLinks";
 import { CatalogPreviewContent } from "./CatalogPreviewContent";
 import { MarkdownPreview } from "./MarkdownPreview";
+import { MarketplaceIcon } from "./MarketplaceIcon";
 import { PluginSkillPreview } from "./PluginSkillPreview";
 import { Dialog, DialogTrigger } from "./ui/dialog";
 import "./PluginCatalogOverview.css";
 
+type PluginPresentation = { title: string; icon?: string | null; summary?: string | null };
+
 type OverviewProps = {
+  plugin: PluginPresentation;
   manifest: PluginManifestSummary | null;
   publisherHandle?: string;
   packageName: string;
@@ -156,21 +160,19 @@ function CapabilitySection({
 }
 
 function RowContent({
-  path,
+  icon,
   name,
   description,
   chevron,
 }: {
-  path: string;
+  icon: ReactNode;
   name: string;
   description?: string;
   chevron?: boolean;
 }) {
   return (
     <>
-      <span className="catalog-icon">
-        <Glyph path={path} />
-      </span>
+      <span className="catalog-icon">{icon}</span>
       <span className="catalog-row-text">
         <span className="catalog-row-title">{name}</span>
         {description ? <span className="catalog-row-description">{description}</span> : null}
@@ -192,7 +194,7 @@ function SkillRow({
 }: Pick<OverviewProps, "packageName" | "version" | "publisherHandle"> & { skill: BundledSkill }) {
   const row = (
     <RowContent
-      path={iconPaths.book}
+      icon={<Glyph path={iconPaths.book} />}
       name={skill.name}
       description={skill.description}
       chevron={Boolean(version)}
@@ -216,9 +218,21 @@ function SkillRow({
   );
 }
 
-const authLabels = { oauth: "OAuth", "api-key": "API key", none: "None" };
+const transportLabels = {
+  "streamable-http": "Streamable HTTP",
+  sse: "Server-sent events",
+  stdio: "Standard I/O",
+};
+const authLabels = { oauth: "OAuth", "api-key": "API key", none: "Not specified" };
 
-function McpRow({ server }: { server: McpServer }) {
+function AppRow({ server, plugin }: { server: McpServer; plugin?: PluginPresentation }) {
+  const title = plugin?.title ?? server.name;
+  const appId = server.name !== title ? server.name : undefined;
+  const icon = plugin?.icon ? (
+    <MarketplaceIcon kind="plugin" label={title} imageUrl={plugin.icon} tone="muted" />
+  ) : (
+    <Glyph path={iconPaths.serverRack} />
+  );
   const fields = [
     [
       "Endpoint",
@@ -226,7 +240,7 @@ function McpRow({ server }: { server: McpServer }) {
         ? "Withheld because the endpoint may contain private connection details."
         : server.url,
     ],
-    ["Transport", server.transport],
+    ["Transport", server.transport ? transportLabels[server.transport] : undefined],
     ["Authentication", server.auth ? authLabels[server.auth] : undefined],
     ["Requested permissions", server.scope],
   ].filter(([, value]) => value);
@@ -234,13 +248,19 @@ function McpRow({ server }: { server: McpServer }) {
     <Dialog>
       <DialogTrigger asChild>
         <button type="button" className="catalog-row">
-          <RowContent path={iconPaths.serverRack} name={server.name} chevron />
+          <RowContent icon={icon} name={title} description={plugin?.summary ?? undefined} chevron />
         </button>
       </DialogTrigger>
-      <CatalogPreviewContent title={server.name} icon={<Glyph path={iconPaths.serverRack} />}>
+      <CatalogPreviewContent title={title} description={plugin?.summary ?? undefined} icon={icon}>
         <div className="catalog-server-details">
-          {fields.length ? (
+          {appId || fields.length ? (
             <dl>
+              {appId ? (
+                <>
+                  <dt>App ID</dt>
+                  <dd>{appId}</dd>
+                </>
+              ) : null}
               {fields.map(([label, value]) => (
                 <Fragment key={label}>
                   <dt>{label}</dt>
@@ -332,6 +352,7 @@ function ReadmeWell({
 }
 
 export function PluginCatalogOverview({
+  plugin,
   manifest,
   publisherHandle,
   packageName,
@@ -353,7 +374,7 @@ export function PluginCatalogOverview({
         <CapabilitySection title="Capabilities">
           {capabilities.map(({ family, path, name, description }) => (
             <div className="catalog-row" key={family}>
-              <RowContent path={path} name={name} description={description} />
+              <RowContent icon={<Glyph path={path} />} name={name} description={description} />
             </div>
           ))}
         </CapabilitySection>
@@ -375,18 +396,19 @@ export function PluginCatalogOverview({
         <CapabilitySection title="Tools">
           {tools.map((name) => (
             <div className="catalog-row" key={name}>
-              <RowContent path={iconPaths.wrench} name={name} />
+              <RowContent icon={<Glyph path={iconPaths.wrench} />} name={name} />
             </div>
           ))}
         </CapabilitySection>
       ) : null}
       {servers.length ? (
-        <CapabilitySection
-          id="mcp-servers"
-          title={servers.length === 1 ? "MCP server" : "MCP servers"}
-        >
+        <CapabilitySection id="mcp-servers" title="Apps">
           {servers.map((server) => (
-            <McpRow key={server.name} server={server} />
+            <AppRow
+              key={server.name}
+              server={server}
+              plugin={servers.length === 1 ? plugin : undefined}
+            />
           ))}
         </CapabilitySection>
       ) : null}

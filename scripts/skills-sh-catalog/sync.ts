@@ -323,11 +323,15 @@ export async function runSkillsShSync(options: {
         page: requiredInteger(run.page, "page"),
         offset: requiredInteger(run.offset, "offset"),
       };
-      let result: Awaited<ReturnType<typeof callRaw>>;
+      let result: Awaited<ReturnType<typeof callRaw>> | undefined;
       try {
         result = await callRaw(request);
       } catch (error) {
         if (!isTransportTimeout(error)) throw error;
+      }
+      // A gateway timeout can race a committed batch just like a local fetch timeout.
+      // Read the exact run and wait out its lease before retrying either one.
+      if (!result || result.response.status === 504) {
         transportTimeouts += 1;
         run = await reconcileTimedOutStep(request);
         const cursorAdvanced = run.page !== request.page || run.offset !== request.offset;

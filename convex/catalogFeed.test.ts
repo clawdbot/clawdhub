@@ -58,6 +58,7 @@ function makePackage(overrides: Record<string, unknown> = {}) {
     isOfficial: true,
     latestReleaseId: "packageReleases:1",
     softDeletedAt: undefined,
+    stats: { downloads: 0, installs: 0, stars: 0, versions: 1 },
     ...overrides,
     family: overrides.family === "template" ? "claw" : (overrides.family ?? "code-plugin"),
   };
@@ -238,6 +239,8 @@ describe("catalog feed projection", () => {
         version: "1.2.3",
         state: "available",
         featured: false,
+        categories: ["other"],
+        downloads: 0,
         publisher: { id: "openclaw", trust: "official" },
         install: {
           candidates: [
@@ -252,6 +255,46 @@ describe("catalog feed projection", () => {
       },
     ]);
   });
+
+  it("projects the list API's categories and the download count at publication", async () => {
+    const result = await listOfficialEntriesHandler(
+      makeCtx(
+        [
+          makePackage({
+            family: "bundle-plugin",
+            categories: ["documents-files", "productivity"],
+            stats: { downloads: 4885, installs: 5, stars: 0, versions: 2 },
+          }),
+        ],
+        { "packageReleases:1": makeRelease() },
+      ),
+      { family: "bundle-plugin" },
+    );
+
+    expect(result).toEqual([
+      expect.objectContaining({
+        id: "@openclaw/demo",
+        categories: ["documents-files", "productivity"],
+        downloads: 4885,
+      }),
+    ]);
+  });
+
+  it.each([-1, 1.5, Number.NaN])(
+    "publishes a plugin without a count the feed would reject: %s",
+    async (downloads) => {
+      const result = await listOfficialEntriesHandler(
+        makeCtx([makePackage({ stats: { downloads, installs: 0, stars: 0, versions: 1 } })], {
+          "packageReleases:1": makeRelease(),
+        }),
+        { family: "code-plugin" },
+      );
+
+      expect(result).toHaveLength(1);
+      expect(result[0]).toMatchObject({ id: "@openclaw/demo", categories: ["other"] });
+      expect(result[0]).not.toHaveProperty("downloads");
+    },
+  );
 
   it.each([
     { publicationStatus: "pending" },

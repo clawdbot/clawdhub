@@ -364,6 +364,47 @@ describe("publisher stat maintenance", () => {
     expect(ctx.db.query).not.toHaveBeenCalled();
   });
 
+  it("removes a consolidated listing from both stored and recomputed counts, not usage totals", async () => {
+    const publisher = {
+      ...emptyPublisherStatsContribution(),
+      publishedPackages: 2,
+      totalDownloads: 20,
+      totalInstalls: 8,
+      totalStars: 4,
+    };
+    const canonical = makePackage({ _id: "packages:canonical" });
+    const original = makePackage({});
+    const alias = makePackage({ consolidatedInto: "packages:canonical" });
+    const { ctx, patch } = publisherDb({ publisher, packages: [canonical, alias] });
+
+    await adjustPublisherStatsForPackageChange(ctx as never, original, alias);
+    const expected = { ...publisher, publishedPackages: 1 };
+    expect(patch).toHaveBeenCalledWith("publishers:alice", expected);
+    await expect(
+      recomputePublisherStats(ctx as never, "publishers:alice" as never),
+    ).resolves.toEqual(expected);
+  });
+
+  it("restores an alias listing without a full catalog rescan", async () => {
+    const publisher = {
+      ...emptyPublisherStatsContribution(),
+      publishedPackages: 1,
+      totalDownloads: 20,
+      totalInstalls: 8,
+      totalStars: 4,
+    };
+    const { ctx, patch } = publisherDb({ publisher, packages: [] });
+
+    await adjustPublisherStatsForPackageChange(
+      ctx as never,
+      makePackage({ consolidatedInto: "packages:canonical" }),
+      makePackage({}),
+    );
+
+    expect(ctx.db.query).not.toHaveBeenCalled();
+    expect(patch).toHaveBeenCalledWith("publishers:alice", { ...publisher, publishedPackages: 2 });
+  });
+
   it("does not count a staged package that has no published release", async () => {
     const ctx = {
       db: {

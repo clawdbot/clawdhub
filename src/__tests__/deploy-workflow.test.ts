@@ -79,7 +79,7 @@ describe("production deploy workflow", () => {
       "Stamp Convex deploy time",
       "Publish promotions feed snapshot",
       "Verify Convex contract",
-      "Verify dark rollout capabilities",
+      "Verify deployed rollout capabilities",
       "Restore external skill rollouts",
       "Verify restored external skill rollouts",
     ]);
@@ -88,7 +88,7 @@ describe("production deploy workflow", () => {
     expect(tagJob?.needs).toEqual(["validate-deploy-request", "deploy-production"]);
   });
 
-  it("fails closed on active rollouts unless a backend deploy explicitly pauses and restores them", async () => {
+  it("verifies preserved rollout capabilities or explicitly pauses and restores for backend maintenance", async () => {
     const workflow = parseYaml(
       await readFile(".github/workflows/deploy.yml", "utf8"),
     ) as DeployWorkflow;
@@ -97,7 +97,9 @@ describe("production deploy workflow", () => {
     const resolveMode = validateSteps.find((step) => step.name === "Resolve deploy mode");
     const inspect = steps.find((step) => step.name === "Inspect external skill rollout modes");
     const pause = steps.find((step) => step.name === "Pause external skill rollouts");
-    const verifyDark = steps.find((step) => step.name === "Verify dark rollout capabilities");
+    const verifyDeployed = steps.find(
+      (step) => step.name === "Verify deployed rollout capabilities",
+    );
     const restore = steps.find((step) => step.name === "Restore external skill rollouts");
     const verifyRestored = steps.find(
       (step) => step.name === "Verify restored external skill rollouts",
@@ -131,10 +133,12 @@ describe("production deploy workflow", () => {
     expect(pause?.run).toContain(
       "scripts/set-release-convex-env.mjs CLAWHUB_GITHUB_SKILL_SYNC_ROLLOUT_MODE off",
     );
-    expect(verifyDark?.run).toContain("rolloutCapabilities:getPublicCapabilities");
-    expect(verifyDark?.run).toContain('.environment == "production"');
-    expect(verifyDark?.run).toContain(".skillsSh.runtimeEnabled == false");
-    expect(verifyDark?.run).toContain(".githubSkillSync.selfServiceEnabled == false");
+    expect(inspect?.run).toContain("verify-release-rollouts.sh capture");
+    expect(verifyDeployed?.if).toBe(
+      "needs.validate-deploy-request.outputs.deploy_backend == 'true'",
+    );
+    expect(verifyDeployed?.run).toContain("verify-release-rollouts.sh paused off off");
+    expect(verifyDeployed?.run).toContain("verify-release-rollouts.sh verify");
     expect(restore?.if).toContain("always()");
     expect(restore?.run).toContain(
       'scripts/set-release-convex-env.mjs CLAWHUB_SKILLS_SH_ROLLOUT_MODE "$SKILLS_SH_RESTORE_MODE"',
@@ -143,18 +147,17 @@ describe("production deploy workflow", () => {
       'scripts/set-release-convex-env.mjs CLAWHUB_GITHUB_SKILL_SYNC_ROLLOUT_MODE "$GITHUB_SKILL_SYNC_RESTORE_MODE"',
     );
     expect(verifyRestored?.if).toContain("always()");
-    expect(verifyRestored?.run).toContain(".skillsSh.mode == $skills_sh_mode");
-    expect(verifyRestored?.run).toContain(".githubSkillSync.mode == $github_skill_sync_mode");
+    expect(verifyRestored?.run).toContain("verify-release-rollouts.sh verify");
 
     const pauseIndex = steps.indexOf(pause!);
     const deployIndex = steps.findIndex((step) => step.name === "Deploy Convex");
-    const verifyDarkIndex = steps.indexOf(verifyDark!);
+    const verifyDeployedIndex = steps.indexOf(verifyDeployed!);
     const restoreIndex = steps.indexOf(restore!);
     const verifyRestoredIndex = steps.indexOf(verifyRestored!);
     const smokeIndex = steps.findIndex((step) => step.name === "Smoke test production HTTP");
     expect(pauseIndex).toBeLessThan(deployIndex);
-    expect(deployIndex).toBeLessThan(verifyDarkIndex);
-    expect(verifyDarkIndex).toBeLessThan(restoreIndex);
+    expect(deployIndex).toBeLessThan(verifyDeployedIndex);
+    expect(verifyDeployedIndex).toBeLessThan(restoreIndex);
     expect(restoreIndex).toBeLessThan(verifyRestoredIndex);
     expect(verifyRestoredIndex).toBeLessThan(smokeIndex);
   });

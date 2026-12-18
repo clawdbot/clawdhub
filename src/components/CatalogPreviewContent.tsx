@@ -7,11 +7,13 @@ export function CatalogPreviewContent({
   title,
   description,
   icon,
+  fullHeight,
   children,
 }: {
   title: string;
   description?: string;
   icon?: ReactNode;
+  fullHeight?: boolean;
   children: ReactNode;
 }) {
   const heading = (
@@ -23,6 +25,7 @@ export function CatalogPreviewContent({
   return (
     <DialogContent
       className="catalog-preview-dialog"
+      data-full-height={fullHeight || undefined}
       onFocusCapture={(event) => {
         // The focus trap wraps with preventScroll; keep the focused control in this scrollport.
         if (event.target instanceof HTMLElement) {

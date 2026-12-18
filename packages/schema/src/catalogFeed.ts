@@ -1,5 +1,6 @@
 import "./arkConfig.js";
 import { type inferred, type } from "arktype";
+import { isPluginCategorySlug } from "./catalogMetadata.js";
 import { assertFeedTiming, serializeFeedEnvelope } from "./feedEnvelope.js";
 
 export const CatalogFeedStateSchema = type(
@@ -54,6 +55,10 @@ const CatalogFeedEntryBaseSchema = {
 export const CatalogFeedPluginEntrySchema = type({
   ...CatalogFeedEntryBaseSchema,
   type: '"plugin"',
+  // Additive v1 plugin metadata, matching the list API's `categories` and `stats.downloads`.
+  // `downloads` is the total at `generatedAt`, not a live count.
+  categories: "string[]?",
+  downloads: "number?",
 });
 export type CatalogFeedPluginEntry = (typeof CatalogFeedPluginEntrySchema)[inferred];
 
@@ -106,6 +111,21 @@ export function parseCatalogFeed(value: unknown): CatalogFeed {
     ) {
       throw new Error("Catalog feed featuredAt requires a featured entry and epoch milliseconds");
     }
+    if (entry.type !== "plugin") continue;
+    if (
+      entry.categories !== undefined &&
+      (entry.categories.length === 0 ||
+        new Set(entry.categories).size !== entry.categories.length ||
+        !entry.categories.every((category) => isPluginCategorySlug(category)))
+    ) {
+      throw new Error("Catalog feed categories must be unique plugin category slugs");
+    }
+    if (
+      entry.downloads !== undefined &&
+      (!Number.isSafeInteger(entry.downloads) || entry.downloads < 0)
+    ) {
+      throw new Error("Catalog feed downloads must be a non-negative integer");
+    }
   }
   return feed;
 }
@@ -124,6 +144,13 @@ export function serializeCatalogFeed(feed: CatalogFeed): string {
       state: entry.state,
       ...(entry.featured === undefined ? {} : { featured: entry.featured }),
       ...(entry.featuredAt === undefined ? {} : { featuredAt: entry.featuredAt }),
+      // Category order is the publisher's: the first slug is the primary category.
+      ...(entry.type === "plugin" && entry.categories !== undefined
+        ? { categories: [...entry.categories] }
+        : {}),
+      ...(entry.type === "plugin" && entry.downloads !== undefined
+        ? { downloads: entry.downloads }
+        : {}),
       publisher: {
         id: entry.publisher.id,
         trust: entry.publisher.trust,

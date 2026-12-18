@@ -285,8 +285,8 @@ describe("manual plugin search attribution", () => {
     });
     await router.load();
     render(<RouterProvider router={router} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Search catalog" }));
-    const input = await screen.findByRole("searchbox", { name: "Search plugins" });
+    fireEvent.click(await screen.findByRole("button", { name: "Filter featured plugins" }));
+    const input = await screen.findByRole("searchbox", { name: "Filter featured plugins" });
     fireEvent.change(input, { target: { value: "n" } });
     fireEvent.change(input, { target: { value: "notion" } });
     await waitFor(() =>
@@ -297,10 +297,22 @@ describe("manual plugin search attribution", () => {
     expect(search.searchParams.get("limit")).toBe("20");
     fireEvent.change(input, { target: { value: "notion " } });
     fireEvent.click(screen.getByRole("tab", { name: "Official" }));
+    expect(screen.getByRole("link", { name: "Search all plugins" }).getAttribute("href")).toBe(
+      "/plugins?q=notion",
+    );
     await waitFor(() =>
       expect(requests.filter((url) => url.pathname.endsWith("/plugins/search"))).toHaveLength(2),
     );
     expect(requests.filter((url) => url.searchParams.has("searchSource"))).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Skills" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Filter featured skills" }), {
+      target: { value: "  docs & tools  " },
+    });
+    const fullSkillsUrl = new URL(
+      screen.getByRole<HTMLAnchorElement>("link", { name: "Search all skills" }).href,
+    );
+    expect(fullSkillsUrl.pathname).toBe("/skills");
+    expect([...fullSkillsUrl.searchParams]).toEqual([["q", "docs & tools"]]);
   });
 
   it("starts a new manual intent after clearing and retyping the same plugin query", async () => {

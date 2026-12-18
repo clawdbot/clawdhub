@@ -39,7 +39,7 @@
   "dependencies": {
     "@clack/prompts": "1.9.0",
     "@openclaw/plugin-inspector": "0.5.0",
-    "arktype": "3.0.4",
+    "arktype": "3.0.6",
     "commander": "15.1.0",
     "croner": "11.1.0",
     "fflate": "0.8.3",

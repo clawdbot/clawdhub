@@ -3,6 +3,9 @@
 ## Unreleased
 
 - Plugins: summarize a bundle plugin from its manifest description when `package.json` has none, instead of the first line of its README.
+- Fixed-original scanner diagnostics: restore Ego Browser 2.1.0 and Whetstone 0.1.1 inputs from manifest-verified public source snapshots, with explicit retrieval provenance.
+- Wait seven days before Dependabot proposes routine Bun or GitHub Actions updates.
+- Shrink the CLI download by omitting maps that point to unpublished TypeScript files. Shared schema maps still include their sources.
 
 ## 0.28.0 - 2026-12-09
 

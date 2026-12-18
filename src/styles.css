@@ -14542,6 +14542,27 @@ a.search-empty-action {
   margin-bottom: 28px;
 }
 
+.home-v2-listing-filter-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 16px;
+  margin-top: 6px;
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.home-v2-listing-filter-context a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .home-v2-listing-toolbar {
   display: flex;
   align-items: center;
@@ -15065,29 +15086,6 @@ a.search-empty-action {
   height: 17px;
 }
 
-.marketplace-icon:has(.marketplace-icon-publisher-mark) {
-  position: relative;
-}
-
-.marketplace-icon-publisher-mark {
-  position: absolute;
-  inset-inline-end: 0;
-  inset-block-end: 0;
-  display: grid;
-  place-items: center;
-  width: 15px;
-  height: 15px;
-  border-start-start-radius: 4px;
-  background: #222;
-  color: #fff;
-  pointer-events: auto;
-}
-
-.marketplace-icon-publisher-mark svg {
-  width: 10px;
-  height: 10px;
-}
-
 .home-v2-listing-row-stats svg {
   opacity: 0.45;
 }
@@ -15301,6 +15299,7 @@ a.search-empty-action {
 .home-v2-listing-empty-title {
   margin: 0;
   max-width: 28ch;
+  overflow-wrap: anywhere;
   font-size: 18px;
   font-weight: 650;
   letter-spacing: -0.02em;
@@ -18369,11 +18368,9 @@ a[class*="rounded-full"] {
   border: 0 !important;
 }
 
-/* Plugin and Template artwork keeps its own colors; glyphs and other images stay muted. */
+/* Keep creator avatars and plugin and template artwork in their original colors. */
 .navbar-search-typeahead-icon .marketplace-icon-glyph,
-.navbar-search-typeahead-icon
-  .marketplace-icon:not(.marketplace-icon-plugin, .marketplace-icon-template)
-  .marketplace-icon-image {
+.navbar-search-typeahead-icon .marketplace-icon-skill .marketplace-icon-image {
   filter: grayscale(1);
   opacity: 0.82;
 }
@@ -18386,13 +18383,8 @@ a[class*="rounded-full"] {
   border-radius: var(--oc-radius-inset);
 }
 
-.navbar-search-typeahead-icon .marketplace-icon-org .marketplace-icon-glyph,
+.navbar-search-typeahead-icon .marketplace-icon-user .marketplace-icon-image,
 .navbar-search-typeahead-icon .marketplace-icon-org .marketplace-icon-image {
-  filter: grayscale(1);
-  opacity: 0.82;
-}
-
-.navbar-search-typeahead-icon .marketplace-icon-user .marketplace-icon-image {
   filter: none;
   opacity: 1;
 }

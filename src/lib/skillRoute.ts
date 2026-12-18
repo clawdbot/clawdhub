@@ -1,5 +1,5 @@
 import { redirect } from "@tanstack/react-router";
-import { buildSkillMeta } from "./og";
+import { buildSkillMeta, buildSocialMetaHead } from "./og";
 import { fetchSkillPageData } from "./skillPage";
 
 export type SkillRouteHeadArgs = {
@@ -49,4 +49,17 @@ export function buildSkillRouteMeta({ params, loaderData }: SkillRouteHeadArgs) 
     summary: loaderData?.summary,
     version: loaderData?.version ?? null,
   });
+}
+
+export function skillDetailRouteHead({ params, loaderData }: SkillRouteHeadArgs) {
+  const meta = buildSkillRouteMeta({ params, loaderData });
+  const head = buildSocialMetaHead(meta);
+  return {
+    ...head,
+    meta: [
+      ...head.meta,
+      { property: "og:type", content: "website" },
+      { name: "twitter:image:alt", content: meta.title },
+    ],
+  };
 }

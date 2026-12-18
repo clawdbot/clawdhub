@@ -6,6 +6,7 @@ import type {
 } from "clawhub-schema";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
+import { pluginOwnerHandle, resolveOfficialPluginId } from "./officialPluginId";
 import { toPublicPublisherWithOfficial } from "./officialPublishers";
 import { packageArtifactSummary } from "./packageArtifacts";
 import {
@@ -321,7 +322,12 @@ export async function readPublishedPackageTags(
 
 export async function readPackageForViewer(
   ctx: QueryCtx,
-  args: { name: string; viewerUserId?: Id<"users">; includeTemplateDetail?: boolean },
+  args: {
+    name: string;
+    viewerUserId?: Id<"users">;
+    includeTemplateDetail?: boolean;
+    resolvePluginRef?: boolean;
+  },
 ) {
   const snapshot = await readPackageSnapshotForViewer(ctx, args);
   if (!snapshot) return null;
@@ -338,8 +344,19 @@ export async function readPackageForViewer(
       },
     };
   }
+  // A scoped listing can be viewed even when its former shortcut is revoked
+  // or ambiguous. Do not offer a command that selects a different distribution.
+  const unavailableShortcut =
+    args.resolvePluginRef &&
+    args.name.startsWith("@") &&
+    (pkg.family === "code-plugin" || pkg.family === "bundle-plugin") &&
+    (pkg.isOfficial || publicPackage.inheritsOfficial) &&
+    pkg.runtimeId &&
+    (await resolveOfficialPluginId(ctx, pkg.runtimeId))?.pkg._id !== pkg._id;
   return {
-    package: publicPackage,
+    package: unavailableShortcut
+      ? { ...publicPackage, barePluginIdAvailable: false as const }
+      : publicPackage,
     latestRelease: isPublishedPackageRelease(latestRelease)
       ? toPublicPackageRelease(latestRelease, pkg.family)
       : null,
@@ -347,12 +364,112 @@ export async function readPackageForViewer(
   };
 }
 
+// Only installation metadata accepts shortcuts. Release, archive, and write paths
+// always operate on the canonical package returned by this lookup.
+async function resolvePluginMetadata(
+  ctx: QueryCtx,
+  name: string,
+  viewerUserId?: Id<"users">,
+  templateDetail = false,
+) {
+  const normalized = normalizePackageName(name);
+  const scoped = /^@([^/]+)\/(.+)$/.exec(normalized);
+  // An explicit Template view keeps its own namespace. Otherwise the install
+  // selector has the same precedence as the web shortcut, even over a skill.
+  if (!scoped && !templateDetail) {
+    const official = await resolveOfficialPluginId(ctx, normalized);
+    if (official) return official.pkg;
+  }
+  const exact = await getReadablePackageByName(ctx, normalized, viewerUserId);
+  if (scoped) {
+    if (exact) return exact;
+    // A hidden scoped package must not route a request to another distribution.
+    const stored = await getPackageByNormalizedName(ctx, normalized);
+    if (stored && stored.softDeletedAt === undefined) return null;
+    const legacy = await getReadablePackageByName(ctx, scoped[2], viewerUserId);
+    if (!legacy || (legacy.family !== "code-plugin" && legacy.family !== "bundle-plugin"))
+      return null;
+    return normalizePublisherHandle(await pluginOwnerHandle(ctx, legacy)) === scoped[1]
+      ? legacy
+      : null;
+  }
+  // Exact predecessor selectors are still valid installation records, not new
+  // public shortcuts. Never replace a historical pin with another package's bytes.
+  if (exact?.consolidatedInto && !templateDetail) return exact;
+  if (exact && exact.family !== "code-plugin" && exact.family !== "bundle-plugin") return exact;
+  return templateDetail ? ((await resolveOfficialPluginId(ctx, normalized))?.pkg ?? null) : null;
+}
+
+// OpenClaw asks for metadata *before* sending its version pin. Keep the
+// requested name in the response. A predecessor's own version always wins,
+// even when withdrawn. Only new native archives can follow a same-ID link.
+export async function resolvePluginUpdateSource(
+  ctx: DbReaderCtx,
+  source: Doc<"packages">,
+  version?: string,
+) {
+  if (
+    !source.consolidatedInto ||
+    source.channel === "private" ||
+    !source.runtimeId ||
+    isPackageBlockedFromPublic(source.scanStatus)
+  )
+    return source;
+  const target = await ctx.db.get(source.consolidatedInto);
+  if (
+    !target?.pluginConsolidation?.sources.includes(source._id) ||
+    target.family !== "code-plugin" ||
+    target.runtimeId !== source.runtimeId ||
+    target.ownerPublisherId !== source.ownerPublisherId ||
+    target.softDeletedAt !== undefined ||
+    target.channel === "private" ||
+    !target.latestReleaseId
+  )
+    return source;
+  const latest = await ctx.db.get(target.latestReleaseId);
+  if (
+    !isPublishedPackageRelease(latest, target._id) ||
+    isPackageBlockedFromPublic(resolvePublicPackageScanStatus(target, latest))
+  )
+    return source;
+  const selected =
+    version && version !== latest.version
+      ? await selectPublishedPackageRelease(ctx, target, { version })
+      : latest;
+  if (
+    !selected ||
+    selected.pluginFamily !== "code-plugin" ||
+    selected.runtimeId !== source.runtimeId ||
+    selected.artifactKind !== "npm-pack"
+  )
+    return source;
+  const reserved = await ctx.db
+    .query("packageReleases")
+    .withIndex("by_package_version", (q) =>
+      q.eq("packageId", source._id).eq("version", selected.version),
+    )
+    .first();
+  if (reserved) return source;
+  return { ...target, name: source.name };
+}
+
 export async function readPackageSnapshotForViewer(
   ctx: QueryCtx,
-  args: { name: string; viewerUserId?: Id<"users"> },
+  args: {
+    name: string;
+    viewerUserId?: Id<"users">;
+    resolvePluginRef?: boolean;
+    includeTemplateDetail?: boolean;
+  },
 ) {
-  const pkg = await getReadablePackageByName(ctx, args.name, args.viewerUserId);
-  if (!pkg) return null;
+  const original = args.resolvePluginRef
+    ? await resolvePluginMetadata(ctx, args.name, args.viewerUserId, args.includeTemplateDetail)
+    : await getReadablePackageByName(ctx, args.name, args.viewerUserId);
+  if (!original) return null;
+  const pkg =
+    args.resolvePluginRef && original.consolidatedInto
+      ? await resolvePluginUpdateSource(ctx, original)
+      : original;
   const latestRelease = pkg.latestReleaseId ? await ctx.db.get(pkg.latestReleaseId) : null;
   const publicPackage = toPublicPackage(pkg, latestRelease);
   if (!publicPackage) return null;
@@ -383,8 +500,15 @@ export async function readPackageReleaseSnapshotForViewer(
     viewerUserId?: Id<"users">;
   } & PackageReleaseSelector,
 ) {
-  const pkg = await getReadablePackageByName(ctx, args.name, args.viewerUserId);
-  if (!pkg || (args.packageId && pkg._id !== args.packageId)) return null;
+  const original = await getReadablePackageByName(ctx, args.name, args.viewerUserId);
+  if (!original) return null;
+  const pkg =
+    original.consolidatedInto && !args.releaseId && (!args.tag || args.tag === "latest")
+      ? await resolvePluginUpdateSource(ctx, original, args.version)
+      : original;
+  // Metadata returns the selected package ID, while a direct archive read
+  // starts from the predecessor. Accept only these two verified identities.
+  if (args.packageId && original._id !== args.packageId && pkg._id !== args.packageId) return null;
   const release = await selectPublishedPackageRelease(ctx, pkg, args);
   if (!release) return null;
   const latestRelease =

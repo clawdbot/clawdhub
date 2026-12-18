@@ -18,16 +18,18 @@ import {
   serializeExperimentalTemplateFeed,
   parseExperimentalTemplateFeed,
 } from "clawhub-schema";
+import { resolveStoredPluginCategories } from "clawhub-schema/pluginCategories";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
-import { internalAction, internalMutation, internalQuery } from "./_generated/server";
+import { internalAction, internalMutation, internalQuery, query } from "./_generated/server";
 import type { QueryCtx } from "./_generated/server";
 import { isSkillHighlighted } from "./lib/badges";
 import { isOpenClawTemplateName, isOpenClawTemplatePublisher } from "./lib/experimentalTemplates";
 import { sha256Hex } from "./lib/hash";
 import { isOfficialPublisher } from "./lib/officialPublishers";
 import { getPackageReleaseArtifactSha256 } from "./lib/packageArtifacts";
+import { tryNormalizePackageName } from "./lib/packageReadName";
 import { isPublishedPackageRelease } from "./lib/packageReleaseVisibility";
 import { isPackageBlockedFromPublic, resolvePackageReleaseScanStatus } from "./lib/packageSecurity";
 import { getOwnerPublisher } from "./lib/publishers";
@@ -124,7 +126,12 @@ const catalogFeedEntryFields = {
   }),
 };
 const catalogFeedEntryValidator = v.union(
-  v.object({ type: v.literal("plugin"), ...catalogFeedEntryFields }),
+  v.object({
+    type: v.literal("plugin"),
+    ...catalogFeedEntryFields,
+    categories: v.optional(v.array(v.string())),
+    downloads: v.optional(v.number()),
+  }),
   v.object({ type: v.literal("skill"), ...catalogFeedEntryFields }),
 );
 const templateFeedEntryValidator = v.object({
@@ -162,8 +169,15 @@ const templateFeedEntryValidator = v.object({
 async function buildEntry(
   ctx: CatalogQueryCtx,
   pkg: Doc<"packages">,
+  assignedPublisher?: Doc<"publishers">,
 ): Promise<CatalogFeedPluginEntry | ExperimentalTemplateFeedEntry | null> {
-  if (pkg.softDeletedAt || pkg.channel !== "official" || !pkg.latestReleaseId) return null;
+  if (
+    pkg.consolidatedInto ||
+    pkg.softDeletedAt ||
+    pkg.channel !== "official" ||
+    !pkg.latestReleaseId
+  )
+    return null;
   const release = await ctx.db.get(pkg.latestReleaseId);
   if (!isPublishedPackageRelease(release, pkg._id)) return null;
 
@@ -174,10 +188,12 @@ async function buildEntry(
   const artifactSha256 = getPackageReleaseArtifactSha256(release);
   if (!artifactSha256) return null;
 
-  const owner = await getOwnerPublisher(ctx, {
-    ownerPublisherId: pkg.ownerPublisherId,
-    ownerUserId: pkg.ownerUserId,
-  });
+  const owner =
+    assignedPublisher ??
+    (await getOwnerPublisher(ctx, {
+      ownerPublisherId: pkg.ownerPublisherId,
+      ownerUserId: pkg.ownerUserId,
+    }));
   if (!(await isOfficialPublisher(ctx, owner))) return null;
   if (
     pkg.family === "claw" &&
@@ -195,10 +211,6 @@ async function buildEntry(
   const icon = pkg.icon?.trim();
   const version = release.version.trim();
   if (!packageName || !id || !title || !version) return null;
-  const highlighted = await ctx.db
-    .query("packageBadges")
-    .withIndex("by_package_kind", (q) => q.eq("packageId", pkg._id).eq("kind", "highlighted"))
-    .unique();
 
   if (pkg.family === "claw") {
     if (!release.clawManifestSummary) return null;
@@ -229,6 +241,14 @@ async function buildEntry(
     } satisfies ExperimentalTemplateFeedEntry;
   }
 
+  // The count is read once per publication, so it is as old as the snapshot. Recording a
+  // download must never republish the feed. A row whose count the serializer would reject
+  // goes out without one instead of failing the whole publication.
+  const downloads = pkg.stats.downloads;
+  const highlighted = await ctx.db
+    .query("packageBadges")
+    .withIndex("by_package_kind", (q) => q.eq("packageId", pkg._id).eq("kind", "highlighted"))
+    .unique();
   return {
     type: "plugin",
     id,
@@ -239,6 +259,9 @@ async function buildEntry(
     state: "available",
     featured: Boolean(highlighted),
     ...(highlighted ? { featuredAt: highlighted.at } : {}),
+    // Same resolver as the list API's `categories`, so both surfaces agree.
+    categories: resolveStoredPluginCategories(pkg),
+    ...(Number.isSafeInteger(downloads) && downloads >= 0 ? { downloads } : {}),
     publisher: {
       id: publisherId,
       trust: "official",
@@ -463,6 +486,35 @@ export const listOfficialTemplateEntries = internalQuery({
       throw new Error("Template feed projection returned a mismatched entry type");
     }
     return { ...page, entries: page.entries as ExperimentalTemplateFeedEntry[] };
+  },
+});
+
+/** Resolve one exact canonical name under the live feed policy, never from a stored snapshot. */
+export const resolveOfficialTemplateShortcut = query({
+  args: { slug: v.string() },
+  handler: async (ctx, { slug }) => {
+    const name = `@openclaw/${slug}`;
+    if (tryNormalizePackageName(name) !== name) return null;
+    const [pkg, duplicate] = await ctx.db
+      .query("packages")
+      .withIndex("by_name", (q) => q.eq("normalizedName", name))
+      .take(2);
+    if (duplicate) return null;
+    // These are the feed's index constraints. A legacy user-owner fallback is not an org.
+    if (
+      !pkg ||
+      pkg.family !== "claw" ||
+      pkg.name !== name ||
+      !pkg.ownerPublisherId ||
+      !pkg.isOfficial ||
+      pkg.softDeletedAt !== undefined ||
+      isPackageBlockedFromPublic(pkg.scanStatus)
+    )
+      return null;
+    const publisher = await ctx.db.get(pkg.ownerPublisherId);
+    if (!publisher) return null;
+    const entry = await buildEntry(ctx, pkg, publisher);
+    return entry?.type === "template" ? { name, version: entry.version } : null;
   },
 });
 

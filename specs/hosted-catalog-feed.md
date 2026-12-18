@@ -48,6 +48,8 @@ feeds stack must add its RFC-entry adapter before `registry.openclaw.ai` is
 enabled as the default client feed; publishing this snapshot is otherwise
 safe, but pre-adapter clients will fall back to their bundled catalog.
 
+Plugin entries also carry `categories` (ordered slugs resolved by the same rule as the plugin list API) and `downloads` (the non-negative safe-integer package total sampled during publication). Both are optional for v1 compatibility; a malformed stored count is omitted, not treated as zero. Neither field grants install authority. Reads and download accounting do not write `catalogFeedPublications`: only publication advances `sequence` and hashes the newly serialized bytes. Artifact integrity stays pinned to the release, not the feed metadata.
+
 The skills feed uses the same envelope and `/v1/feeds/skills` route. It emits
 `type: "skill"` entries with `@<publisher>/<slug>` ids and ClawHub install
 coordinates. It includes only skills with an active latest published version,

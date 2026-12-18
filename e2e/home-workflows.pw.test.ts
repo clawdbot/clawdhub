@@ -36,18 +36,16 @@ test("home search and browse entry points work", async ({ page }) => {
   const errors = trackRuntimeErrors(page);
 
   await page.goto("/", { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("heading", { name: /Equip.*Install/i })).toBeVisible();
   await expect(page.getByText("Discover skills and plugins from top creators")).toBeVisible();
   await waitForHydration(page);
-  await expect(page.getByRole("button", { name: "Search catalog" })).toBeEnabled();
-
-  await page.getByRole("button", { name: "Search catalog" }).click();
-  await page.getByPlaceholder("Search skills in this catalog…").fill("gifgrep");
-  await expect(page.getByRole("link", { name: /gifgrep/i }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Filter featured plugins" }).click();
+  await page.getByRole("searchbox", { name: "Filter featured plugins" }).fill("Togglelogic");
+  await page.getByRole("link", { name: "Search all plugins" }).click();
+  await expect(page).toHaveURL(/\/plugins\?q=Togglelogic$/);
+  await expect(page.getByRole("searchbox", { name: "Plugin search" })).toHaveValue("Togglelogic");
 
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await waitForHydration(page);
-  await expect(page.getByRole("button", { name: "Search catalog" })).toBeEnabled();
   await page.getByRole("link", { name: "Browse all skills" }).click();
   await expect(page).toHaveURL(/\/skills/);
   await expect(page.getByRole("heading", { name: /^Skills/ })).toBeVisible();

@@ -64,6 +64,7 @@ import { readPublicDownloadCount } from "../../lib/publicUser";
 import { isAdmin } from "../../lib/roles";
 import { getRequiredRuntimeEnv } from "../../lib/runtimeEnv";
 import { useAuthStatus } from "../../lib/useAuthStatus";
+import { usePluginRouteLinks } from "../../lib/usePluginRouteLinks";
 
 export const Route = createFileRoute("/user/$handle")({
   beforeLoad: ({ params }) => {
@@ -642,7 +643,7 @@ export function PublisherProfilePage({
     catalogTab === "stars"
       ? starredItems
       : publishedItems.map((item) =>
-          item.kind === "plugin" && item.href.startsWith("/plugins/")
+          item.kind === "plugin" && !item.slug && item.href.startsWith("/plugins/")
             ? {
                 ...item,
                 href: buildPluginDetailHref(parsePluginCatalogRoute(item).name, {
@@ -657,7 +658,9 @@ export function PublisherProfilePage({
     if (!query) return activeItems;
     return activeItems.filter((item) => {
       const identifier =
-        item.kind === "plugin" ? parsePluginCatalogRoute(item).name : parseCatalogItemSlug(item);
+        item.kind === "plugin"
+          ? (item.slug ?? parsePluginCatalogRoute(item).name)
+          : parseCatalogItemSlug(item);
       const haystack = `${item.displayName} ${identifier} ${item.summary ?? ""}`.toLowerCase();
       return haystack.includes(query);
     });
@@ -976,7 +979,10 @@ export function PublisherProfilePage({
                 />
               ) : filteredItems.length > 0 ? (
                 <>
-                  <PublisherCatalogItems items={filteredItems} />
+                  <PublisherCatalogItems
+                    items={filteredItems}
+                    pluginOwner={catalogTab === "stars" ? undefined : handle}
+                  />
                   {showCatalogLoadMore ? (
                     <div className="publisher-profile-load-more">
                       <Button type="button" onClick={() => activeLoadMore(12)}>
@@ -1082,9 +1088,11 @@ export function shouldShowPublisherCatalogLoadMore({
 
 function PublisherCatalogItems({
   items,
+  pluginOwner,
   showOfficialBadge = true,
 }: {
   items: PublicPublisherCatalogItem[];
+  pluginOwner?: string;
   showOfficialBadge?: boolean;
 }) {
   return (
@@ -1094,6 +1102,7 @@ function PublisherCatalogItems({
           <PublishedItemCard
             key={`${item.kind}:${item._id}`}
             item={item}
+            pluginOwner={pluginOwner}
             showOfficialBadge={showOfficialBadge}
           />
         ))}
@@ -1236,11 +1245,14 @@ function catalogItemToSkillListItem(item: PublicPublisherCatalogItem): SkillList
   };
 }
 
-function catalogItemToPackageListItem(item: PublicPublisherCatalogItem): PackageListItem {
+function catalogItemToPackageListItem(
+  item: PublicPublisherCatalogItem,
+  pluginOwner?: string,
+): PackageListItem {
   const route = parsePluginCatalogRoute(item);
   return {
-    name: route.name,
-    ownerHandle: route.ownerHandle,
+    name: item.kind === "plugin" && item.slug ? item.slug : route.name,
+    ownerHandle: (item.kind === "plugin" ? pluginOwner : undefined) ?? route.ownerHandle,
     displayName: item.displayName,
     family: "code-plugin",
     channel: item.channel ?? "community",
@@ -1263,18 +1275,25 @@ function catalogItemToPackageListItem(item: PublicPublisherCatalogItem): Package
 
 export function PublishedItemCard({
   item,
+  pluginOwner,
   showOfficialBadge = true,
 }: {
   item: PublicPublisherCatalogItem;
+  pluginOwner?: string;
   showOfficialBadge?: boolean;
 }) {
+  // Legacy owner URLs collapse "demo" and "@owner/demo". Do not infer a
+  // package identity from the href to choose a different detail page.
+  const exactPlugin =
+    item.kind === "plugin" && item.slug ? { name: item.slug, ownerHandle: pluginOwner } : null;
+  const getPluginHref = usePluginRouteLinks(exactPlugin ? [exactPlugin] : []);
   if (item.kind === "plugin" || item.kind === "template") {
-    const plugin = catalogItemToPackageListItem(item);
+    const plugin = catalogItemToPackageListItem(item, pluginOwner);
     return (
       <PluginListItem
         item={plugin}
         variant="list"
-        href={item.href}
+        href={exactPlugin ? getPluginHref(exactPlugin, item.href) : item.href}
         itemKind={item.kind}
         showOfficialBadge={showOfficialBadge}
       />

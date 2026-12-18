@@ -46,6 +46,14 @@ on:
         description: Optional owner handle override for org/shared publishing.
         required: false
         type: string
+      name:
+        description: Optional package name override (for example, @owner/package).
+        required: false
+        type: string
+      display_name:
+        description: Optional human-readable package title.
+        required: false
+        type: string
       family:
         description: Optional package family override for legacy package rows.
         required: false
@@ -373,6 +381,8 @@ jobs:
           INPUT_WAIT_FOR_PUBLICATION: ${{ inputs.wait_for_publication }}
           INPUT_PUBLICATION_TIMEOUT_MINUTES: ${{ inputs.publication_timeout_minutes }}
           INPUT_OWNER: ${{ inputs.owner }}
+          INPUT_NAME: ${{ inputs.name }}
+          INPUT_DISPLAY_NAME: ${{ inputs.display_name }}
           INPUT_FAMILY: ${{ inputs.family }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_TAGS: ${{ inputs.tags }}
@@ -561,6 +571,8 @@ jobs:
           cmd.append("--json")
 
           owner = os.environ["INPUT_OWNER"].strip()
+          name = os.environ["INPUT_NAME"].strip()
+          display_name = os.environ["INPUT_DISPLAY_NAME"].strip()
           family = os.environ["INPUT_FAMILY"].strip()
           version = os.environ["INPUT_VERSION"].strip()
           tags = os.environ["INPUT_TAGS"].strip()
@@ -575,6 +587,10 @@ jobs:
               raise SystemExit("topics and clear_topics cannot be combined")
           if owner:
               cmd += ["--owner", owner]
+          if name:
+              cmd += ["--name", name]
+          if display_name:
+              cmd += ["--display-name", display_name]
           if family:
               valid_families = {"code-plugin", "bundle-plugin"}
               if family not in valid_families:

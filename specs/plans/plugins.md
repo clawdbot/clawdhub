@@ -388,9 +388,23 @@ Plugin releases persist an optional admitted `pluginFamily` snapshot. A legacy
 release without one retains its parent-family fallback. Version-specific public,
 security, detail and scanner metadata use the snapshot for plugin parents;
 package-wide listing and admission keep the current registry family. Plugin
-snapshots cannot change Template or skill projection boundaries. A future guarded
-parent-family repair must snapshot historical releases before changing the
-parent, preserving genuine bundle history and all original artifacts.
+snapshots cannot change Template or skill projection boundaries. The internal
+`maintenance:consolidatePluginListings` operation snapshots legacy bundle releases
+before admitting native code on their parent. It requires a live organization,
+one bundle target and one to four same-owner predecessors, bounded to 32 releases
+each. A single transaction keeps the catalog, ID claims, counters and historical
+artifacts consistent; no table scan or background batch can expose partial state.
+Preview first, then submit the exact group and returned digest with `dryRun: false`.
+Repeat to verify `changed: false`. Preview `rollback: true` separately; a new native
+release prevents an automatic family reversal. No release bytes are changed.
+
+Consolidated predecessors stay addressable but leave public discovery. The target
+receives their all-time downloads once; the original rows retain reversible credit,
+daily history and install counts. Do not double-count credited downloads. A client
+asks for package metadata before specifying a version, so retain its saved package
+name. A new published native archive may satisfy a same-runtime-ID update only when
+the predecessor never reserved that version. Different IDs stay on their original
+release line; no automatic configuration or permission transfer is implied.
 
 Already-admitted scan jobs are distinct from new publication admission. Retained
 legacy bundles may contain several supported harness manifests or only a native
@@ -1055,14 +1069,41 @@ openclaw plugins install clawhub:@scope/pkg
 ```
 
 The plugin detail Install card uses the same shared install card as skills: an
-`Install` heading, `CLI` and `Prompt` tabs, and one copyable block. The CLI tab
-shows `openclaw plugins install clawhub:<package-name>` so the displayed and
-copied command selects ClawHub on released clients as well as main/dev builds.
-OpenClaw 2026.11.2 still routes unprefixed package specs to npm; the default-source
-change on main is not a released-client compatibility guarantee (see #4491).
-Unscoped names retain `@latest` (`clawhub:discord@latest`) to distinguish registry
-packages from bundled plugin IDs; scoped names stay as-is after the prefix.
-The Prompt tab shows only `Install the <package-name> package from ClawHub`. Do not add
+`Install` heading, `CLI` and `Prompt` tabs, and one copyable block. The CLI tab,
+and the "Copy CLI command" item in the header install menu, show
+`openclaw plugins install <package-name>` with no `clawhub:` source prefix.
+OpenClaw 2026.11.5 and later install package specs from ClawHub by default, and
+both supported release channels are past that version. OpenClaw 2026.11.4 and
+earlier route an unprefixed spec to npm, which is why the prefix was shown until
+those releases aged out (see #4491); the public docs keep the explicit form for
+them. Bundled IDs continue to select bundled plugins first.
+
+The plugin detail Install card uses the official plugin runtime ID for a bare
+shortcut, and `@publisher/package` for community plugins. Keep the explicit
+version for a beta-only release. CLI copy, prompt and desktop install must target
+the same distribution. Public detail URLs use `/plugins/{id}` for uniquely resolved
+trusted official shortcuts, and `/{publisher}/plugins/{id}` for unambiguous
+community IDs (lowercase, final segment). Preserve exact package paths first:
+an ID must never take over another distribution's link. Keep package URLs when
+claims conflict or are not safe to resolve. Redirect moved detail URLs with 301,
+preserving search and fragment; metadata and generated links use the same
+verified target. Historical audit, version, file and install operations retain the
+stored distribution identity. A URL ID is not a package rename.
+
+A live official plugin ID belongs to one package across publishers, including
+code and bundle plugins. Reject new conflicting official publications, restores,
+transfers and official grants. Community publishers can use the same ID in their
+own namespaces. No automatic replacement, fallback to a community package or
+separate shortcut registration is allowed.
+
+OpenClaw also checks an unprefixed argument as a local path before it defaults to
+ClawHub, so a same-named file or folder in the working directory is selected
+instead and OpenClaw stops at its non-ClawHub source warning. That is accepted for
+the shorter command: it needs a matching path, it fails at a visible prompt rather
+than installing something else silently, and `docs/troubleshooting.md` gives the
+explicit `clawhub:` form as the recovery. Removing the collision is an OpenClaw
+CLI change, not something the page can do without the prefix.
+The Prompt tab shows only `Install the <install-reference> package from ClawHub`. Do not add
 version labels or explanatory subtext to this card. Skill commands and prompts
 remain unchanged. Keep additional CLI compatibility guidance in the public docs.
 

@@ -12,6 +12,23 @@ afterEach(() => {
 });
 
 describe("Template website view transport", () => {
+  it("keeps shortcut inventory anonymous even on a credentialed SSR request", async () => {
+    vi.stubEnv("VITE_CONVEX_SITE_URL", "https://registry.example");
+    getRequestHeaders.mockReturnValue(
+      new Headers({ cookie: "session=example", authorization: "Bearer example" }),
+    );
+    const transport = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(null, { status: 404 }));
+    await fetchPackageDetail("@openclaw/sdr", "template-inventory", "anonymous");
+    const [url, init] = transport.mock.calls[0]!;
+    if (typeof url !== "string") throw new Error("Expected an SSR package URL string");
+    expect(new URL(url).searchParams.get("view")).toBe("template-inventory");
+    expect(init?.credentials).toBe("omit");
+    const headers = new Headers(init?.headers);
+    expect(headers.has("authorization") || headers.has("cookie")).toBe(false);
+  });
+
   it.each([
     { cookie: undefined, view: "template-inventory" },
     { cookie: "session=example", view: "template-detail" },

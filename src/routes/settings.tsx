@@ -219,6 +219,7 @@ export function Settings() {
   const deleteGitHubSource = useMutation(api.githubSkillSources.deleteForPublisher);
   const [displayName, setDisplayName] = useState("");
   const [bio, setBio] = useState("");
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [tokenLabel, setTokenLabel] = useState("");
   const [newToken, setNewToken] = useState<string | null>(null);
   const [orgHandle, setOrgHandle] = useState("");
@@ -463,8 +464,16 @@ export function Settings() {
 
   async function onSave(event: FormEvent) {
     event.preventDefault();
-    await updateProfile({ displayName, bio });
-    toast.success("Saved");
+    if (isSavingProfile) return;
+    setIsSavingProfile(true);
+    try {
+      await updateProfile({ displayName, bio });
+      toast.success("Saved");
+    } catch (error) {
+      toast.error(getUserFacingConvexError(error, "Profile could not be saved. Try again."));
+    } finally {
+      setIsSavingProfile(false);
+    }
   }
 
   async function onDelete() {
@@ -969,6 +978,7 @@ export function Settings() {
                     <Field label="Display name" htmlFor="settings-display-name">
                       <Input
                         id="settings-display-name"
+                        disabled={isSavingProfile}
                         value={displayName}
                         onChange={(event) => setDisplayName(event.target.value)}
                       />
@@ -976,6 +986,7 @@ export function Settings() {
                     <Field label="Bio" htmlFor="settings-bio">
                       <Textarea
                         id="settings-bio"
+                        disabled={isSavingProfile}
                         rows={5}
                         value={bio}
                         onChange={(event) => setBio(event.target.value)}
@@ -988,9 +999,9 @@ export function Settings() {
                           You have unsaved changes.
                         </span>
                       ) : null}
-                      <Button variant="primary" type="submit">
+                      <Button variant="primary" type="submit" loading={isSavingProfile}>
                         <Save size={16} />
-                        Save profile
+                        {isSavingProfile ? "Saving..." : "Save profile"}
                       </Button>
                     </div>
                   </form>

@@ -1,5 +1,5 @@
 ---
-summary: "Install telemetry collected by the ClawHub CLI and how to opt out."
+summary: "Install telemetry and install source labels sent to ClawHub, and how to opt out."
 read_when:
   - Working on telemetry / privacy controls
   - Questions about what data is collected
@@ -7,21 +7,28 @@ read_when:
 
 # Telemetry
 
-ClawHub uses minimal CLI telemetry to compute aggregate skill and plugin install counts.
+ClawHub uses minimal telemetry to compute aggregate skill and plugin install counts. There are
+two separate signals:
 
-## When telemetry is collected
+- An install event, sent after an install completes. It requires a ClawHub login.
+- An install source label, added by OpenClaw to the request that downloads a plugin package. It
+  does not require a login. See [Install source labels](#install-source-labels).
 
-Telemetry is only sent when:
+Both are turned off by the same setting. See [How to disable telemetry](#how-to-disable-telemetry).
+
+## When install events are collected
+
+An install event is only sent when:
 
 - You are logged in in the CLI.
 - You complete `clawhub install <skill>`, an update that replaces a skills.sh
   catalog skill through `clawhub update`, or an authenticated
-  `openclaw plugins install clawhub:<package>` install. Updated main/dev builds
-  with ClawHub-default support can omit the prefix and still report the ClawHub
-  install.
+  `openclaw plugins install clawhub:<package>` install. OpenClaw `2026.11.5` and
+  later can omit the prefix and still report the ClawHub install.
 - Telemetry is **not disabled** (see “How to disable” below).
 
-If you are not logged in, nothing is reported.
+If you are not logged in, no install event is sent. OpenClaw can still add an install source label
+to a plugin download.
 
 ## What we collect
 
@@ -63,6 +70,34 @@ For plugins, ClawHub counts the first successful install reported by each user a
 Repeated installs and updates refresh the recorded version without increasing the aggregate
 install count.
 
+## Install source labels
+
+When OpenClaw installs a plugin from ClawHub, it adds an `installSource` query parameter to the
+package download request. The label names the OpenClaw surface where the install started, so that
+ClawHub can count how many plugin installs begin in each place:
+
+| Label                 | Where the install started                                     |
+| --------------------- | ------------------------------------------------------------- |
+| `openclaw-control-ui` | The Plugins page in the Control UI.                           |
+| `openclaw-chat`       | A chat, from a plugin card or because the agent installed it. |
+| `openclaw-cli`        | `openclaw plugins install`.                                   |
+| `openclaw-welcome`    | The first-run welcome chat, from a card or the agent.         |
+
+The label is sent whether or not you are logged in. It is the only thing added to the request: no
+user, device, session, or conversation identifier is sent with it. Updates, other OpenClaw install
+paths, and requests from other clients carry no label. ClawHub ignores a missing or unrecognized
+label and serves the download as usual.
+
+For each labelled download, ClawHub keeps aggregate counts per label and per plugin. To avoid
+counting the same setup repeatedly, it applies the same deduplication as download counts: a
+SHA-256 hash of your user ID when the request is authenticated, or of your IP address when it is
+not, bucketed by UTC day. Those hashes are deleted after 14 days. The raw IP address is not stored,
+and the aggregate counts contain no hash or identifier.
+
+Because deduplication is per UTC day, these are counts of daily activity rather than of distinct
+people. The same setup counts again on a later day, several setups behind one IP address count once
+per day, and a download is counted even if the install later fails.
+
 ## Transparency + user controls
 
 Everyone only sees **aggregated install counters**.
@@ -78,4 +113,5 @@ Set the environment variable:
 export CLAWHUB_DISABLE_TELEMETRY=1
 ```
 
-With this set, the CLI will not send install telemetry.
+With this set, the CLI will not send install telemetry, and OpenClaw will not add an install source
+label to plugin downloads. The download itself is still counted as an ordinary package download.

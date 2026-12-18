@@ -293,10 +293,7 @@ test("plugin header install menu and catalog rail stay usable at phone and deskt
   const header = detail.locator("header").filter({ has: page.getByRole("heading", { level: 1 }) });
   const install = header.getByRole("link", { name: "Install in OpenClaw" });
   const more = header.getByRole("button", { name: "More install options" });
-  await expect(install).toHaveAttribute(
-    "href",
-    "openclaw://plugins/install?name=%40openclaw%2Fcodex",
-  );
+  await expect(install).toHaveAttribute("href", "openclaw://plugins/install?name=codex");
   await expect(install).toHaveAccessibleDescription("Requires OpenClaw desktop app");
   await expect(header.getByRole("link", { name: "OpenClaw desktop app" })).toHaveAttribute(
     "href",
@@ -314,11 +311,11 @@ test("plugin header install menu and catalog rail stay usable at phone and deskt
     const menu = page.getByRole("menu");
     const command = menu.getByRole("menuitem", { name: "Copy CLI command" }).locator("code");
     await expect(command).toBeVisible();
-    await expect(command).toHaveText("openclaw plugins install clawhub:@openclaw/codex");
+    await expect(command).toHaveText("openclaw plugins install codex");
     await expect(command).toHaveCSS("white-space", "nowrap");
     await expect(command).toHaveCSS("text-overflow", "ellipsis");
     await expect(menu.getByRole("menuitem")).toHaveAccessibleDescription(
-      "openclaw plugins install clawhub:@openclaw/codex",
+      "openclaw plugins install codex",
     );
     const menuBounds = await menu.boundingBox();
     expect(menuBounds!.x).toBeGreaterThanOrEqual(0);

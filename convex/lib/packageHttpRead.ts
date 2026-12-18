@@ -1,6 +1,7 @@
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
+import { getPathSegments, parsePackagePathSegments } from "./httpPathSegments";
 import type { PublicPackageDocLike, ReleaseLike } from "./packageReadProjection";
 import type { PublicPublisher } from "./public";
 import type { TemplateDetailSelection } from "./templateDetailView";
@@ -40,16 +41,25 @@ export function readPackageDetailForRequest(
   viewerUserId?: Id<"users">,
   includeTemplateDetail = false,
 ): Promise<PackageHttpDetail | null> {
+  // Both the lightweight Template reader and the full router must select the
+  // same snapshot. Subresources always use the returned exact package name.
+  const route = parsePackagePathSegments(getPathSegments(request, "/api/v1/packages/"));
+  const resolvePluginRef =
+    new URL(request.url).searchParams.get("view") !== "stored-package" &&
+    route?.rest.length === 0 &&
+    route.packageName.toLowerCase() === name.toLowerCase();
   const cache = reads(ctx, request).details;
   const key = JSON.stringify([
     name.trim().toLowerCase(),
     viewerUserId ?? null,
     includeTemplateDetail,
+    resolvePluginRef,
   ]);
   let result = cache.get(key);
   if (!result) {
     result = ctx.runQuery(internal.packages.getByNameForViewerInternal, {
       ...(includeTemplateDetail ? { includeTemplateDetail: true } : {}),
+      ...(resolvePluginRef ? { resolvePluginRef: true } : {}),
       name,
       viewerUserId,
     }) as Promise<PackageHttpDetail | null>;

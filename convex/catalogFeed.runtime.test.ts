@@ -10,6 +10,7 @@ vi.mock("./lib/verifiedClientIp", () => ({
   getVerifiedClientIp: async () => "203.0.113.1",
 }));
 import { internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import { sha256Hex } from "./lib/hash";
 import schema from "./schema";
 
@@ -244,5 +245,111 @@ describe("catalog feed pagination runtime", () => {
     });
     const payload = JSON.parse(publication?.payload ?? "{}");
     expect(payload.entries.map((entry: { id: string }) => entry.id)).toEqual(packageNames);
+  });
+});
+
+describe("catalog feed popularity snapshot runtime", () => {
+  it("keeps the published feed fixed when a download is recorded", async () => {
+    const t = convexTest(schema, modules);
+    registerRateLimiter(t, "rateLimiterV2");
+    const packageIds = await t.run(async (ctx) => {
+      const ownerUserId = await ctx.db.insert("users", { handle: "feed-publisher" });
+      const publisherId = await ctx.db.insert("publishers", {
+        kind: "org",
+        handle: "feed-publisher",
+        displayName: "Feed Publisher",
+        createdAt: 1,
+        updatedAt: 1,
+      });
+      await ctx.db.insert("officialPublishers", { publisherId, createdAt: 1, updatedAt: 1 });
+
+      const ids: Record<string, Id<"packages">> = {};
+      for (const [index, fixture] of [
+        { slug: "notes", categories: ["documents-files"], downloads: 10 },
+        { slug: "tasks", categories: ["productivity"], downloads: 9 },
+      ].entries()) {
+        const name = `@feed-publisher/${fixture.slug}`;
+        const packageId = await ctx.db.insert("packages", {
+          name,
+          normalizedName: name,
+          displayName: fixture.slug,
+          ownerUserId,
+          ownerPublisherId: publisherId,
+          family: "bundle-plugin",
+          channel: "official",
+          isOfficial: true,
+          tags: {},
+          categories: fixture.categories,
+          stats: { downloads: fixture.downloads, installs: 0, stars: 0, versions: 1 },
+          createdAt: index + 1,
+          updatedAt: index + 1,
+        });
+        const releaseId = await ctx.db.insert("packageReleases", {
+          packageId,
+          version: "1.0.0",
+          publicationStatus: "published",
+          changelog: "Fixture",
+          distTags: ["latest"],
+          files: [],
+          integritySha256: "a".repeat(64),
+          sha256hash: "a".repeat(64),
+          verification: { tier: "source-linked", scope: "artifact-only", scanStatus: "clean" },
+          createdBy: ownerUserId,
+          createdAt: index + 1,
+        });
+        await ctx.db.patch(packageId, { latestReleaseId: releaseId, tags: { latest: releaseId } });
+        ids[fixture.slug] = packageId;
+      }
+      return ids;
+    });
+    const readFeed = async () => {
+      const publication = await t.query(internal.catalogFeed.getLatestPublication, {
+        feedId: CATALOG_FEED_ID,
+      });
+      const response = await t.fetch("/api/v1/feeds/plugins");
+      const entries: Array<{ id: string; categories: string[]; downloads: number }> = JSON.parse(
+        publication?.payload ?? "{}",
+      ).entries;
+      return {
+        publication,
+        etag: response.headers.get("etag"),
+        body: await response.text(),
+        byDownloads: [...entries]
+          .sort((left, right) => right.downloads - left.downloads)
+          .map((entry) => [entry.id, entry.categories, entry.downloads]),
+      };
+    };
+
+    await t.action(internal.catalogFeed.publish, { expiresAt: "2099-01-01T00:00:00.000Z" });
+    const published = await readFeed();
+    expect(published.publication?.sequence).toBe(1);
+    expect(published.byDownloads).toEqual([
+      ["@feed-publisher/notes", ["documents-files"], 10],
+      ["@feed-publisher/tasks", ["productivity"], 9],
+    ]);
+
+    // Two downloads move "tasks" ahead of "notes" in the package rows the list API reads.
+    for (let count = 0; count < 2; count += 1) {
+      await t.mutation(internal.packages.recordPackageDownloadInternal, {
+        packageId: packageIds.tasks!,
+      });
+    }
+    await t.mutation(internal.packages.processPackageStatEventsInternal, {});
+    expect((await t.run((ctx) => ctx.db.get(packageIds.tasks!)))?.stats.downloads).toBe(11);
+
+    // Counting them must not republish: same row, sequence, bytes and validator.
+    const afterDownloads = await readFeed();
+    expect(afterDownloads.publication).toEqual(published.publication);
+    expect(afterDownloads.etag).toBe(published.etag);
+    expect(afterDownloads.body).toBe(published.body);
+
+    // The next scheduled publication picks the new count up.
+    await t.action(internal.catalogFeed.publish, { expiresAt: "2099-01-01T00:00:00.000Z" });
+    const republished = await readFeed();
+    expect(republished.publication?.sequence).toBe(2);
+    expect(republished.byDownloads).toEqual([
+      ["@feed-publisher/tasks", ["productivity"], 11],
+      ["@feed-publisher/notes", ["documents-files"], 10],
+    ]);
   });
 });

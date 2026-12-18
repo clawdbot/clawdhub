@@ -14,8 +14,16 @@ import { TEMPLATE_DIRECTORY_SHARE } from "../../lib/templateShare";
 import { useLoadMoreObserver } from "../../lib/useLoadMoreObserver";
 
 type CatalogSearch = { q?: string; category?: TemplateCategorySlug };
-type CatalogPage = Awaited<ReturnType<typeof fetchTemplateCatalog>>;
+type CatalogPage = Awaited<ReturnType<typeof fetchTemplateCatalog>> & {
+  loadedPages?: number;
+  loadError?: string;
+};
 type CatalogResult = CatalogPage | { error: string };
+
+// Browser history remembers depth, never records or cursors that can become stale.
+const historyPages = new Map<string, number>();
+const historyKey = (entry: string | undefined, { q, category }: CatalogSearch) =>
+  JSON.stringify([entry, q, category]);
 
 async function loadCatalogPage(
   search: CatalogSearch,
@@ -40,7 +48,25 @@ async function loadCatalogPage(
 
 export const Route = createFileRoute("/templates/")({
   loaderDeps: ({ search }) => ({ q: search.q, category: search.category }),
-  loader: ({ deps, abortController }) => loadCatalogPage(deps, abortController.signal),
+  loader: {
+    // Restore the full list height before the router restores the scroll position.
+    staleReloadMode: "blocking",
+    handler: async ({ deps, abortController, location, preload }): Promise<CatalogResult> => {
+      let page = await loadCatalogPage(deps, abortController.signal);
+      if ("error" in page) return page;
+      const pages = preload
+        ? 1
+        : (historyPages.get(historyKey(location.state.__TSR_key, deps)) ?? 1);
+      let loadedPages = 1;
+      while (loadedPages < pages && page.nextCursor) {
+        const next = await loadCatalogPage(deps, abortController.signal, page.nextCursor);
+        if ("error" in next) return { ...page, loadedPages, loadError: next.error };
+        page = { items: [...page.items, ...next.items], nextCursor: next.nextCursor };
+        loadedPages++;
+      }
+      return { ...page, loadedPages };
+    },
+  },
   head: () => {
     const site = getClawHubSiteUrl();
     const { title, description, imagePath } = TEMPLATE_DIRECTORY_SHARE;
@@ -93,7 +119,7 @@ function TemplateResults({
   search: CatalogSearch;
 }) {
   const [more, setMore] = useState<{ initialPage: CatalogPage; page: CatalogPage }>();
-  const [loadError, setLoadError] = useState<string>();
+  const [loadError, setLoadError] = useState(initialPage.loadError);
   const [loading, setLoading] = useState(false);
   const request = useRef<AbortController | null>(null);
   const page = more?.initialPage === initialPage ? more.page : initialPage;
@@ -101,7 +127,7 @@ function TemplateResults({
 
   useEffect(() => {
     setLoading(false);
-    setLoadError(undefined);
+    setLoadError(initialPage.loadError);
     return () => {
       request.current?.abort();
       request.current = null;
@@ -111,6 +137,7 @@ function TemplateResults({
   const loadMore = useCallback(async () => {
     if (!cursor || request.current) return;
     const controller = new AbortController();
+    const entry = window.history.state?.__TSR_key as string | undefined;
     request.current = controller;
     setLoading(true);
     setLoadError(undefined);
@@ -120,9 +147,20 @@ function TemplateResults({
       if ("error" in result) {
         setLoadError(result.error);
       } else {
+        const loadedPages = (page.loadedPages ?? 1) + 1;
+        if (entry) {
+          const key = historyKey(entry, { q, category });
+          historyPages.delete(key);
+          historyPages.set(key, loadedPages);
+          if (historyPages.size > 20) historyPages.delete(historyPages.keys().next().value!);
+        }
         setMore({
           initialPage,
-          page: { items: [...page.items, ...result.items], nextCursor: result.nextCursor },
+          page: {
+            items: [...page.items, ...result.items],
+            nextCursor: result.nextCursor,
+            loadedPages,
+          },
         });
       }
     } catch (error) {

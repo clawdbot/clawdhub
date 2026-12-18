@@ -224,6 +224,75 @@ describe("catalog feed schema", () => {
     expect(parseCatalogFeed(makeFeed()).entries[0]).not.toHaveProperty("icon");
   });
 
+  it("round-trips plugin categories and downloads without changing schema version 1", () => {
+    const feed = makeFeed({
+      entries: [
+        {
+          ...makeFeed().entries[0],
+          type: "plugin",
+          featured: false,
+          categories: ["documents-files", "productivity"],
+          downloads: 4885,
+        },
+        { ...makeFeed().entries[1], type: "plugin", categories: ["channels"], downloads: 0 },
+      ],
+    });
+
+    const serialized = serializeCatalogFeed(feed);
+    const parsed = parseCatalogFeed(JSON.parse(serialized));
+
+    expect(parsed.schemaVersion).toBe(1);
+    // Category order is meaningful: the first slug is the primary category.
+    expect(parsed.entries.find((entry) => entry.id === "zeta")).toMatchObject({
+      categories: ["documents-files", "productivity"],
+      downloads: 4885,
+    });
+    expect(parsed.entries.find((entry) => entry.id === "alpha")).toMatchObject({
+      categories: ["channels"],
+      downloads: 0,
+    });
+    expect(serialized).toContain(
+      '"featured":false,"categories":["documents-files","productivity"],"downloads":4885,"publisher"',
+    );
+    expect(parseCatalogFeed(makeFeed()).entries[0]).not.toHaveProperty("categories");
+    expect(parseCatalogFeed(makeFeed()).entries[0]).not.toHaveProperty("downloads");
+  });
+
+  it.each([
+    { categories: [] },
+    { categories: ["not-a-category"] },
+    { categories: ["productivity", "productivity"] },
+  ])("rejects plugin categories that are not unique category slugs: %j", (patch) => {
+    expect(() =>
+      parseCatalogFeed({ ...makeFeed(), entries: [{ ...makeFeed().entries[0], ...patch }] }),
+    ).toThrow("categories");
+  });
+
+  it.each([{ downloads: -1 }, { downloads: 1.5 }, { downloads: Number.MAX_SAFE_INTEGER + 1 }])(
+    "rejects plugin downloads that are not a non-negative integer: %j",
+    (patch) => {
+      expect(() =>
+        parseCatalogFeed({ ...makeFeed(), entries: [{ ...makeFeed().entries[0], ...patch }] }),
+      ).toThrow("downloads");
+    },
+  );
+
+  it("keeps plugin categories and downloads off skill entries", () => {
+    const skill = { ...makeFeed().entries[0], type: "skill" as const };
+    expect(() =>
+      parseCatalogFeed({
+        ...makeFeed({ id: CATALOG_SKILLS_FEED_ID }),
+        entries: [{ ...skill, categories: ["productivity"] }],
+      }),
+    ).toThrow();
+    expect(() =>
+      parseCatalogFeed({
+        ...makeFeed({ id: CATALOG_SKILLS_FEED_ID }),
+        entries: [{ ...skill, downloads: 1 }],
+      }),
+    ).toThrow();
+  });
+
   it("preserves public GitHub source identity on skill candidates", () => {
     const feed = makeFeed({
       id: CATALOG_SKILLS_FEED_ID,

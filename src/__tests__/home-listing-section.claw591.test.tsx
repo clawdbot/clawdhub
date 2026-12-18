@@ -245,8 +245,8 @@ describe("HomeListingSection", () => {
         <HomeListingSection initialListing={initialTrending([unrelated], true)} />
       </TooltipProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Search catalog" }));
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search skills" }), {
+    fireEvent.click(screen.getByRole("button", { name: "Filter trending skills" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Filter trending skills" }), {
       target: { value: "calendar" },
     });
 

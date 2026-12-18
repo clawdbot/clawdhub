@@ -85,7 +85,7 @@ export type PackageDigestLike = Pick<
   | "recommendedScore"
   | "scanStatus"
   | "softDeletedAt"
-> & { pluginCategory?: string };
+> & { pluginCategory?: string; consolidatedInto?: Id<"packages"> };
 
 export type PackageOwnerAccessRef = Pick<PackageDigestLike, "ownerUserId" | "ownerPublisherId"> &
   Partial<Pick<PackageDigestLike, "ownerKind">>;
@@ -159,7 +159,7 @@ export function digestMatchesFilters(
   },
 ) {
   // Catalog discovery must not inherit an owner's permission to inspect hidden reservations.
-  if (digest.softDeletedAt || !digest.latestVersion) return false;
+  if (digest.consolidatedInto || digest.softDeletedAt || !digest.latestVersion) return false;
   if (digest.channel === "private" && args.channel !== "private") return false;
   if (isPackageBlockedFromPublic(digest.scanStatus)) return false;
   if (digest.scanStatus && args.excludedScanStatuses?.includes(digest.scanStatus)) return false;
@@ -259,6 +259,24 @@ export function inheritsOrganizationBadge(
   return publisher?.kind === "org" && publisher._id === pkg.ownerPublisherId && ownerOfficial;
 }
 
+// Publication copies the publisher badge to official-channel rows. That historical
+// snapshot must not keep a shortcut alive after the publisher loses its badge.
+// Independent item endorsements and inherited org badges keep the catalog rule.
+export async function hasOfficialPluginClaim(
+  ctx: DbReaderCtx,
+  pkg: Pick<Doc<"packages">, "isOfficial" | "ownerPublisherId" | "channel">,
+  cache: PackageListReadCache,
+) {
+  if (pkg.channel === "official" && pkg.isOfficial && pkg.ownerPublisherId) {
+    return readPublisherOfficial(
+      ctx,
+      await readPackagePublisher(ctx, pkg.ownerPublisherId, cache),
+      cache,
+    );
+  }
+  return matchesCatalogOfficial(ctx, pkg, true, cache);
+}
+
 export async function matchesCatalogOfficial(
   ctx: DbReaderCtx,
   pkg: Pick<PackageDigestLike, "isOfficial" | "ownerPublisherId">,
@@ -337,7 +355,7 @@ export async function packageMatchesListFilters(
   },
   cache?: PackageListReadCache,
 ) {
-  if (pkg.softDeletedAt || !pkg.latestVersionSummary?.version) return false;
+  if (pkg.consolidatedInto || pkg.softDeletedAt || !pkg.latestVersionSummary?.version) return false;
   if (pkg.channel === "private" && args.channel !== "private") return false;
   if (isPackageBlockedFromPublic(pkg.scanStatus)) return false;
   if (pkg.scanStatus && args.excludedScanStatuses?.includes(pkg.scanStatus)) return false;

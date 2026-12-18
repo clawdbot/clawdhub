@@ -17,6 +17,11 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          sparse-checkout: |
+            /.github/scripts/catalog-feed-schema-version-guard.cjs
+            /.github/scripts/catalog-feed-schema-version-guard.test.cjs
+          sparse-checkout-cone-mode: false
 
       - name: Test schema-version parser
         run: node --test .github/scripts/catalog-feed-schema-version-guard.test.cjs

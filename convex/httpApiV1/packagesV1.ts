@@ -76,8 +76,9 @@ import { sha256Hex } from "../lib/hash";
 import { corsHeaders, mergeHeaders } from "../lib/httpHeaders";
 import { applyRateLimit } from "../lib/httpRateLimit";
 import { parseStrictBooleanQueryParam as parseBooleanQueryParam } from "../lib/httpUtils";
+import { parseInstallSource } from "../lib/installSource";
 import { verifyOpenClawPublishAuthorization } from "../lib/openClawPublishAuthorization";
-import { streamClawPackRelease } from "../lib/packageArchiveHttp";
+import { recordInstallSourceMetric, streamClawPackRelease } from "../lib/packageArchiveHttp";
 import { toReleaseArtifact } from "../lib/packageArtifacts";
 import {
   assertClawPackPublicationIdentity,
@@ -162,7 +163,7 @@ import {
   safeStoredFileResponse,
   softDeleteErrorToResponse,
   ambiguousSkillSlugResponse,
-  type AmbiguousSkillSlugChoice,
+  buildAmbiguousSkillChoices,
   formatAuthzMessage,
   formatUserFacingErrorMessage,
   text,
@@ -3340,29 +3341,6 @@ async function getSkillDetailForRequest(ctx: ActionCtx, slug: string, ownerHandl
   } | null;
 }
 
-function ambiguousSkillChoicesForPackageRequest(
-  request: Request,
-  matches: Array<{ slug: string; ownerHandle?: string | null }> | undefined,
-): AmbiguousSkillSlugChoice[] {
-  return (matches ?? []).flatMap((match) => {
-    const ownerHandle = match.ownerHandle?.trim().replace(/^@+/, "");
-    if (!ownerHandle) return [];
-    const slug = match.slug.trim().toLowerCase();
-    if (!slug) return [];
-    return [
-      {
-        ownerHandle,
-        slug,
-        ref: `@${ownerHandle}/${slug}`,
-        url: new URL(
-          `/${encodeURIComponent(ownerHandle)}/skills/${encodeURIComponent(slug)}`,
-          request.url,
-        ).toString(),
-      },
-    ];
-  });
-}
-
 type PackageExactVersionModeratedSkill = Pick<
   Doc<"skills">,
   | "_id"
@@ -3930,7 +3908,7 @@ export async function packagesGetRouterV1Handler(ctx: ActionCtx, request: Reques
         normalizedPackageName,
         `/api/v1/packages/${encodeURIComponent(normalizedPackageName)}?ownerHandle=<owner>`,
         rate.headers,
-        ambiguousSkillChoicesForPackageRequest(request, skillDetail.ambiguousMatches),
+        buildAmbiguousSkillChoices(request.url, skillDetail.ambiguousMatches),
       );
     }
     return text("Package not found", 404, rate.headers);
@@ -4070,6 +4048,8 @@ export async function packagesGetRouterV1Handler(ctx: ActionCtx, request: Reques
         request.url,
       );
       url.searchParams.set("version", release.version);
+      const installSource = parseInstallSource(request, publicPackage!.family);
+      if (installSource) url.searchParams.set("installSource", installSource);
       return new Response(null, {
         status: 307,
         headers: mergeHeaders(rate.headers, { Location: url.toString() }, corsHeaders()),
@@ -4278,6 +4258,7 @@ export async function packagesGetRouterV1Handler(ctx: ActionCtx, request: Reques
     } catch {
       // Best-effort metric path; never fail package downloads.
     }
+    await recordInstallSourceMetric(ctx, request, publicPackage!, viewerUserId ?? null);
     return new Response(streamPackageZip(zip), {
       status: 200,
       headers: mergeHeaders(

@@ -177,7 +177,7 @@ describe("checked package release selections", () => {
       expect(response.status).toBe(200);
       expect((await response.json()).package.family).toBe("bundle-plugin");
     }
-    const detail = await t.fetch(`/api/v1/packages/${name}`);
+    const detail = await t.fetch(`/api/v1/packages/@visibility-owner/${name}`);
     expect((await detail.json()).package.family).toBe("code-plugin");
   });
 
@@ -220,7 +220,7 @@ describe("checked package release selections", () => {
   it("does not re-expose withheld and foreign versions through root or detail tag metadata", async () => {
     const { t, selected } = await fixture();
     await t.run((ctx) => ctx.db.patch(selected, { publicationStatus: "pending" }));
-    const metadata = await t.fetch(`/api/v1/packages/${name}`);
+    const metadata = await t.fetch(`/api/v1/packages/@visibility-owner/${name}`);
     expect(metadata.status).toBe(200);
     expect((await metadata.json()).package.tags).toEqual({ latest: "1.0.0" });
     const detail = await t.query(internal.packages.getPluginDetailForViewerInternal, { name });
@@ -259,7 +259,7 @@ describe("checked package release selections", () => {
     expect(
       await t.query(internal.packages.getReleaseForViewerInternal, { name, tag: "foreign" }),
     ).toBeNull();
-    const metadata = await t.fetch(`/api/v1/packages/${name}`);
+    const metadata = await t.fetch(`/api/v1/packages/@visibility-owner/${name}`);
     expect((await metadata.json()).package.tags).toEqual({
       latest: "1.0.0",
       candidate: "2.0.0",

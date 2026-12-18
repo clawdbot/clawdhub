@@ -138,6 +138,9 @@ export async function mainFixedOriginalDiagnostic(fixture = "038") {
     ...("identity" in selected
       ? { identity: selected.identity, registrySha256: selected.registrySha256 }
       : {}),
+    ...("retrievalProvenance" in selected
+      ? { retrievalProvenance: selected.retrievalProvenance }
+      : {}),
   };
   await writeFile(join(evidence, "envelope.json"), JSON.stringify(envelope, null, 2), {
     mode: 0o600,
@@ -176,6 +179,9 @@ export async function mainFixedOriginalDiagnostic(fixture = "038") {
           version: envelope.version,
           ...("identity" in selected
             ? { identity: selected.identity, registrySha256: selected.registrySha256 }
+            : {}),
+          ...("retrievalProvenance" in selected
+            ? { retrievalProvenance: selected.retrievalProvenance }
             : {}),
         },
         null,

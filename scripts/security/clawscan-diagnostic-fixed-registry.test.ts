@@ -10,6 +10,7 @@ import {
   FIXED_ORIGINAL_SELECTORS,
   FIXED_SKILL_REGISTRY_SHA256,
   selectFixedSkill,
+  selectFixedSkillPublicSource,
   validateFixedSkillRegistry,
 } from "./clawscan-diagnostic-fixed-registry";
 import { materializeFixedSkill } from "./clawscan-diagnostic-fixed038";
@@ -149,7 +150,7 @@ it("rejects every registry identity substitution, duplicates and unapproved sele
     expect(() => selectFixedSkill(id)).toThrow("Only fixed originals");
 });
 
-it.each(registry.originals)(
+it.each(registry.originals.filter((row) => row.fixture !== "014" && row.fixture !== "013"))(
   "uses only $package $version's fixed anonymous transfer",
   async (row) => {
     const fetch = vi.fn(async () => new Response(null, { status: 404 }));
@@ -166,6 +167,62 @@ it.each(registry.originals)(
       vi.fn(async () => new Response(new Uint8Array(10 * 1024 * 1024 + 1))),
     );
     await expect(selectFixedSkill(row.fixture).download()).rejects.toThrow("archive exceeds limit");
+  },
+);
+
+it.each([
+  ["014", "citrolabs/ego-lite", "4cf79356509bccdead17863250b442f60a881c25", "skills/ego-browser"],
+  [
+    "013",
+    "Ricardodpalmeida/whetstone",
+    "1b9c81059a3b36946a031b131341cc556bf25ca9",
+    "skills/whetstone",
+  ],
+])(
+  "binds original %s public retrieval separately from its original API identity",
+  (fixture, repository, commit, subtree) => {
+    const selected = selectFixedSkill(fixture);
+    const plan = selectFixedSkillPublicSource(fixture);
+    expect(plan.manifest).toEqual(selected.manifest);
+    expect(selected.retrievalProvenance).toEqual({
+      kind: "immutable-public-git-files",
+      origin: "https://raw.githubusercontent.com",
+      repository,
+      commit,
+      subtree,
+      fileCount: selected.manifest.files.length,
+      manifestSha256: selected.manifest.manifestSha256,
+      originalApiDownload: selected.identity.download,
+    });
+    expect(selected.identity).toEqual(registry.originals.find((row) => row.fixture === fixture));
+    expect(selected.registrySha256).toBe(FIXED_SKILL_REGISTRY_SHA256);
+    plan.manifest.files[0].path = "../escape";
+    plan.retrievalProvenance.originalApiDownload = "https://example.invalid";
+    expect(selectFixedSkillPublicSource(fixture).manifest).toEqual(selected.manifest);
+    expect(selectFixedSkillPublicSource(fixture).retrievalProvenance.originalApiDownload).toBe(
+      selected.identity.download,
+    );
+  },
+);
+
+it("refuses every unsupported public-source selector", () => {
+  for (const fixture of ["004", "038", "079", "../014", "__proto__", "https://example.invalid"])
+    expect(() => selectFixedSkillPublicSource(fixture)).toThrow("Only sealed");
+});
+
+it.each(["014", "013"])(
+  "selects original %s public transport without an API attempt",
+  async (fixture) => {
+    const fetch = vi.fn(async () => new Response(null, { status: 404 }));
+    vi.stubGlobal("fetch", fetch);
+    const selected = selectFixedSkill(fixture);
+    await expect(selected.download()).rejects.toThrow("public source download unavailable");
+    expect(fetch).toHaveBeenCalledTimes(4);
+    for (const [url, options] of fetch.mock.calls as unknown as [string, RequestInit][]) {
+      expect(url).toMatch(/^https:\/\/raw\.githubusercontent\.com\//);
+      expect(url).not.toBe(selected.identity.download);
+      expect(options).toMatchObject({ redirect: "error", credentials: "omit" });
+    }
   },
 );
 

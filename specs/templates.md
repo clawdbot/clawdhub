@@ -100,8 +100,13 @@ The desktop header, mobile menu, and Browse footer link to `/templates` alongsid
 the Plugins browse layout and reads the public package list and search APIs anonymously,
 with `family=template`. The URL keeps the search text (`q`) and category filter so a
 filtered view can be shared. Results show download counts and link to the existing
-publisher-scoped Template detail pages. Browse lists load more entries by cursor; text
-search returns up to 25 results without pagination.
+publisher-scoped Template detail pages. Browse, category and text-search results load
+more entries by cursor. Back/Forward restores the loaded page depth for that history
+entry and its query/category before restoring scroll. Keep only the last 20 depth
+records in browser memory; replay fresh pages and their returned cursors, never old
+catalog records or cursors. New query/category combinations start at the first page.
+If replay fails partway, retain the fetched rows and retry cursor, show the existing
+paging error, and wait for an explicit retry rather than retrying automatically.
 
 Global search also includes Templates. The header suggestions and `/search` list Templates as their own group, after
 Skills and before Creators, and read the same ranked Template catalog query as
@@ -256,6 +261,10 @@ trimmed into validity, MCP package selectors must resolve exact versions,
 process environment keys follow OpenClaw's host-wide safety policy, and tool
 filters accept only exact names plus `*` wildcards. Registry validation must
 not accept a declaration that the applying OpenClaw client rejects.
+
+Remote MCP servers may declare a nonempty `headerInputs` array of HTTP
+field names. Reject duplicates ignoring case and keep the object closed to
+header values. This optional manifest field requires a supporting reader.
 
 `OPENCLAW_TEMPLATE_HOST_ENV_POLICY_V1` is the versioned cross-repository
 compatibility artifact for that environment policy. It records the exact

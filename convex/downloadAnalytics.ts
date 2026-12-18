@@ -4,10 +4,13 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalAction, internalMutation, internalQuery, mutation, query } from "./functions";
 import { assertAdmin, requireActiveUserById, requireUser } from "./lib/access";
-import { analyticsSummaryValidator } from "./lib/downloadAnalytics";
+import { analyticsSummaryValidator, installSourceSummaryValidator } from "./lib/downloadAnalytics";
 import { areDownloadMetricsPaused } from "./lib/downloadMetricsSwitch";
+import { installSources } from "./lib/installSource";
 
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+const INSTALL_SOURCE_TOP_PACKAGES = 25;
 const CADENCE_MS = 15 * 60_000;
 const BUILD_TIMEOUT_MS = 30 * 60_000;
 const REFRESH_COOLDOWN_MS = 60_000;
@@ -70,6 +73,66 @@ export const getSummaryForAdminInternal = internalQuery({
     return readSummary(ctx);
   },
 });
+/**
+ * Install source counts for the Management downloads page, read from count-only aggregates.
+ * A query cannot read the clock, so the caller passes the start of its current UTC hour; the
+ * 24-hour figures cover that hour and the 23 before it. Lifetime figures are durable counters
+ * that dedupe pruning never touches.
+ */
+export const getInstallSourceSummary = query({
+  args: { hourStart: v.number() },
+  returns: installSourceSummaryValidator,
+  handler: async (ctx, args) => {
+    const { user } = await requireUser(ctx);
+    assertAdmin(user);
+    if (!Number.isFinite(args.hourStart)) throw new Error("hourStart must be a UTC timestamp.");
+    const windowEndAt = Math.floor(args.hourStart / HOUR_MS) * HOUR_MS + HOUR_MS;
+    const windowStartAt = windowEndAt - DAY_MS;
+    const sources = [];
+    for (const source of installSources) {
+      const hours = await ctx.db
+        .query("installSourceHourlyStats")
+        .withIndex("by_source_hour", (q) =>
+          q.eq("source", source).gte("hourStart", windowStartAt).lt("hourStart", windowEndAt),
+        )
+        .take(DAY_MS / HOUR_MS);
+      const total = await ctx.db
+        .query("installSourceTotals")
+        .withIndex("by_source", (q) => q.eq("source", source))
+        .unique();
+      const top = await ctx.db
+        .query("packageInstallSourceTotals")
+        .withIndex("by_source_downloads", (q) => q.eq("source", source))
+        .order("desc")
+        .take(INSTALL_SOURCE_TOP_PACKAGES + 1);
+      sources.push({
+        source,
+        identitiesLast24h: hours.reduce((sum, hour) => sum + hour.identities, 0),
+        downloadsLast24h: hours.reduce((sum, hour) => sum + hour.downloads, 0),
+        identitiesAllTime: total?.identities ?? 0,
+        downloadsAllTime: total?.downloads ?? 0,
+        lastCountedAt: total?.updatedAt ?? null,
+        packages: top
+          .slice(0, INSTALL_SOURCE_TOP_PACKAGES)
+          .map(({ packageId, packageName, downloads }) => ({
+            packageId,
+            packageName,
+            downloadsAllTime: downloads,
+          })),
+        packagesTruncated: top.length > INSTALL_SOURCE_TOP_PACKAGES,
+      });
+    }
+    return {
+      windowStartAt,
+      windowEndAt,
+      countingPaused: areDownloadMetricsPaused(),
+      sources,
+      accuracyNote:
+        "Counts are labelled OpenClaw plugin downloads, not confirmed installs or distinct people. Per source and UTC day, an identity (ClawHub user, or IP address when signed out) counts once in identities and once per plugin in downloads, so it counts again on a later day. The 24-hour figures are hour-grained. Lifetime figures start when counting was deployed. Nothing is counted while counting is paused.",
+    };
+  },
+});
+
 async function startRefresh(ctx: MutationCtx) {
   const report = await readReport(ctx);
   const now = Date.now();

@@ -19,7 +19,23 @@ vi.mock("./skills", () => ({
 const { getOptionalApiTokenUser, requireApiTokenUser, requirePackagePublishAuth } =
   await import("./lib/apiTokenAuth");
 const { publishVersionForUser } = await import("./skills");
-const { __handlers } = await import("./httpApi");
+const {
+  searchSkillsHttp,
+  getSkillHttp,
+  resolveSkillVersionHttp,
+  cliWhoamiHttp,
+  cliUploadUrlHttp,
+  cliPublishHttp,
+  cliTelemetryInstallHttp,
+  cliDeviceCodeHttp,
+  cliDeviceTokenHttp,
+  cliSkillDeleteHttp,
+  cliSkillUndeleteHttp,
+} = await import("./httpApi");
+
+type WrappedHttpAction = {
+  _handler: (ctx: import("./_generated/server").ActionCtx, request: Request) => Promise<Response>;
+};
 const { hashSkillFiles } = await import("./lib/skills/fileHash");
 
 function makeCtx(partial: Record<string, unknown>) {
@@ -50,7 +66,7 @@ describe("httpApi handlers", () => {
   });
 
   it("searchSkillsHttp returns empty results for empty query", async () => {
-    const response = await __handlers.searchSkillsHandler(
+    const response = await (searchSkillsHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runAction: vi.fn() }),
       new Request("https://example.com/api/search?q=%20%20"),
     );
@@ -67,7 +83,7 @@ describe("httpApi handlers", () => {
         version: null,
       },
     ]);
-    const response = await __handlers.searchSkillsHandler(
+    const response = await (searchSkillsHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runAction }),
       new Request("https://example.com/api/search?q=test&approvedOnly=true&limit=5"),
     );
@@ -85,7 +101,7 @@ describe("httpApi handlers", () => {
 
   it("searchSkillsHttp forwards highlightedOnly", async () => {
     const runAction = vi.fn().mockResolvedValue([]);
-    await __handlers.searchSkillsHandler(
+    await (searchSkillsHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runAction }),
       new Request("https://example.com/api/search?q=test&highlightedOnly=true"),
     );
@@ -112,7 +128,7 @@ describe("httpApi handlers", () => {
         canonicalUrl: "/openclaw/skills/calendar-native",
       },
     ];
-    const response = await __handlers.searchSkillsHandler(
+    const response = await (searchSkillsHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runAction: vi.fn().mockResolvedValue(ordered) }),
       new Request("https://example.com/api/search?q=calendar"),
     );
@@ -124,7 +140,7 @@ describe("httpApi handlers", () => {
 
   it("searchSkillsHttp omits highlightedOnly when approvedOnly is false", async () => {
     const runAction = vi.fn().mockResolvedValue([]);
-    await __handlers.searchSkillsHandler(
+    await (searchSkillsHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runAction }),
       new Request("https://example.com/api/search?q=test&approvedOnly=false"),
     );
@@ -138,7 +154,7 @@ describe("httpApi handlers", () => {
 
   it("searchSkillsHttp forwards nonSuspiciousOnly", async () => {
     const runAction = vi.fn().mockResolvedValue([]);
-    await __handlers.searchSkillsHandler(
+    await (searchSkillsHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runAction }),
       new Request("https://example.com/api/search?q=test&nonSuspiciousOnly=1"),
     );
@@ -152,7 +168,7 @@ describe("httpApi handlers", () => {
 
   it("searchSkillsHttp forwards legacy nonSuspicious alias", async () => {
     const runAction = vi.fn().mockResolvedValue([]);
-    await __handlers.searchSkillsHandler(
+    await (searchSkillsHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runAction }),
       new Request("https://example.com/api/search?q=test&nonSuspicious=1"),
     );
@@ -166,7 +182,7 @@ describe("httpApi handlers", () => {
 
   it("searchSkillsHttp prefers canonical nonSuspiciousOnly over legacy alias", async () => {
     const runAction = vi.fn().mockResolvedValue([]);
-    await __handlers.searchSkillsHandler(
+    await (searchSkillsHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runAction }),
       new Request("https://example.com/api/search?q=test&nonSuspiciousOnly=false&nonSuspicious=1"),
     );
@@ -179,7 +195,7 @@ describe("httpApi handlers", () => {
   });
 
   it("getSkillHttp validates slug", async () => {
-    const response = await __handlers.getSkillHandler(
+    const response = await (getSkillHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runQuery: vi.fn() }),
       new Request("https://example.com/api/skill"),
     );
@@ -188,7 +204,7 @@ describe("httpApi handlers", () => {
 
   it("getSkillHttp returns 404 when missing", async () => {
     const runQuery = vi.fn().mockResolvedValue(null);
-    const response = await __handlers.getSkillHandler(
+    const response = await (getSkillHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/skill?slug=missing"),
     );
@@ -197,7 +213,7 @@ describe("httpApi handlers", () => {
 
   it("getSkillHttp returns ownerHandle guidance when the slug is ambiguous", async () => {
     const runQuery = vi.fn().mockResolvedValue({ skill: null, ambiguous: true });
-    const response = await __handlers.getSkillHandler(
+    const response = await (getSkillHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/skill?slug=demo"),
     );
@@ -229,7 +245,7 @@ describe("httpApi handlers", () => {
       latestVersion: { version: "1.0.0", createdAt: 3, changelog: "c" },
       owner: { handle: "p", displayName: "Peter", image: null },
     });
-    const response = await __handlers.getSkillHandler(
+    const response = await (getSkillHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/skill?slug=demo"),
     );
@@ -254,7 +270,7 @@ describe("httpApi handlers", () => {
       latestVersion: null,
       owner: null,
     });
-    const response = await __handlers.getSkillHandler(
+    const response = await (getSkillHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/skill?slug=demo"),
     );
@@ -265,7 +281,7 @@ describe("httpApi handlers", () => {
   });
 
   it("resolveSkillVersionHttp validates hash", async () => {
-    const response = await __handlers.resolveSkillVersionHandler(
+    const response = await (resolveSkillVersionHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runQuery: vi.fn() }),
       new Request("https://example.com/api/skill/resolve?slug=demo&hash=bad"),
     );
@@ -274,7 +290,7 @@ describe("httpApi handlers", () => {
 
   it("resolveSkillVersionHttp returns 404 when missing", async () => {
     const runQuery = vi.fn().mockResolvedValue(null);
-    const response = await __handlers.resolveSkillVersionHandler(
+    const response = await (resolveSkillVersionHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runQuery }),
       new Request(
         "https://example.com/api/skill/resolve?slug=missing&hash=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -290,7 +306,7 @@ describe("httpApi handlers", () => {
       latestVersion: null,
       ambiguous: true,
     });
-    const response = await __handlers.resolveSkillVersionHandler(
+    const response = await (resolveSkillVersionHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runQuery }),
       new Request(`https://example.com/api/skill/resolve?slug=demo&hash=${hash}`),
     );
@@ -308,7 +324,7 @@ describe("httpApi handlers", () => {
       latestVersion: { version: "2.0.0" },
     });
 
-    const response = await __handlers.resolveSkillVersionHandler(
+    const response = await (resolveSkillVersionHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runQuery }),
       new Request(`https://example.com/api/skill/resolve?slug=demo&hash=${matchHash}`),
     );
@@ -324,7 +340,7 @@ describe("httpApi handlers", () => {
         "Unauthorized: This ClawHub account is not in good standing and cannot use API tokens. If you believe this is a mistake, open a GitHub issue: https://github.com/openclaw/clawhub/issues/new.",
       ),
     );
-    const response = await __handlers.cliWhoamiHandler(
+    const response = await (cliWhoamiHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({}),
       new Request("https://x/api/cli/whoami"),
     );
@@ -336,7 +352,7 @@ describe("httpApi handlers", () => {
     vi.mocked(requireApiTokenUser).mockResolvedValueOnce({
       user: { handle: "p", displayName: "Peter", image: "x" },
     } as never);
-    const response = await __handlers.cliWhoamiHandler(
+    const response = await (cliWhoamiHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({}),
       new Request("https://x/api/cli/whoami"),
     );
@@ -348,7 +364,7 @@ describe("httpApi handlers", () => {
   it("cliTelemetryInstallHttp forwards one install event and returns ok", async () => {
     vi.mocked(requireApiTokenUser).mockResolvedValueOnce({ userId: "users:1" } as never);
     const runMutation = vi.fn().mockResolvedValue(null);
-    const response = await __handlers.cliTelemetryInstallHandler(
+    const response = await (cliTelemetryInstallHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runMutation }),
       new Request("https://x/api/cli/telemetry/install", {
         method: "POST",
@@ -392,7 +408,7 @@ describe("httpApi handlers", () => {
   it("cliTelemetryInstallHttp forwards a successful plugin install", async () => {
     vi.mocked(requireApiTokenUser).mockResolvedValueOnce({ userId: "users:1" } as never);
     const runMutation = vi.fn().mockResolvedValue(null);
-    const response = await __handlers.cliTelemetryInstallHandler(
+    const response = await (cliTelemetryInstallHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runMutation }),
       new Request("https://x/api/cli/telemetry/install", {
         method: "POST",
@@ -417,7 +433,7 @@ describe("httpApi handlers", () => {
   it("cliTelemetryInstallHttp rejects malformed plugin install reports", async () => {
     vi.mocked(requireApiTokenUser).mockResolvedValueOnce({ userId: "users:1" } as never);
     const runMutation = vi.fn();
-    const response = await __handlers.cliTelemetryInstallHandler(
+    const response = await (cliTelemetryInstallHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runMutation }),
       new Request("https://x/api/cli/telemetry/install", {
         method: "POST",
@@ -433,7 +449,7 @@ describe("httpApi handlers", () => {
   it("cliTelemetryInstallHttp accepts unknown plugin packages as telemetry no-ops", async () => {
     vi.mocked(requireApiTokenUser).mockResolvedValueOnce({ userId: "users:1" } as never);
     const runMutation = vi.fn().mockResolvedValue(null);
-    const response = await __handlers.cliTelemetryInstallHandler(
+    const response = await (cliTelemetryInstallHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runMutation }),
       new Request("https://x/api/cli/telemetry/install", {
         method: "POST",
@@ -452,7 +468,7 @@ describe("httpApi handlers", () => {
   it("cliTelemetryInstallHttp accepts legacy roots snapshots", async () => {
     vi.mocked(requireApiTokenUser).mockResolvedValueOnce({ userId: "users:1" } as never);
     const runMutation = vi.fn().mockResolvedValue(null);
-    const response = await __handlers.cliTelemetryInstallHandler(
+    const response = await (cliTelemetryInstallHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runMutation }),
       new Request("https://x/api/cli/telemetry/install", {
         method: "POST",
@@ -491,7 +507,7 @@ describe("httpApi handlers", () => {
       version: "1.0.0",
     }));
 
-    const response = await __handlers.cliTelemetryInstallHandler(
+    const response = await (cliTelemetryInstallHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runMutation }),
       new Request("https://x/api/cli/telemetry/install", {
         method: "POST",
@@ -526,7 +542,7 @@ describe("httpApi handlers", () => {
     const runQuery = vi.fn();
     const runMutation = vi.fn().mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce(result);
 
-    const response = await __handlers.cliDeviceCodeHandler(
+    const response = await (cliDeviceCodeHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://x/api/cli/device/code", {
         method: "POST",
@@ -559,7 +575,7 @@ describe("httpApi handlers", () => {
     const runQuery = vi.fn();
     const runMutation = vi.fn().mockResolvedValueOnce({ ok: true });
 
-    const response = await __handlers.cliDeviceCodeHandler(
+    const response = await (cliDeviceCodeHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://x/api/cli/device/code", {
         method: "POST",
@@ -580,7 +596,7 @@ describe("httpApi handlers", () => {
     const runQuery = vi.fn();
     const runMutation = vi.fn().mockResolvedValueOnce({ ok: true });
 
-    const response = await __handlers.cliDeviceTokenHandler(
+    const response = await (cliDeviceTokenHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://x/api/cli/device/token", {
         method: "POST",
@@ -602,7 +618,7 @@ describe("httpApi handlers", () => {
       .mockResolvedValueOnce({ ok: true })
       .mockResolvedValueOnce({ error: "authorization_pending" });
 
-    const response = await __handlers.cliDeviceTokenHandler(
+    const response = await (cliDeviceTokenHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runQuery, runMutation }),
       new Request("https://x/api/cli/device/token", {
         method: "POST",
@@ -627,7 +643,7 @@ describe("httpApi handlers", () => {
       uploadUrl: "https://upload.local",
       uploadTicket: "packagePublishUploadTickets:1",
     });
-    const response = await __handlers.cliUploadUrlHandler(
+    const response = await (cliUploadUrlHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runMutation }),
       new Request("https://x/api/cli/upload-url", { method: "POST" }),
     );
@@ -647,7 +663,7 @@ describe("httpApi handlers", () => {
       uploadUrl: "https://upload.local/package",
       uploadTicket: "packagePublishUploadTickets:2",
     });
-    const response = await __handlers.cliUploadUrlHandler(
+    const response = await (cliUploadUrlHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runMutation }),
       new Request("https://x/api/cli/upload-url", { method: "POST" }),
     );
@@ -664,7 +680,7 @@ describe("httpApi handlers", () => {
 
   it("cliUploadUrlHttp returns 401 when unauthorized", async () => {
     vi.mocked(requirePackagePublishAuth).mockRejectedValueOnce(new Error("Unauthorized"));
-    const response = await __handlers.cliUploadUrlHandler(
+    const response = await (cliUploadUrlHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({}),
       new Request("https://x/api/cli/upload-url", { method: "POST" }),
     );
@@ -673,7 +689,10 @@ describe("httpApi handlers", () => {
 
   it("cliPublishHttp returns 400 on invalid json", async () => {
     const request = new Request("https://x/api/cli/publish", { method: "POST", body: "{" });
-    const response = await __handlers.cliPublishHandler(makeCtx({}), request);
+    const response = await (cliPublishHttp as unknown as WrappedHttpAction)._handler(
+      makeCtx({}),
+      request,
+    );
     expect(response.status).toBe(400);
   });
 
@@ -684,7 +703,10 @@ describe("httpApi handlers", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({}),
     });
-    const response = await __handlers.cliPublishHandler(makeCtx({}), request);
+    const response = await (cliPublishHttp as unknown as WrappedHttpAction)._handler(
+      makeCtx({}),
+      request,
+    );
     expect(response.status).toBe(401);
   });
 
@@ -705,7 +727,7 @@ describe("httpApi handlers", () => {
         files: [{ path: "SKILL.md", size: 1, storageId: "id", sha256: "a" }],
       }),
     });
-    const response = await __handlers.cliPublishHandler(
+    const response = await (cliPublishHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runMutation: vi.fn().mockResolvedValue({ publisherId: "publishers:me" }) }),
       request,
     );
@@ -729,7 +751,7 @@ describe("httpApi handlers", () => {
   ])("cliPublishHttp maps a transient Convex failure to a retryable 503: %s", async (message) => {
     vi.mocked(requireApiTokenUser).mockResolvedValueOnce({ userId: "user1" } as never);
     vi.mocked(publishVersionForUser).mockRejectedValueOnce(new Error(message));
-    const response = await __handlers.cliPublishHandler(
+    const response = await (cliPublishHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({}),
       new Request("https://x/api/cli/publish", {
         method: "POST",
@@ -751,7 +773,7 @@ describe("httpApi handlers", () => {
         throw new Error("Your request couldn't be completed. Try again later.");
       },
     );
-    const response = await __handlers.cliPublishHandler(
+    const response = await (cliPublishHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({}),
       new Request("https://x/api/cli/publish", {
         method: "POST",
@@ -770,7 +792,7 @@ describe("httpApi handlers", () => {
     vi.mocked(publishVersionForUser).mockRejectedValueOnce(
       new ConvexError("Skill file InternalServerError: notes.md is not allowed"),
     );
-    const response = await __handlers.cliPublishHandler(
+    const response = await (cliPublishHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({}),
       new Request("https://x/api/cli/publish", {
         method: "POST",
@@ -792,7 +814,7 @@ describe("httpApi handlers", () => {
       .mockRejectedValue(
         new Error("InternalServerError: Transient error while running generate upload url"),
       );
-    const response = await __handlers.cliUploadUrlHandler(
+    const response = await (cliUploadUrlHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runMutation }),
       new Request("https://x/api/cli/upload-url", { method: "POST" }),
     );
@@ -822,7 +844,7 @@ describe("httpApi handlers", () => {
         files: [{ path: "SKILL.md", size: 1, storageId: "id", sha256: "a" }],
       }),
     });
-    const response = await __handlers.cliPublishHandler(
+    const response = await (cliPublishHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runMutation: vi.fn().mockResolvedValue({ publisherId: "publishers:me" }) }),
       request,
     );
@@ -863,7 +885,10 @@ describe("httpApi handlers", () => {
         files: [{ path: "SKILL.md", size: 1, storageId: "id", sha256: "a" }],
       }),
     });
-    const response = await __handlers.cliPublishHandler(makeCtx({ runMutation }), request);
+    const response = await (cliPublishHttp as unknown as WrappedHttpAction)._handler(
+      makeCtx({ runMutation }),
+      request,
+    );
     if (response.status !== 200) throw new Error(await response.text());
     expect(response.status).toBe(200);
     expect(runMutation).not.toHaveBeenCalled();
@@ -908,7 +933,10 @@ describe("httpApi handlers", () => {
         files: [{ path: "SKILL.md", size: 1, storageId: "id", sha256: "a" }],
       }),
     });
-    const response = await __handlers.cliPublishHandler(makeCtx({ runMutation }), request);
+    const response = await (cliPublishHttp as unknown as WrappedHttpAction)._handler(
+      makeCtx({ runMutation }),
+      request,
+    );
     if (response.status !== 200) throw new Error(await response.text());
     expect(response.status).toBe(200);
     expect(publishVersionForUser).toHaveBeenCalledWith(
@@ -933,7 +961,10 @@ describe("httpApi handlers", () => {
         files: [{ path: "SKILL.md", size: 1, storageId: "id", sha256: "a" }],
       }),
     });
-    const response = await __handlers.cliPublishHandler(makeCtx({}), request);
+    const response = await (cliPublishHttp as unknown as WrappedHttpAction)._handler(
+      makeCtx({}),
+      request,
+    );
     expect(response.status).toBe(400);
     expect(await response.text()).toMatch(/license terms must be accepted/i);
     expect(publishVersionForUser).not.toHaveBeenCalled();
@@ -954,7 +985,10 @@ describe("httpApi handlers", () => {
         files: [{ path: "SKILL.md", size: 1, storageId: "id", sha256: "a" }],
       }),
     });
-    const response = await __handlers.cliPublishHandler(makeCtx({}), request);
+    const response = await (cliPublishHttp as unknown as WrappedHttpAction)._handler(
+      makeCtx({}),
+      request,
+    );
     expect(response.status).toBe(400);
     expect(await response.text()).toMatch(/license terms must be accepted/i);
   });
@@ -966,7 +1000,10 @@ describe("httpApi handlers", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ slug: "demo" }),
     });
-    const response = await __handlers.cliSkillDeleteHandler(makeCtx({}), request, true);
+    const response = await (cliSkillDeleteHttp as unknown as WrappedHttpAction)._handler(
+      makeCtx({}),
+      request,
+    );
     expect(response.status).toBe(401);
   });
 
@@ -978,10 +1015,9 @@ describe("httpApi handlers", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ slug: "demo" }),
     });
-    const response = await __handlers.cliSkillDeleteHandler(
+    const response = await (cliSkillDeleteHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runMutation }),
       request,
-      true,
     );
     expect(response.status).toBe(200);
     expect(runMutation).toHaveBeenCalledWith(expect.anything(), {
@@ -1001,10 +1037,9 @@ describe("httpApi handlers", () => {
       body: JSON.stringify({ slug: "demo", version: "1.2.3" }),
     });
 
-    const response = await __handlers.cliSkillDeleteHandler(
+    const response = await (cliSkillDeleteHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runMutation }),
       request,
-      true,
     );
 
     expect(response.status).toBe(400);
@@ -1020,10 +1055,9 @@ describe("httpApi handlers", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ slug: "demo" }),
     });
-    const response = await __handlers.cliSkillDeleteHandler(
+    const response = await (cliSkillUndeleteHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runMutation }),
       request,
-      false,
     );
     expect(response.status).toBe(200);
     expect(runMutation).toHaveBeenCalledWith(expect.anything(), {
@@ -1037,14 +1071,13 @@ describe("httpApi handlers", () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.mocked(requireApiTokenUser).mockResolvedValueOnce({ userId: "user1" } as never);
     const runMutation = vi.fn().mockResolvedValue({ ok: true });
-    const response = await __handlers.cliSkillDeleteHandler(
+    const response = await (cliSkillUndeleteHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runMutation }),
       new Request("https://x/api/cli/skill/undelete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ slug: "demo" }),
       }),
-      false,
     );
     expect(response.status).toBe(200);
     expect(runMutation).toHaveBeenCalledWith(expect.anything(), {
@@ -1059,14 +1092,13 @@ describe("httpApi handlers", () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.mocked(requireApiTokenUser).mockResolvedValueOnce({ userId: "user1" } as never);
     const runMutation = vi.fn().mockResolvedValue({ ok: true });
-    const response = await __handlers.cliSkillDeleteHandler(
+    const response = await (cliSkillDeleteHttp as unknown as WrappedHttpAction)._handler(
       makeCtx({ runMutation }),
       new Request("https://x/api/cli/skill/delete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ slug: "demo" }),
       }),
-      true,
     );
     expect(response.status).toBe(200);
     expect(runMutation).toHaveBeenCalledWith(expect.anything(), {
@@ -1079,7 +1111,10 @@ describe("httpApi handlers", () => {
 
   it("cliSkillDeleteHandler returns 400 on invalid json", async () => {
     const request = new Request("https://x/api/cli/skill/delete", { method: "POST", body: "{" });
-    const response = await __handlers.cliSkillDeleteHandler(makeCtx({}), request, true);
+    const response = await (cliSkillDeleteHttp as unknown as WrappedHttpAction)._handler(
+      makeCtx({}),
+      request,
+    );
     expect(response.status).toBe(400);
   });
 
@@ -1090,7 +1125,10 @@ describe("httpApi handlers", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({}),
     });
-    const response = await __handlers.cliSkillDeleteHandler(makeCtx({}), request, true);
+    const response = await (cliSkillDeleteHttp as unknown as WrappedHttpAction)._handler(
+      makeCtx({}),
+      request,
+    );
     expect(response.status).toBe(400);
   });
 });

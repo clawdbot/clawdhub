@@ -472,16 +472,3 @@ export const __test = {
   parsePublishBody,
   toOptionalNumber,
 };
-
-export const __handlers = {
-  searchSkillsHandler,
-  getSkillHandler,
-  resolveSkillVersionHandler,
-  cliWhoamiHandler,
-  cliUploadUrlHandler,
-  cliPublishHandler,
-  cliSkillDeleteHandler,
-  cliTelemetryInstallHandler,
-  cliDeviceCodeHandler,
-  cliDeviceTokenHandler,
-};
