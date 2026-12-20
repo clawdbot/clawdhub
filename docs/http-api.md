@@ -345,6 +345,15 @@ Notes:
 - `metadata` is `null` if the skill has no platform metadata.
 - `moderation` is included only when the skill is flagged or the owner is viewing it.
 
+Pass `include=inspection` to get the selected release and its Skill Card in the same request. Keep `ownerHandle` when qualifying a slug. Omit `version` to inspect the latest visible release, or pass an exact version such as `?include=inspection&version=1.2.0`. Top-level `latestVersion` and metadata still describe the current skill. Without the opt-in, `version` is ignored.
+
+The additive `inspection` object has two independent results:
+
+- `release`: `{ "ok": true, "version": { "version": "1.2.0", "createdAt": 0, "changelog": "…" } }`, with `security` in the version when available.
+- `card`: `{ "ok": true, "content": "…" }` with the generated Markdown card.
+
+Either can instead be `{ "ok": false, "status": 404, "message": "Version not found" }` with the corresponding standalone endpoint’s status and message. A blocked or missing card does not make the detail request fail. Both results are `null` when the skill has no visible latest release and no version was requested. Inspection responses use `Cache-Control: no-store`.
+
 ### `GET /api/v1/skills/{slug}/moderation`
 
 Returns structured moderation state.

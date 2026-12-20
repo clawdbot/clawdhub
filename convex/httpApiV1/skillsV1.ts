@@ -930,22 +930,96 @@ async function readPublicSkillVersionSelection(
   });
 }
 
+function unavailableSkillVersionError(
+  selection: Exclude<PublicSkillVersionSelection, { status: "available" }>,
+) {
+  return selection.status === "deleted"
+    ? skillInspectionError(410, "Version not available")
+    : skillInspectionError(404, "Version not found");
+}
+
 function unavailableSkillVersionResponse(
   selection: Exclude<PublicSkillVersionSelection, { status: "available" }>,
   headers: HeadersInit,
 ) {
-  return selection.status === "deleted"
-    ? text("Version not available", 410, headers)
-    : text("Version not found", 404, headers);
+  const { message, status } = unavailableSkillVersionError(selection);
+  return text(message, status, headers);
+}
+
+function skillInspectionError(status: number, message: string) {
+  return { ok: false as const, status, message };
+}
+
+function inspectSkillRelease(selection: PublicSkillVersionSelection) {
+  if (selection.status !== "available") return skillInspectionError(404, "Version not found");
+  const { skill, version } = selection;
+  const block = getPublicSkillVersionAccessBlock(
+    getSkillFileModerationInfoFromSkill(skill),
+    version._id,
+    skill.latestVersionId ?? skill.tags?.latest,
+  );
+  if (block) return skillInspectionError(block.status, block.message);
+  return {
+    ok: true as const,
+    version,
+    summary: {
+      version: version.version,
+      createdAt: version.createdAt,
+      changelog: version.changelog,
+      security: buildSkillSecuritySnapshot(version) ?? undefined,
+    },
+  };
+}
+
+async function readSkillCard(ctx: ActionCtx, selection: PublicSkillVersionSelection) {
+  if (selection.status !== "available") return unavailableSkillVersionError(selection);
+  const { version, skill } = selection;
+  const block = getPublicSkillVersionDownloadBlock(
+    getSkillFileModerationInfoFromSkill(skill),
+    version,
+    skill.latestVersionId ?? skill.tags?.latest,
+  );
+  if (block) return skillInspectionError(block.status, block.message);
+
+  const fingerprintEntries = ((await ctx.runQuery(internal.skills.listVersionFingerprintsInternal, {
+    skillVersionId: version._id,
+  })) ?? []) as SkillVersionFingerprintSummary[];
+  const bundleFingerprints = fingerprintEntries
+    .filter((entry) => entry.kind === "generated-bundle")
+    .map((entry) => entry.fingerprint);
+  const file = await selectGeneratedSkillCardFile(version.files, bundleFingerprints);
+  if (!file) return skillInspectionError(404, "Skill Card not found");
+  if (file.size > MAX_RAW_FILE_BYTES) return skillInspectionError(413, "File exceeds 200KB limit");
+
+  const blob = await ctx.storage.get(file.storageId);
+  if (!blob) return skillInspectionError(410, "File missing in storage");
+  return { ok: true as const, file, content: await blob.text() };
+}
+
+async function inspectSkillSelection(ctx: ActionCtx, selection: PublicSkillVersionSelection) {
+  const release = inspectSkillRelease(selection);
+  const card = await readSkillCard(ctx, selection).catch(() => {
+    // A storage/RPC failure must not discard readable metadata or leak backend details.
+    console.warn("skill_inspection_card_unavailable");
+    return skillInspectionError(503, "ClawHub backend is temporarily unavailable.");
+  });
+  return {
+    release: release.ok ? { ok: true as const, version: release.summary } : release,
+    card: card.ok ? { ok: true as const, content: card.content } : card,
+  };
 }
 
 async function readSkillDescriptionMarkdown(
   ctx: ActionCtx,
   skillId: Id<"skills">,
   versionId: Id<"skillVersions"> | undefined,
+  checkedSelection?: PublicSkillVersionSelection | null,
 ) {
   if (versionId) {
-    const selection = await readPublicSkillVersionSelection(ctx, skillId, { versionId });
+    const selection =
+      checkedSelection?.status === "available" && checkedSelection.version._id === versionId
+        ? checkedSelection
+        : await readPublicSkillVersionSelection(ctx, skillId, { versionId });
     if (selection.status !== "available") return null;
     const { skill, version } = selection;
     if (
@@ -1616,9 +1690,8 @@ export async function skillsGetRouterV1Handler(ctx: ActionCtx, request: Request)
       );
     }
 
-    const [{ tags }] = await resolvePublicSkillVersions(ctx, [
-      { skillId: result.skill._id, tags: result.skill.tags },
-    ]);
+    const skillId = result.skill._id;
+    const tagsPromise = resolvePublicSkillVersions(ctx, [{ skillId, tags: result.skill.tags }]);
     const latestVersionId =
       result.skill.latestVersionId ?? result.skill.tags?.latest ?? result.latestVersion?._id;
     const descriptionAccessBlock = result.latestVersion
@@ -1628,9 +1701,30 @@ export async function skillsGetRouterV1Handler(ctx: ActionCtx, request: Request)
           latestVersionId,
         )
       : getPublicSkillFileAccessBlock(result.moderationInfo);
-    const description = descriptionAccessBlock
-      ? null
-      : await readSkillDescriptionMarkdown(ctx, result.skill._id, latestVersionId);
+    const readDescription = (selection?: PublicSkillVersionSelection | null) =>
+      descriptionAccessBlock
+        ? null
+        : readSkillDescriptionMarkdown(ctx, skillId, latestVersionId, selection);
+    const includeInspection = url.searchParams.get("include") === "inspection";
+    const selectedVersion = includeInspection
+      ? (url.searchParams.get("version") ?? result.latestVersion?.version)
+      : undefined;
+    const selection =
+      selectedVersion !== undefined
+        ? readPublicSkillVersionSelection(ctx, skillId, { version: selectedVersion })
+        : null;
+    const [[{ tags }], description, inspection] = includeInspection
+      ? await Promise.all([
+          tagsPromise,
+          // A historical selection must not replace the latest README in skill metadata.
+          selection && selectedVersion === result.latestVersion?.version
+            ? selection.then(readDescription)
+            : readDescription(),
+          selection
+            ? selection.then((checked) => inspectSkillSelection(ctx, checked))
+            : { release: null, card: null },
+        ])
+      : ([await tagsPromise, await readDescription(), undefined] as const);
     const metadata = buildSkillMetadata(result.latestVersion?.parsed);
 
     return json(
@@ -1656,6 +1750,7 @@ export async function skillsGetRouterV1Handler(ctx: ActionCtx, request: Request)
             }
           : null,
         metadata,
+        ...(inspection ? { inspection } : {}),
         owner: result.owner
           ? {
               handle: result.owner.handle ?? null,
@@ -1677,7 +1772,7 @@ export async function skillsGetRouterV1Handler(ctx: ActionCtx, request: Request)
           : null,
       },
       200,
-      anonymousCatalogCacheHeaders(request, rate.headers),
+      includeInspection ? rate.headers : anonymousCatalogCacheHeaders(request, rate.headers),
     );
   }
 
@@ -1843,23 +1938,17 @@ export async function skillsGetRouterV1Handler(ctx: ActionCtx, request: Request)
     const selection = await readPublicSkillVersionSelection(ctx, skillResult.skill._id, {
       version: third,
     });
-    if (selection.status !== "available") return text("Version not found", 404, rate.headers);
-    const { skill: selectedSkill, version } = selection;
-    const moderationBlock = getPublicSkillVersionAccessBlock(
-      getSkillFileModerationInfoFromSkill(selectedSkill),
-      version._id,
-      selectedSkill.latestVersionId ?? selectedSkill.tags?.latest,
-    );
-    if (moderationBlock) return text(moderationBlock.message, moderationBlock.status, rate.headers);
-    const security = buildSkillSecuritySnapshot(version);
+    const release = inspectSkillRelease(selection);
+    if (!release.ok) return text(release.message, release.status, rate.headers);
+    const { version, summary } = release;
 
     return json(
       {
         skill: { slug: skillResult.skill.slug, displayName: skillResult.skill.displayName },
         version: {
-          version: version.version,
-          createdAt: version.createdAt,
-          changelog: version.changelog,
+          version: summary.version,
+          createdAt: summary.createdAt,
+          changelog: summary.changelog,
           changelogSource: version.changelogSource ?? null,
           license: version.parsed?.license ?? null,
           files: version.files.map((file) => ({
@@ -1868,7 +1957,7 @@ export async function skillsGetRouterV1Handler(ctx: ActionCtx, request: Request)
             sha256: file.sha256,
             contentType: normalizeContentType(file.contentType) ?? null,
           })),
-          security: security ?? undefined,
+          security: summary.security,
         },
       },
       200,
@@ -2145,33 +2234,11 @@ export async function skillsGetRouterV1Handler(ctx: ActionCtx, request: Request)
       skillResult.skill._id,
       versionParam ? { version: versionParam } : tagParam ? { tag: tagParam } : {},
     );
-    if (selection.status !== "available")
-      return unavailableSkillVersionResponse(selection, rate.headers);
-    const { version, skill: selectedSkill } = selection;
-    const versionDownloadBlock = getPublicSkillVersionDownloadBlock(
-      getSkillFileModerationInfoFromSkill(selectedSkill),
-      version,
-      selectedSkill.latestVersionId ?? selectedSkill.tags?.latest,
-    );
-    if (versionDownloadBlock) {
-      return text(versionDownloadBlock.message, versionDownloadBlock.status, rate.headers);
-    }
-
-    const fingerprintEntries = ((await ctx.runQuery(
-      internal.skills.listVersionFingerprintsInternal,
-      { skillVersionId: version._id },
-    )) ?? []) as SkillVersionFingerprintSummary[];
-    const bundleFingerprints = fingerprintEntries
-      .filter((entry) => entry.kind === "generated-bundle")
-      .map((entry) => entry.fingerprint);
-    const file = await selectGeneratedSkillCardFile(version.files, bundleFingerprints);
-    if (!file) return text("Skill Card not found", 404, rate.headers);
-    if (file.size > MAX_RAW_FILE_BYTES) return text("File exceeds 200KB limit", 413, rate.headers);
-
-    const blob = await ctx.storage.get(file.storageId);
-    if (!blob) return text("File missing in storage", 410, rate.headers);
+    const card = await readSkillCard(ctx, selection);
+    if (!card.ok) return text(card.message, card.status, rate.headers);
+    const { file } = card;
     return safeTextFileResponse({
-      textContent: await blob.text(),
+      textContent: card.content,
       path: file.path,
       contentType: file.contentType ?? "text/markdown; charset=utf-8",
       sha256: file.sha256,

@@ -4,9 +4,14 @@ import { strFromU8, unzipSync } from "fflate";
 import { describe, expect, it, vi } from "vitest";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
+import type { ApplyRateLimitResult } from "./lib/httpRateLimit";
+import { buildBundleFingerprint } from "./lib/skillCards";
 
+const applyRateLimit = vi.hoisted(() =>
+  vi.fn(async (): Promise<ApplyRateLimitResult> => ({ ok: true, headers: {} })),
+);
 vi.mock("./lib/httpRateLimit", () => ({
-  applyRateLimit: async () => ({ ok: true, headers: {} }),
+  applyRateLimit,
 }));
 vi.mock("./lib/apiTokenAuth", () => ({
   requireApiTokenUser: async () => ({ userId: "users:reader", user: { role: "user" } }),
@@ -30,6 +35,7 @@ const ids = {
 } as const;
 
 function fixture(selected: keyof typeof ids = "published") {
+  const fingerprints: Record<string, { kind: string; fingerprint: string }[]> = {};
   const versions = Object.fromEntries(
     Object.entries(ids).map(([kind, id], index) => [
       id,
@@ -124,20 +130,180 @@ function fixture(selected: keyof typeof ids = "published") {
       name === "skills:getVersionBySkillAndVersion"
     )
       return Object.values(versions).find((v) => v.version === args.version) ?? null;
-    if (name === "skills:listVersionFingerprintsInternal") return [];
+    if (name === "skills:listVersionFingerprintsInternal")
+      return fingerprints[args.skillVersionId as string] ?? [];
     return null;
   });
   const storage = {
-    get: vi.fn(async () => new Blob(["private body"])),
+    get: vi.fn(
+      async (_storageId: Id<"_storage">): Promise<Blob | null> => new Blob(["private body"]),
+    ),
     getUrl: vi.fn(async () => "https://example.invalid/artifact"),
   };
   const ctx = { runQuery, storage } as unknown as ActionCtx;
-  return { ctx, runQuery, storage, skill, versions };
+  return { ctx, runQuery, storage, skill, versions, fingerprints };
 }
 
 function request(path: string) {
   return new Request(`https://example.com/api/v1/skills/${path}`);
 }
+
+async function withGeneratedCard(f: ReturnType<typeof fixture>, kind: keyof typeof ids, size = 9) {
+  const storageId = "_storage:card" as Id<"_storage">;
+  const version = f.versions[ids[kind]];
+  version.files.push({ path: "skill-card.md", size, storageId, sha256: "c".repeat(64) });
+  f.fingerprints[version._id] = [
+    { kind: "generated-bundle", fingerprint: await buildBundleFingerprint(version.files) },
+  ];
+  f.storage.get.mockImplementation(
+    async (id) => new Blob([id === storageId ? "card text" : "private body"]),
+  );
+  return storageId;
+}
+
+describe("opt-in skill inspection", () => {
+  it("enforces the existing read limiter before any skill lookup", async () => {
+    const f = fixture();
+    const denied = new Response("Rate limit exceeded", { status: 429 });
+    applyRateLimit.mockResolvedValueOnce({ ok: false, response: denied });
+    const req = request("catalog?include=inspection&version=1.0.0");
+    expect(await skillsGetRouterV1Handler(f.ctx, req)).toBe(denied);
+    expect(applyRateLimit).toHaveBeenLastCalledWith(f.ctx, req, "read");
+    expect(f.runQuery).not.toHaveBeenCalled();
+  });
+
+  it("does not change cache semantics for requests carrying credentials", async () => {
+    const f = fixture();
+    for (const search of ["", "?include=inspection"]) {
+      const req = new Request(request(`catalog${search}`), {
+        headers: { Cookie: "viewer=present" },
+      });
+      const response = await skillsGetRouterV1Handler(f.ctx, req);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+    }
+  });
+
+  it.each([undefined, "1.0.1"])("inspects exactly the selected release (%s)", async (exact) => {
+    const f = fixture();
+    const selectedVersion = exact ?? "1.0.0";
+    await withGeneratedCard(f, exact ? "legacy" : "published");
+    const legacy = await skillsGetRouterV1Handler(
+      f.ctx,
+      request(`catalog?ownerHandle=owner&version=${selectedVersion}`),
+    );
+    const plain = await legacy.json();
+    expect(plain).not.toHaveProperty("inspection");
+    expect(plain.latestVersion.version).toBe("1.0.0");
+    expect(legacy.headers.get("Cache-Control")).toContain("s-maxage=60");
+    f.runQuery.mockClear();
+
+    const response = await skillsGetRouterV1Handler(
+      f.ctx,
+      request(`catalog?include=inspection&ownerHandle=owner${exact ? `&version=${exact}` : ""}`),
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    const { inspection, ...metadata } = await response.json();
+    expect(metadata).toEqual(plain);
+    expect(inspection).toEqual({
+      release: {
+        ok: true,
+        version: {
+          version: selectedVersion,
+          createdAt: 1,
+          changelog: exact ? "legacy change" : "published change",
+          security: expect.objectContaining({ status: "clean" }),
+        },
+      },
+      card: { ok: true, content: "card text" },
+    });
+    const calls = (fn: string) =>
+      f.runQuery.mock.calls
+        .filter(([ref]) => getFunctionName(ref as never) === fn)
+        .map(([, args]) => args);
+    expect(calls("skills:getBySlug")).toEqual([{ slug: "catalog", ownerHandle: "owner" }]);
+    expect(calls("skills:getPublicVersionSelectionInternal")).toEqual(
+      expect.arrayContaining([{ skillId, version: selectedVersion }]),
+    );
+    expect(calls("skills:getPublicVersionSelectionInternal")).toHaveLength(exact ? 2 : 1);
+  });
+
+  it("has no inspection selection when latest is unavailable, but can inspect an older published release", async () => {
+    const f = fixture("pending");
+    const response = await skillsGetRouterV1Handler(f.ctx, request("catalog?include=inspection"));
+    expect((await response.json()).inspection).toEqual({ release: null, card: null });
+    const historical = await skillsGetRouterV1Handler(
+      f.ctx,
+      request("catalog?include=inspection&version=1.0.1"),
+    );
+    expect((await historical.json()).inspection.release).toMatchObject({
+      ok: true,
+      version: { version: "1.0.1" },
+    });
+  });
+
+  it.each(["pending", "blocked", "foreign", "deleted", "ownerDeleted"] as const)(
+    "retains distinct metadata and card errors for %s releases",
+    async (kind) => {
+      const f = fixture(kind);
+      const version = f.versions[ids[kind]].version;
+      const response = await skillsGetRouterV1Handler(
+        f.ctx,
+        request(`catalog?include=inspection&version=${version}`),
+      );
+      const deleted = kind === "deleted" || kind === "ownerDeleted";
+      expect(response.status).toBe(200);
+      expect((await response.json()).inspection).toEqual({
+        release: { ok: false, status: 404, message: "Version not found" },
+        card: deleted
+          ? { ok: false, status: 410, message: "Version not available" }
+          : { ok: false, status: 404, message: "Version not found" },
+      });
+      expect(f.storage.get).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["oversized", 413, "File exceeds 200KB limit"],
+    ["missing", 410, "File missing in storage"],
+    ["error", 503, "ClawHub backend is temporarily unavailable."],
+    [
+      "malicious",
+      403,
+      "Blocked: this skill version has been flagged as malicious by ClawScan and cannot be downloaded.",
+    ],
+  ] as const)("keeps release metadata when the card is %s", async (problem, status, message) => {
+    const f = fixture();
+    const cardId = await withGeneratedCard(
+      f,
+      "published",
+      problem === "oversized" ? 200 * 1024 + 1 : 9,
+    );
+    if (problem === "malicious") {
+      f.versions[ids.published].llmAnalysis = {
+        status: "completed",
+        verdict: "malicious",
+      } as never;
+    }
+    if (problem === "missing" || problem === "error") {
+      f.storage.get.mockImplementation(async (id) => {
+        if (id !== cardId) return new Blob(["private body"]);
+        if (problem === "error") throw new Error("internal storage details");
+        return null;
+      });
+    }
+    const response = await skillsGetRouterV1Handler(f.ctx, request("catalog?include=inspection"));
+    expect(response.status).toBe(200);
+    expect((await response.json()).inspection).toMatchObject({
+      release: { ok: true, version: { version: "1.0.0" } },
+      card: { ok: false, status, message },
+    });
+    if (problem === "oversized" || problem === "malicious") {
+      expect(f.storage.get).not.toHaveBeenCalledWith(cardId);
+    }
+  });
+});
 
 describe("skill HTTP publication boundaries", () => {
   it.each(["pending", "blocked"] as const)(

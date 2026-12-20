@@ -119,6 +119,11 @@ See also: [acceptable-usage.md](./acceptable-usage.md) for the marketplace polic
   under the packages API, direct and hosted ZIPs, tag labels, description fallback,
   and exports. Batch export selection checks in small bounded groups before loading
   blobs. A missing requested tag must not silently select the latest version.
+- Opt-in skill detail inspection shares one checked selected release between the
+  release metadata and Skill Card checks. The card still requires download
+  eligibility and verified generated content; its denial must not suppress
+  readable release metadata. Historical inspection must not replace top-level
+  latest metadata. Never apply the anonymous catalog cache policy to inspection.
 - Hash resolution checks every candidate against its current parent and version.
   A withheld newer match must not hide an older published match. Maintain the
   existing public parent policy and bounded indexed/fallback search.
