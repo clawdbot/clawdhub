@@ -3,6 +3,7 @@
 import { convexTest } from "convex-test";
 import { describe, expect, it } from "vitest";
 import { internal } from "./_generated/api";
+import { getFirstSearchToken } from "./lib/skillSearchDigestProjection";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -19,8 +20,9 @@ async function fixture() {
     topics?: string[];
     curated?: boolean;
     unavailable?: boolean;
+    indexed?: boolean;
   }) => {
-    const { slug, createdAt, updatedAt, topics, curated, unavailable } = args;
+    const { slug, createdAt, updatedAt, topics, curated, unavailable, indexed } = args;
     await t.run(async (ctx) => {
       const text = { slug, displayName: slug, summary: "Calendar synchronization for teams." };
       const times = { createdAt, updatedAt };
@@ -40,6 +42,14 @@ async function fixture() {
         skillId,
         ownerHandle: "owner",
         publicVersion: unavailable ? { status: "unavailable" } : undefined,
+        ...(indexed
+          ? {
+              normalizedSlug: slug,
+              normalizedSlugFirstToken: getFirstSearchToken(slug),
+              normalizedDisplayName: slug,
+              normalizedDisplayNameFirstToken: getFirstSearchToken(slug),
+            }
+          : {}),
       });
       if (curated) await ctx.db.insert("curatedSkillSearchDigest", { ...times, ...text, skillId });
       for (const topic of topics ?? []) {
@@ -51,6 +61,42 @@ async function fixture() {
 }
 
 describe("keyword search recall work", () => {
+  it("uses complete digest rows already read by direct indexes without weakening visibility", async () => {
+    const { t, insert } = await fixture();
+    await insert({
+      slug: "calendar-main",
+      createdAt: 1,
+      updatedAt: 1,
+      topics: ["calendar"],
+      curated: true,
+      indexed: true,
+    });
+    await insert({
+      slug: "calendar-hidden",
+      createdAt: 2,
+      updatedAt: 2,
+      topics: ["calendar"],
+      curated: true,
+      unavailable: true,
+      indexed: true,
+    });
+    await insert({ slug: "topic-only", createdAt: 3, updatedAt: 3, topics: ["calendar"] });
+
+    await expect(
+      t.query(async (ctx) => {
+        const rows = await ctx.runQuery(internal.search.directPrefixSkillMatches, {
+          query: "calendar",
+        });
+        return {
+          slugs: rows.map((row) => row.skill.slug),
+          databaseQueries: (await ctx.meta.getTransactionMetrics()).databaseQueries.used,
+        };
+      }),
+      // The curated, two topic and six text scans are unchanged; only the
+      // topic-only candidate is missing a complete digest from the text scans.
+    ).resolves.toEqual({ slugs: ["calendar-main", "topic-only"], databaseQueries: 10 });
+  });
+
   it("shares indirect digest reads without changing curated and topic recall order", async () => {
     const { t, insert } = await fixture();
     await insert({

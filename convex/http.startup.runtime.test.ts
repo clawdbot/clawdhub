@@ -1,12 +1,14 @@
 /* @vitest-environment node */
 import { expect, it, vi } from "vitest";
 import type { ActionCtx } from "./_generated/server";
+import { generateEmbedding } from "./lib/embeddings";
 import { getRegisteredHttpHandler } from "./lib/httpRouteRateLimit";
 
 vi.mock("clawhub-schema", () => {
   throw new Error("Publication schema initialized before HTTP admission");
 });
 vi.mock("./lib/verifiedClientIp", () => ({ getVerifiedClientIp: async () => "203.0.113.1" }));
+vi.mock("./lib/embeddings", () => ({ generateEmbedding: vi.fn(async () => null) }));
 
 it("denies a package read before initializing publication schemas or reading package data", async () => {
   vi.resetModules();
@@ -51,15 +53,20 @@ it.each([
     const runMutation = vi.fn(async (_ref: unknown, args: Record<string, unknown>) =>
       "config" in args ? { ok: true } : { action: "retained" },
     );
+    const runAction = vi.fn(async () => []);
     const response = await getRegisteredHttpHandler(route[0])(
       {
-        runQuery: vi.fn(async () => page),
-        runAction: vi.fn(async () => []),
+        runQuery: vi.fn(async () => (path.startsWith("/api/v1/search") ? [] : page)),
+        runAction,
         runMutation,
       } as unknown as ActionCtx,
       request,
     );
     expect(response.status).toBe(200);
     expect(runMutation.mock.calls.filter(([, args]) => "config" in args)).toHaveLength(1);
+    if (path.startsWith("/api/v1/search")) {
+      expect(generateEmbedding).toHaveBeenCalledWith("notes");
+      expect(runAction).not.toHaveBeenCalled();
+    }
   },
 );
