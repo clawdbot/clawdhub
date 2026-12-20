@@ -102,6 +102,12 @@
 - Skill and plugin browse paths remain separate. The public skill taxonomy uses the same display
   order, labels, and icons as the Skills directory. Category listing and search use the existing
   public skill discovery queries, not a keyword match or a client-side filter over one page.
+- Ordinary updated-order Skills category browse uses the existing digest sort index and public
+  visibility checks. If a first scan window yields a few visible cards, it may continue up to
+  one more bounded window to reach eight (or the requested limit). Dense pages stop at the
+  requested limit. Empty and moderation-heavy windows need not fill. The cursor names the last
+  examined digest, not the lookahead: clients can continue short or empty pages, including
+  across a rollout, without skipping a match or restarting an equal-timestamp group.
 - Public v1 plugin read endpoints accept the retired documented filter slugs as aliases to their
   closest controlled categories. These compatibility aliases never become stored or author-facing
   taxonomy values.

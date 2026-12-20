@@ -9,7 +9,7 @@ import {
   resolveStoredSkillCategories,
 } from "clawhub-schema/catalogMetadata";
 import { decodeUtf8Text } from "clawhub-schema/textFiles";
-import { getPage, type IndexKey, paginator } from "convex-helpers/server/pagination";
+import { getPage, type IndexKey, paginator, streamQuery } from "convex-helpers/server/pagination";
 import { paginationOptsValidator, type PaginationResult } from "convex/server";
 import { ConvexError, v } from "convex/values";
 import semver from "semver";
@@ -4863,6 +4863,26 @@ export const listPublicPageV4 = query({
         ? [...eqPrefix, args.createdAfter]
         : eqPrefix);
 
+    if (
+      categorySlug &&
+      !topic &&
+      categoryKeywords.length === 0 &&
+      excludeCategoryKeywords.length === 0 &&
+      requestedSort === "updated" &&
+      !args.officialOnly &&
+      args.createdAfter === undefined
+    ) {
+      return listUpdatedSkillCategoryPage(ctx, {
+        categorySlug,
+        indexName,
+        dir,
+        numItems,
+        eqPrefix,
+        startIndexKey,
+        isFirstPage,
+      });
+    }
+
     const hasDigestFilters =
       Boolean(categorySlug) ||
       Boolean(topic) ||
@@ -4987,6 +5007,61 @@ export const listPublicPageV4 = query({
 });
 
 type ServerSkillCategorySlug = SkillCategorySlug;
+
+// Category membership isn't an index field. Keep one ordered range open, including
+// across nonmatches, rather than re-seeking the same index for every scan batch.
+async function listUpdatedSkillCategoryPage(
+  ctx: QueryCtx,
+  opts: {
+    categorySlug: ServerSkillCategorySlug;
+    indexName: SkillSearchDigestSortIndexName;
+    dir: "asc" | "desc";
+    numItems: number;
+    eqPrefix: IndexKey;
+    startIndexKey: IndexKey;
+    isFirstPage: boolean;
+  },
+): Promise<PublicSkillListPage> {
+  const { categorySlug, indexName, dir, numItems, eqPrefix, startIndexKey, isFirstPage } = opts;
+  const page: PublicSkillEntry[] = [];
+  const previewSize = Math.min(8, numItems);
+  const usualBudget = Math.min(MAX_FILTERED_PUBLIC_LIST_SCAN_ROWS, numItems * 12);
+  const hardBudget = isFirstPage
+    ? Math.min(MAX_FILTERED_PUBLIC_LIST_SCAN_ROWS, usualBudget * 2)
+    : usualBudget;
+  let scanned = 0;
+  let matched = 0;
+  let lastKey: IndexKey | undefined;
+  for await (const [digest, key] of streamQuery(ctx, {
+    table: "skillSearchDigest",
+    index: indexName,
+    order: dir,
+    schema,
+    startIndexKey,
+    startInclusive: isFirstPage,
+    endIndexKey: eqPrefix,
+    endInclusive: true,
+  })) {
+    // Peek one row to distinguish exhaustion from a real continuation. The
+    // cursor stays on the last examined row, even when that row was hidden.
+    if (
+      lastKey &&
+      (page.length === numItems ||
+        scanned >= hardBudget ||
+        (scanned >= usualBudget &&
+          (page.length === 0 || page.length >= previewSize || matched >= numItems)))
+    ) {
+      return { page, hasMore: true, nextCursor: encodeIndexKey(indexName, lastKey) };
+    }
+    scanned++;
+    lastKey = key;
+    if (!resolveStoredSkillCategories(digest).includes(categorySlug)) continue;
+    matched++;
+    const item = await buildPublicSkillEntryFromDigest(ctx, digest);
+    if (item) page.push(item);
+  }
+  return { page, hasMore: false, nextCursor: null };
+}
 
 function normalizeRelatedCategorySlug(categorySlug: string | undefined) {
   const value = categorySlug?.trim().toLowerCase();
