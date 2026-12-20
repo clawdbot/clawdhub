@@ -466,15 +466,7 @@ const nativeSkillSearch = {
     // Keep ordinary first-page and load-more requests ranking the same recall pool
     // before slicing, so expanding the display limit does not reshuffle the prefix.
     const recallLimit = Math.max(limit, MIN_STABLE_SEARCH_RECALL_LIMIT);
-    const [
-      rawExactSlugMatches,
-      rawDirectPrefixMatches,
-      {
-        exactMatches: semanticMatches,
-        scoreById: vectorScoresById,
-        scoreBySkillId: vectorScoresBySkillId,
-      },
-    ] = await settleSearchReads([
+    const directMatchesRead = settleSearchReads([
       isSlugLikeQuery(query)
         ? (ctx.runQuery(internal.search.getExactSkillSlugMatch, {
             slug: query.toLowerCase(),
@@ -494,6 +486,69 @@ const nativeSkillSearch = {
         officialOnly: args.officialOnly,
         createdAfter: args.createdAfter,
       }) as Promise<SkillSearchEntry[]>,
+    ]).then(([rawExactSlugMatches, rawDirectPrefixMatches]) => {
+      const exactSlugMatches = (
+        Array.isArray(rawExactSlugMatches)
+          ? rawExactSlugMatches
+          : rawExactSlugMatches
+            ? [rawExactSlugMatches]
+            : []
+      ).filter(
+        (entry) =>
+          (!args.highlightedOnly || isSkillHighlighted(entry.skill)) &&
+          (!args.excludePendingScan || entry.skill.githubScanStatus !== "pending") &&
+          matchesNativeSearchEligibility(entry, args),
+      );
+      const directPrefixMatches = rawDirectPrefixMatches.filter(
+        (entry) =>
+          (!args.excludePendingScan || entry.skill.githubScanStatus !== "pending") &&
+          matchesNativeSearchEligibility(entry, args),
+      );
+      return exactSlugMatches.length > 0
+        ? mergeUniqueBySkillId(exactSlugMatches, directPrefixMatches)
+        : directPrefixMatches;
+    });
+    const readFallback = () =>
+      preparedFallback
+        ? preparedFallback()
+        : (ctx.runQuery(internal.search.lexicalFallbackSkills, {
+            query,
+            queryTokens,
+            limit: Math.min(
+              Math.max(recallLimit * FALLBACK_RECALL_MULTIPLIER, MIN_FALLBACK_SCAN_LIMIT),
+              FALLBACK_SCAN_LIMIT,
+            ),
+            highlightedOnly: args.highlightedOnly,
+            nonSuspiciousOnly: args.nonSuspiciousOnly,
+            excludePendingScan: args.excludePendingScan,
+            skipExactSlugLookup: true,
+            categorySlug,
+            topic,
+            officialOnly: args.officialOnly,
+            createdAfter: args.createdAfter,
+          }) as Promise<SkillSearchEntry[]>);
+    let earlyFallback: Promise<SkillSearchEntry[] | null> | undefined;
+    const maybeStartFallback = (maxVectorMatches: number) => {
+      // Report workers coordinate their own fallback batch. For ordinary
+      // search, each distinct vector id can hydrate at most one match. Start
+      // fallback only when even the upper bound cannot fill the recall pool.
+      if (preparedFallback || maxVectorMatches >= recallLimit) return;
+      earlyFallback = directMatchesRead.then((directMatches) =>
+        directMatches.length + maxVectorMatches < recallLimit ? readFallback() : null,
+      );
+      // Defer failure propagation until both primary lanes are settled.
+      void earlyFallback.catch(() => {});
+    };
+
+    const [
+      directMatches,
+      {
+        exactMatches: semanticMatches,
+        scoreById: vectorScoresById,
+        scoreBySkillId: vectorScoresBySkillId,
+      },
+    ] = await settleSearchReads([
+      directMatchesRead,
       (async () => {
         let vector: number[] | null;
         try {
@@ -534,6 +589,11 @@ const nativeSkillSearch = {
               .map((r) => r._id)
               .filter((id) => !seenEmbeddingIds.has(id));
             for (const id of newEmbeddingIds) seenEmbeddingIds.add(id);
+            const nextLimit =
+              results.length < candidateLimit
+                ? null
+                : getNextCandidateLimit(candidateLimit, maxCandidate);
+            if (nextLimit === null) maybeStartFallback(seenEmbeddingIds.size);
 
             if (newEmbeddingIds.length > 0) {
               const newEntries = (await ctx.runQuery(internal.search.hydrateResults, {
@@ -576,64 +636,21 @@ const nativeSkillSearch = {
               ]),
             );
 
-            if (exactMatches.length >= recallLimit || results.length < candidateLimit) {
-              break;
-            }
-
-            const nextLimit = getNextCandidateLimit(candidateLimit, maxCandidate);
-            if (!nextLimit) break;
+            if (exactMatches.length >= recallLimit || nextLimit === null) break;
             candidateLimit = nextLimit;
           }
         }
 
         return { exactMatches, scoreById, scoreBySkillId };
       })(),
-    ]);
-    const exactSlugMatches = (
-      Array.isArray(rawExactSlugMatches)
-        ? rawExactSlugMatches
-        : rawExactSlugMatches
-          ? [rawExactSlugMatches]
-          : []
-    ).filter(
-      (entry) =>
-        (!args.highlightedOnly || isSkillHighlighted(entry.skill)) &&
-        (!args.excludePendingScan || entry.skill.githubScanStatus !== "pending") &&
-        matchesNativeSearchEligibility(entry, args),
-    );
-    const directPrefixMatches = rawDirectPrefixMatches.filter(
-      (entry) =>
-        (!args.excludePendingScan || entry.skill.githubScanStatus !== "pending") &&
-        matchesNativeSearchEligibility(entry, args),
-    );
-
-    const directMatches =
-      exactSlugMatches.length > 0
-        ? mergeUniqueBySkillId(exactSlugMatches, directPrefixMatches)
-        : directPrefixMatches;
+    ]).catch(async (error: unknown) => {
+      if (earlyFallback) await Promise.allSettled([earlyFallback]);
+      throw error;
+    });
     const primaryMatches = mergeUniqueBySkillId(directMatches, semanticMatches);
 
     const fallbackMatches =
-      primaryMatches.length >= recallLimit
-        ? []
-        : preparedFallback
-          ? await preparedFallback()
-          : ((await ctx.runQuery(internal.search.lexicalFallbackSkills, {
-              query,
-              queryTokens,
-              limit: Math.min(
-                Math.max(recallLimit * FALLBACK_RECALL_MULTIPLIER, MIN_FALLBACK_SCAN_LIMIT),
-                FALLBACK_SCAN_LIMIT,
-              ),
-              highlightedOnly: args.highlightedOnly,
-              nonSuspiciousOnly: args.nonSuspiciousOnly,
-              excludePendingScan: args.excludePendingScan,
-              skipExactSlugLookup: true,
-              categorySlug,
-              topic,
-              officialOnly: args.officialOnly,
-              createdAfter: args.createdAfter,
-            })) as SkillSearchEntry[]);
+      primaryMatches.length >= recallLimit ? [] : ((await earlyFallback) ?? (await readFallback()));
     const mergedMatches = mergeUniqueBySkillId(primaryMatches, fallbackMatches).filter(
       (entry) =>
         matchesCatalogFilters(entry.skill, categorySlug, topic) &&
@@ -874,22 +891,27 @@ function rankCanonicalSkillCandidates<T extends CanonicalSkillSearchCandidate>(
   return ranked;
 }
 
+export async function runCanonicalSkillSearch(
+  ctx: ActionCtx,
+  args: SkillSearchArgs,
+): Promise<CanonicalSkillSearchResult[]> {
+  const candidates = await readCanonicalSkillCandidates(ctx, args);
+  return rankCanonicalSkillCandidates(
+    args,
+    candidates,
+    await readCanonicalSkillUsage(ctx, candidates),
+  ).map(({ relevance: _relevance, rolling60DayInstalls, bookmarks, ...result }) => ({
+    ...result,
+    metrics:
+      result.source === "clawhub"
+        ? { ...result.metrics, rolling60DayInstalls, bookmarks }
+        : result.metrics,
+  }));
+}
+
 export const searchSkills: ReturnType<typeof action> = action({
   args: skillSearchArgs,
-  handler: async (ctx, args): Promise<CanonicalSkillSearchResult[]> => {
-    const candidates = await readCanonicalSkillCandidates(ctx, args);
-    return rankCanonicalSkillCandidates(
-      args,
-      candidates,
-      await readCanonicalSkillUsage(ctx, candidates),
-    ).map(({ relevance: _relevance, rolling60DayInstalls, bookmarks, ...result }) => ({
-      ...result,
-      metrics:
-        result.source === "clawhub"
-          ? { ...result.metrics, rolling60DayInstalls, bookmarks }
-          : result.metrics,
-    }));
-  },
+  handler: runCanonicalSkillSearch,
 });
 
 function createReportFallbackReads(ctx: ActionCtx) {

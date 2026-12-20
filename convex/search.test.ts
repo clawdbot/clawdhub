@@ -3,6 +3,7 @@
 import { getFunctionName } from "convex/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getTestHandler } from "../src/__tests__/helpers/convexHandler";
+import { deferred } from "../src/__tests__/helpers/deferred";
 import { tokenize } from "./lib/searchText";
 import {
   __test,
@@ -76,6 +77,105 @@ const hydrateResultsHandler = getTestHandler<
 >(hydrateResults);
 
 describe("search helpers", () => {
+  it("starts required lexical fallback while the last vector hits hydrate", async () => {
+    generateEmbeddingMock.mockResolvedValueOnce([1, 0, 0]);
+    const hydration = deferred<unknown[]>();
+    const fallbackStarted = deferred();
+    const fallbackSkill = makeSearchResult(
+      makePublicSkill({
+        id: "skills:fallback",
+        slug: "github-helper",
+        displayName: "GitHub Helper",
+      }),
+      "octo",
+    );
+    const runQuery = vi.fn((ref: Parameters<typeof getFunctionName>[0]) => {
+      switch (getFunctionName(ref)) {
+        case "search:getExactSkillSlugMatch":
+        case "search:directPrefixSkillMatches":
+          return Promise.resolve([]);
+        case "search:hydrateResults":
+          return hydration.promise;
+        case "search:lexicalFallbackSkills":
+          fallbackStarted.resolve();
+          return Promise.resolve([fallbackSkill]);
+        default:
+          throw new Error("Unexpected search read");
+      }
+    });
+    const result = searchSkillsHandler(
+      { runQuery, vectorSearch: vi.fn().mockResolvedValue([{ _id: "embedding:only", _score: 1 }]) },
+      { query: "github", limit: 20 },
+    );
+    await fallbackStarted.promise;
+    hydration.resolve([]);
+    await expect(result).resolves.toEqual([
+      expect.objectContaining({ skill: fallbackSkill.skill }),
+    ]);
+    expect(
+      runQuery.mock.calls
+        .map(([ref]) => getFunctionName(ref))
+        .filter((name) => name === "search:lexicalFallbackSkills"),
+    ).toHaveLength(1);
+  });
+
+  it.each([true, false])(
+    "keeps fallback lazy when vector matches could fill recall (%s)",
+    async (fillsRecall) => {
+      generateEmbeddingMock.mockResolvedValueOnce([1, 0, 0]);
+      const hydrated = deferred<unknown[]>();
+      const hydrationStarted = deferred();
+      const vectorHit = makeEmbeddedSearchResult(
+        "embedding:only",
+        makePublicSkill({
+          id: "skills:vector",
+          slug: "github-vector",
+          displayName: "GitHub Vector",
+        }),
+        "octo",
+      );
+      const direct = Array.from({ length: 99 }, (_, i) =>
+        makeSearchResult(
+          makePublicSkill({
+            id: "skills:direct-" + i,
+            slug: "github-direct-" + i,
+            displayName: "GitHub Direct",
+          }),
+          "octo",
+        ),
+      );
+      const fallback = vi.fn(async () => []);
+      const runQuery = vi.fn((ref: Parameters<typeof getFunctionName>[0]) => {
+        switch (getFunctionName(ref)) {
+          case "search:getExactSkillSlugMatch":
+            return Promise.resolve([]);
+          case "search:directPrefixSkillMatches":
+            return Promise.resolve(direct);
+          case "search:hydrateResults":
+            hydrationStarted.resolve();
+            return hydrated.promise;
+          case "search:lexicalFallbackSkills":
+            return fallback();
+          default:
+            throw new Error("Unexpected search read");
+        }
+      });
+      const result = searchSkillsHandler(
+        {
+          runQuery,
+          vectorSearch: vi.fn().mockResolvedValue([{ _id: "embedding:only", _score: 1 }]),
+        },
+        { query: "github", limit: 20 },
+      );
+      await hydrationStarted.promise;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(fallback).not.toHaveBeenCalled();
+      hydrated.resolve(fillsRecall ? [vectorHit] : []);
+      await expect(result).resolves.toHaveLength(20);
+      expect(fallback).toHaveBeenCalledTimes(fillsRecall ? 0 : 1);
+    },
+  );
+
   it.each([{ highlightedOnly: true }, { officialOnly: true }, { createdAfter: 0 }])(
     "records completed native shelf results once with authoritative counts (%j)",
     async (filter) => {

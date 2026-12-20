@@ -311,7 +311,10 @@ export async function searchSkillsV1Handler(ctx: ActionCtx, request: Request) {
   }
   if (!query) return json({ results: [] }, 200, rate.headers);
 
-  const results = (await ctx.runAction(api.search.searchSkills, {
+  // Invoke the same implementation as the public action without another
+  // same-runtime RPC after HTTP admission.
+  const { runCanonicalSkillSearch } = await import("../search");
+  const results = await runCanonicalSkillSearch(ctx, {
     query,
     limit,
     ...(rawMode ? { mode: "exact" as const } : {}),
@@ -319,9 +322,9 @@ export async function searchSkillsV1Handler(ctx: ActionCtx, request: Request) {
     nonSuspiciousOnly: nonSuspiciousOnly || undefined,
     ...(category ? { categorySlug: category } : {}),
     ...(topic ? { topic } : {}),
-  })) as unknown[];
+  });
 
-  // The action owns the canonical shape and ordering for every consumer.
+  // The search implementation owns the canonical shape and ordering for every consumer.
   // This HTTP surface must serialize it without projecting or re-sorting.
   const publicResults = serializeCanonicalSkillSearchResults(results);
   await recordCatalogSearchObservation(ctx, request, {
