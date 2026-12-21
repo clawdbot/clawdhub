@@ -222,6 +222,12 @@ clawhub package publish ./github-triage-1.0.0.tgz --family template --dry-run
 clawhub package publish ./github-triage-1.0.0.tgz --family template --wait
 ```
 
+The published `clawhub@0.28.0` CLI passed this dry run for a built `.tgz` with
+`agent.tools` and bundled `skills[].path` and `plugins[].path` entries.
+`clawhub@0.25.1` rejected those fields in the same archive. This checks publisher
+validation only, not the earliest compatible CLI version or whether a particular
+OpenClaw version can install the Template.
+
 The CLI detects `family: template` when `package.json` contains `openclaw.template`, so
 `--family template` is optional for a well-formed package.
 
