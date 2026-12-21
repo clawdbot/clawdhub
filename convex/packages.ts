@@ -176,7 +176,11 @@ import {
   hasNoPublishedPackageVersions,
   isPublishedPackageRelease,
 } from "./lib/packageReleaseVisibility";
-import { assertPackageRuntimeIdAvailable } from "./lib/packageRuntimeIdentity";
+import {
+  assertOfficialPluginIdAvailable,
+  assertPackageRuntimeIdAvailable,
+  findConflictingOfficialPlugin,
+} from "./lib/packageRuntimeIdentity";
 import {
   isPublicSdkUsageRelease,
   recordPackageInspectorScan,
@@ -206,6 +210,7 @@ import {
   selectPublishedPackageRelease,
   readPublishedPackageTags,
   readPackageForViewer,
+  resolvePluginUpdateSource,
   readPackageSnapshotForViewer,
   readPackageReleaseSnapshotForViewer,
   readPackageVersionForViewer,
@@ -223,6 +228,7 @@ import {
   pluginCategoryClassificationValidator,
   type PluginCategoryClassification,
 } from "./lib/pluginCategoryClassificationContract";
+import { assertConsolidatedRelease, downloadPatch } from "./lib/pluginConsolidation";
 import { isEnglishPluginListing } from "./lib/pluginDiscovery";
 import { isPluginInspectorReleaseScanDispatchEnabled } from "./lib/pluginInspectorReleaseScan";
 import {
@@ -1876,7 +1882,11 @@ export const getTagsForViewerInternal = internalQuery({
     viewerUserId: v.optional(v.id("users")),
   },
   handler: async (ctx, args) => {
-    const pkg = await getReadablePackageByName(ctx, args.name, args.viewerUserId);
+    const original = await getReadablePackageByName(ctx, args.name, args.viewerUserId);
+    const pkg =
+      original?.consolidatedInto && args.packageId === original.consolidatedInto
+        ? await resolvePluginUpdateSource(ctx, original)
+        : original;
     return pkg && (!args.packageId || pkg._id === args.packageId)
       ? await readPublishedPackageTags(ctx, pkg)
       : {};
@@ -2603,6 +2613,7 @@ export const getByNameForViewerInternal = internalQuery({
     name: v.string(),
     viewerUserId: v.optional(v.id("users")),
     includeTemplateDetail: v.optional(v.boolean()),
+    resolvePluginRef: v.optional(v.boolean()),
   },
   handler: readPackageForViewer,
 });
@@ -2926,8 +2937,11 @@ export const getVersionSecurityByNameForViewerInternal = internalQuery({
     viewerUserId: v.optional(v.id("users")),
   },
   handler: async (ctx, args) => {
-    const pkg = await getPackageReadableForPublicTrust(ctx, args.name, args.viewerUserId);
-    if (!pkg) return null;
+    const original = await getPackageReadableForPublicTrust(ctx, args.name, args.viewerUserId);
+    if (!original) return null;
+    const pkg = original.consolidatedInto
+      ? await resolvePluginUpdateSource(ctx, original, args.version)
+      : original;
     const release = await selectPublishedPackageRelease(ctx, pkg, { version: args.version });
     if (!release) return null;
     const latestRelease =
@@ -3052,7 +3066,7 @@ export const listAuditPage = query({
     const membershipCache = new Map<string, Promise<boolean>>();
     for (const pkg of result.page) {
       if (pkg.family !== "code-plugin" && pkg.family !== "bundle-plugin") continue;
-      if (hasNoPublishedPackageVersions(pkg)) continue;
+      if (pkg.consolidatedInto || hasNoPublishedPackageVersions(pkg)) continue;
       if (!(await canViewerReadPackage(ctx, pkg, undefined, membershipCache))) continue;
 
       const owner = toPublicPublisher(
@@ -5040,14 +5054,35 @@ export const processPackageStatEventsInternal = internalMutation({
       for (const dailyStats of dailyStatsByPackage.get(packageId) ?? []) {
         await bumpDailyPackageStats(ctx, { ...dailyStats, now });
       }
+      // Keep historical daily events on the original package; only the all-time
+      // credit moves. Record later downloads too so undo preserves both ledgers.
+      let creditedDownloads = pkg.creditedDownloads;
+      let localDownloads = stats.downloads;
+      if (pkg.consolidatedInto && stats.downloads) {
+        const target = await ctx.db.get(pkg.consolidatedInto);
+        // A removed or reassigned target must never stall the global event queue.
+        if (
+          target?.pluginConsolidation?.sources.includes(pkg._id) &&
+          target.ownerPublisherId === pkg.ownerPublisherId &&
+          target.softDeletedAt === undefined
+        ) {
+          await ctx.db.patch(
+            target._id,
+            downloadPatch(target, target.stats.downloads + stats.downloads, now),
+          );
+          creditedDownloads = (creditedDownloads ?? 0) + stats.downloads;
+          localDownloads = 0;
+        }
+      }
       const nextStats = {
-        downloads: (pkg.stats?.downloads ?? 0) + stats.downloads,
+        downloads: (pkg.stats?.downloads ?? 0) + localDownloads,
         installs: Math.max(0, (pkg.stats?.installs ?? 0) + stats.installs),
         stars: pkg.stats?.stars ?? 0,
         versions: pkg.stats?.versions ?? 0,
       };
       await ctx.db.patch(pkg._id, {
         stats: nextStats,
+        ...(creditedDownloads !== undefined ? { creditedDownloads } : {}),
         ...computePackageRecommendationPatch(nextStats, {
           createdAt: pkg.createdAt ?? pkg._creationTime,
           updatedAt: pkg.updatedAt,
@@ -5425,6 +5460,8 @@ async function hardDeletePackageDoc(
     reason?: string;
   },
 ) {
+  if (params.source === "admin" && (pkg.consolidatedInto || pkg.pluginConsolidation))
+    throw new ConvexError("Review the plugin consolidation before purging this listing");
   const releases = await ctx.db
     .query("packageReleases")
     .withIndex("by_package", (q) => q.eq("packageId", pkg._id))
@@ -5713,6 +5750,7 @@ async function restorePackageDoc(
     );
   }
 
+  await assertOfficialPluginIdAvailable(ctx, pkg);
   if (pkg.family === "code-plugin") await assertPackageRuntimeIdAvailable(ctx, pkg);
 
   const releases = await ctx.db
@@ -6520,6 +6558,10 @@ export async function restoreOwnedPackageReleaseForActor(
     );
   }
 
+  await assertOfficialPluginIdAvailable(ctx, {
+    ...pkg,
+    runtimeId: release.runtimeId ?? pkg.runtimeId,
+  });
   const now = Date.now();
   await ctx.db.patch(release._id, {
     softDeletedAt: undefined,
@@ -9562,6 +9604,8 @@ async function patchPackageOwnerWithAudit(
     reason?: string;
   },
 ) {
+  if (args.pkg.consolidatedInto || args.pkg.pluginConsolidation)
+    throw new ConvexError("Review the plugin consolidation before transferring this listing");
   const now = Date.now();
   const publisherOfficial =
     args.publisherOfficial ?? (await isOfficialPublisher(ctx, args.ownerPublisher));
@@ -9581,6 +9625,7 @@ async function patchPackageOwnerWithAudit(
     updatedAt: now,
   };
 
+  await assertOfficialPluginIdAvailable(ctx, { ...args.pkg, ...nextPackageFields });
   if (args.pkg.family === "code-plugin") {
     await assertPackageRuntimeIdAvailable(ctx, { ...args.pkg, ...nextPackageFields });
   }
@@ -9800,6 +9845,8 @@ export const repairPackageIdentityInternal = internalMutation({
     const pkg = await getPackageByNormalizedName(ctx, normalizedName);
     if (!pkg || pkg.softDeletedAt) throw new ConvexError("Package not found");
 
+    if (pkg.consolidatedInto || pkg.pluginConsolidation)
+      throw new ConvexError("Review the plugin consolidation before changing its identity");
     const patch: Partial<Doc<"packages">> = { updatedAt: now };
     const metadata: Record<string, unknown> = {
       name: normalizedName,
@@ -9822,6 +9869,7 @@ export const repairPackageIdentityInternal = internalMutation({
     if (typeof args.nextRuntimeId === "string") {
       const nextRuntimeId = args.nextRuntimeId.trim();
       if (!nextRuntimeId) throw new ConvexError("Runtime id required");
+      await assertOfficialPluginIdAvailable(ctx, { ...pkg, runtimeId: nextRuntimeId });
       await assertPackageRuntimeIdAvailable(ctx, { ...pkg, runtimeId: nextRuntimeId });
       patch.runtimeId = nextRuntimeId;
       metadata.previousRuntimeId = pkg.runtimeId;
@@ -11221,6 +11269,7 @@ export const publishPendingReleaseInternal = internalMutation({
     const now = Date.now();
     const firstPublishedRelease = hasNoPublishedPackageVersions(pkg);
     const pendingFamily = stringPendingField(metadata, "family", pkg.family) as PackageFamily;
+    await assertConsolidatedRelease(ctx, pkg, pendingFamily, release.runtimeId);
     const packageFamily = firstPublishedRelease ? pendingFamily : pkg.family;
     // Legacy user-owned Templates may not have a publisher row; keep their existing path.
     if (packageFamily === "claw" && pkg.ownerPublisherId) {
@@ -11252,6 +11301,19 @@ export const publishPendingReleaseInternal = internalMutation({
     }
     // Staging does not freeze ownership or administrative identity repairs.
     // Recheck the effective claim in the transaction that makes it public.
+    const publishedChannel = (
+      shouldPromoteLatest ? stringPendingField(metadata, "channel", pkg.channel) : pkg.channel
+    ) as Doc<"packages">["channel"];
+    const publishedOfficial = shouldPromoteLatest
+      ? booleanPendingField(metadata, "isOfficial", pkg.isOfficial)
+      : pkg.isOfficial;
+    await assertOfficialPluginIdAvailable(ctx, {
+      ...pkg,
+      family: packageFamily,
+      runtimeId: release.runtimeId,
+      channel: publishedChannel,
+      isOfficial: publishedOfficial,
+    });
     if (packageFamily === "code-plugin") {
       await assertPackageRuntimeIdAvailable(ctx, {
         ...pkg,
@@ -11324,12 +11386,8 @@ export const publishPendingReleaseInternal = internalMutation({
         ? stringPendingField(metadata, "sourceRepo", release.sourceRepo)
         : pkg.sourceRepo,
       runtimeId: shouldPromoteLatest ? release.runtimeId : pkg.runtimeId,
-      channel: (shouldPromoteLatest
-        ? stringPendingField(metadata, "channel", pkg.channel)
-        : pkg.channel) as Doc<"packages">["channel"],
-      isOfficial: shouldPromoteLatest
-        ? booleanPendingField(metadata, "isOfficial", pkg.isOfficial)
-        : pkg.isOfficial,
+      channel: publishedChannel,
+      isOfficial: publishedOfficial,
       latestReleaseId: shouldPromoteLatest ? release._id : pkg.latestReleaseId,
       latestVersionSummary: shouldPromoteLatest
         ? packageLatestSummaryFromRelease(publishedRelease)
@@ -11560,6 +11618,7 @@ export const insertReleaseInternal = internalMutation({
         throw new ConvexError("Package already exists and belongs to another publisher");
       }
     }
+    if (existing) await assertConsolidatedRelease(ctx, existing, args.family, args.runtimeId);
     if (existing && existing.family !== args.family && !existingIsReservation) {
       throw new ConvexError(
         `Package "${nextNameLabel}" already exists as a ${toPublicPackageFamily(existing.family)}; family changes are not allowed`,
@@ -11576,6 +11635,27 @@ export const insertReleaseInternal = internalMutation({
         `Package "${nextNameLabel}" already exists with plugin id "${existing.runtimeId}"; runtime id changes are not allowed`,
       );
     }
+    const currentLatest = existing
+      ? await resolvePackageCurrentLatestForPublish(ctx, existing)
+      : { exists: false, version: undefined };
+    const { effectiveTags, shouldPromoteLatest } = resolvePackageReleaseTagsForPublish({
+      family: args.family,
+      currentLatestExists: currentLatest.exists,
+      currentLatestVersion: currentLatest.version,
+      candidateVersion: args.version,
+      requestedTags: args.tags,
+    });
+    const publishedChannel = existing && !shouldPromoteLatest ? existing.channel : nextChannel;
+    const publishedOfficial =
+      existing && !shouldPromoteLatest ? existing.isOfficial : nextIsOfficial;
+    await assertOfficialPluginIdAvailable(ctx, {
+      _id: existing?._id,
+      family: args.family,
+      channel: publishedChannel,
+      isOfficial: publishedOfficial,
+      ownerPublisherId: args.ownerPublisherId ?? existing?.ownerPublisherId,
+      runtimeId: args.runtimeId,
+    });
     if (args.family === "code-plugin" && args.runtimeId) {
       await assertPackageRuntimeIdAvailable(ctx, {
         _id: existing?._id,
@@ -11673,16 +11753,6 @@ export const insertReleaseInternal = internalMutation({
         );
       }
     }
-    const currentLatest = existing
-      ? await resolvePackageCurrentLatestForPublish(ctx, existing)
-      : { exists: false, version: undefined };
-    const { effectiveTags, shouldPromoteLatest } = resolvePackageReleaseTagsForPublish({
-      family: args.family,
-      currentLatestExists: currentLatest.exists,
-      currentLatestVersion: currentLatest.version,
-      candidateVersion: args.version,
-      requestedTags: args.tags,
-    });
     if (
       !pendingPublication &&
       privateReleaseWouldPublishUnderPublicPackage({
@@ -11815,8 +11885,8 @@ export const insertReleaseInternal = internalMutation({
         : {}),
       sourceRepo: args.sourceRepo,
       runtimeId: shouldPromoteLatest ? args.runtimeId : pkg.runtimeId,
-      channel: shouldPromoteLatest ? nextChannel : pkg.channel,
-      isOfficial: shouldPromoteLatest ? nextIsOfficial : pkg.isOfficial,
+      channel: publishedChannel,
+      isOfficial: publishedOfficial,
       latestReleaseId: shouldPromoteLatest ? releaseId : pkg.latestReleaseId,
       latestVersionSummary: shouldPromoteLatest
         ? {
@@ -11946,8 +12016,25 @@ async function quarantineMaliciousLatestPackageRelease(
         // incompatible historical id, but always commit quarantine of the malicious release.
         (pkg.family !== "code-plugin" || !pkg.runtimeId || candidate.runtimeId === pkg.runtimeId),
     );
-  const nextLatest = getPreferredRestoredPackageRelease(pkg.family, activeNonMaliciousReleases);
-  const nextTags = rebuildPackageTagsFromActiveReleases(activeNonMaliciousReleases);
+  // Historical bundle releases can have a different ID. Quarantine must still complete if
+  // another official package claimed that ID after this release stopped being latest.
+  const conflictingIds = new Set<string>();
+  for (const runtimeId of new Set(
+    activeNonMaliciousReleases.map((candidate) => candidate.runtimeId),
+  )) {
+    if (
+      runtimeId &&
+      runtimeId !== pkg.runtimeId &&
+      (await findConflictingOfficialPlugin(ctx, { ...pkg, runtimeId }))
+    ) {
+      conflictingIds.add(runtimeId);
+    }
+  }
+  const eligible = activeNonMaliciousReleases.filter(
+    (candidate) => !candidate.runtimeId || !conflictingIds.has(candidate.runtimeId),
+  );
+  const nextLatest = getPreferredRestoredPackageRelease(pkg.family, eligible);
+  const nextTags = rebuildPackageTagsFromActiveReleases(eligible);
   if (nextLatest) {
     nextTags.latest = nextLatest._id;
     if (!(nextLatest.distTags ?? []).includes("latest")) {
@@ -12301,6 +12388,7 @@ export const normalizeOfficialPublisherPackagesInternal = internalMutation({
         channel: "official" as const,
         isOfficial: true,
       };
+      await assertOfficialPluginIdAvailable(ctx, nextPackage);
       await ctx.db.patch(pkg._id, {
         channel: nextPackage.channel,
         isOfficial: nextPackage.isOfficial,

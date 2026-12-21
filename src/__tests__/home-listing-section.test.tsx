@@ -166,7 +166,7 @@ describe("HomeListingSection", () => {
     },
   );
 
-  it("labels a featured publisher fallback, preserves plugin artwork, and stops after errors", () => {
+  it("shows featured publisher logos without overlays and preserves the artwork fallback order", () => {
     const plugin = {
       ...featuredPlugin,
       name: "@demo/demo-plugin",
@@ -185,7 +185,7 @@ describe("HomeListingSection", () => {
     const missing = screen.getByRole("link", { name: /Demo Plugin/ });
     expect(missing.getAttribute("href")).toBe("/demo/plugins/demo-plugin");
     expect(missing.querySelector("img")?.getAttribute("src")).toBe(plugin.ownerImage);
-    expect(screen.getByTitle("Official publisher logo: @demo")).toBeTruthy();
+    expect(missing.querySelector(".marketplace-icon img:only-child")).toBeTruthy();
     unmount();
 
     render(listing(plugin.icon));
@@ -193,12 +193,11 @@ describe("HomeListingSection", () => {
     const image = branded.querySelector(".marketplace-icon-image");
     expect(image?.getAttribute("src")).toBe(plugin.icon);
     expect(image).not.toBeNull();
-    expect(screen.queryByTitle("Official publisher logo: @demo")).toBeNull();
     fireEvent.error(image!);
     const publisherImage = branded.querySelector("img");
     expect(publisherImage?.getAttribute("src")).toBe(plugin.ownerImage);
+    expect(branded.querySelector(".marketplace-icon img:only-child")).toBeTruthy();
     fireEvent.error(publisherImage!);
-    expect(screen.queryByTitle("Official publisher logo: @demo")).toBeNull();
     expect(branded.querySelector(".marketplace-icon-glyph.lucide-plug")).toBeTruthy();
     expect(branded.querySelector(".marketplace-icon-image")).toBeNull();
   });

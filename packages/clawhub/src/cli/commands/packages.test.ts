@@ -770,52 +770,61 @@ describe("package commands", () => {
     expect(httpMocks.apiRequest).toHaveBeenCalledTimes(1);
   });
 
-  it("uses tag param when fetching a package file", async () => {
-    httpMocks.apiRequest
-      .mockResolvedValueOnce({
-        package: {
-          name: "demo",
-          displayName: "Demo",
-          family: "code-plugin",
-          runtimeId: "demo.plugin",
-          channel: "community",
-          isOfficial: false,
-          summary: null,
-          latestVersion: "2.0.0",
-          createdAt: 1,
-          updatedAt: 2,
-          tags: { latest: "2.0.0" },
-          compatibility: null,
-          verification: {
-            tier: "structural",
-            scope: "artifact-only",
+  it.each(["demo", "@maker/demo"])(
+    "fetches the tagged file by stored name %s",
+    async (storedName) => {
+      httpMocks.apiRequest
+        .mockResolvedValueOnce({
+          package: {
+            name: storedName,
+            displayName: "Demo",
+            family: "code-plugin",
+            runtimeId: "demo.plugin",
+            channel: "community",
+            isOfficial: false,
+            summary: null,
+            latestVersion: "2.0.0",
+            createdAt: 1,
+            updatedAt: 2,
+            tags: { latest: "2.0.0" },
+            compatibility: null,
+            verification: {
+              tier: "structural",
+              scope: "artifact-only",
+            },
           },
-        },
-        owner: null,
-      })
-      .mockResolvedValueOnce({
-        package: { name: "demo", displayName: "Demo", family: "code-plugin" },
-        version: {
-          version: "2.0.0",
-          createdAt: 3,
-          changelog: "init",
-          files: [],
-        },
+          owner: null,
+        })
+        .mockResolvedValueOnce({
+          package: { name: storedName, displayName: "Demo", family: "code-plugin" },
+          version: {
+            version: "2.0.0",
+            createdAt: 3,
+            changelog: "init",
+            files: [],
+          },
+        });
+      httpMocks.fetchText.mockResolvedValue("content");
+
+      await cmdInspectPackage(makeOpts(), "demo", { file: "README.md", tag: "latest" });
+
+      const fetchArgs = httpMocks.fetchText.mock.calls[0]?.[1] as { url?: string } | undefined;
+      const url = new URL(String(fetchArgs?.url));
+      expect(url.pathname).toBe(`/api/v1/packages/${encodeURIComponent(storedName)}/file`);
+      expect(httpMocks.apiRequest.mock.calls[1]?.[1]).toMatchObject({
+        path: `/api/v1/packages/${encodeURIComponent(storedName)}/versions/2.0.0`,
       });
-    httpMocks.fetchText.mockResolvedValue("content");
+      expect(url.searchParams.get("path")).toBe("README.md");
+      expect(url.searchParams.get("tag")).toBe("latest");
+      expect(url.searchParams.get("version")).toBeNull();
+      expect(url.searchParams.get("preview")).toBe("1");
+    },
+  );
 
-    await cmdInspectPackage(makeOpts(), "demo", { file: "README.md", tag: "latest" });
-
-    const fetchArgs = httpMocks.fetchText.mock.calls[0]?.[1] as { url?: string } | undefined;
-    const url = new URL(String(fetchArgs?.url));
-    expect(url.pathname).toBe("/api/v1/packages/demo/file");
-    expect(url.searchParams.get("path")).toBe("README.md");
-    expect(url.searchParams.get("tag")).toBe("latest");
-    expect(url.searchParams.get("version")).toBeNull();
-    expect(url.searchParams.get("preview")).toBe("1");
-  });
-
-  it("downloads a ClawPack artifact through the explicit artifact resolver", async () => {
+  it.each([
+    { ref: "@scope/demo", selector: { tag: "latest" } },
+    { ref: "demo.plugin", selector: { version: "1.2.3" } },
+  ])("resolves $ref before downloading its ClawPack artifact", async ({ ref, selector }) => {
     const workdir = await makeTmpWorkdir();
     try {
       const bytes = npmPackFixture({
@@ -867,8 +876,8 @@ describe("package commands", () => {
         });
       httpMocks.fetchBinary.mockResolvedValue(bytes);
 
-      await cmdDownloadPackage(makeOpts(workdir), "@scope/demo", {
-        tag: "latest",
+      await cmdDownloadPackage(makeOpts(workdir), ref, {
+        ...selector,
         output: "downloads",
       });
 

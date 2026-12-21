@@ -1,15 +1,13 @@
 /* @vitest-environment jsdom */
-import { fireEvent, render, screen } from "@testing-library/react";
-import { getFunctionName } from "convex/server";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { TemplateReleaseInventory } from "./TemplateReleaseInventory";
 
-vi.mock("../convex/client", () => ({ convexHttp: { query: async () => null } }));
+const { query, version } = vi.hoisted(() => ({ query: vi.fn(), version: vi.fn() }));
+vi.mock("../convex/client", () => ({ convexHttp: { query } }));
+vi.mock("../lib/packageApi", () => ({ fetchPackageVersion: version, fetchPackageFile: vi.fn() }));
 
-const { query } = vi.hoisted(() => ({ query: vi.fn() }));
-vi.mock("convex/react", () => ({ useQuery: query }));
-
-function openPlugin(ref: string) {
+async function openPlugin(ref: string) {
   render(
     <TemplateReleaseInventory
       packageName="@template-author/starter"
@@ -20,39 +18,83 @@ function openPlugin(ref: string) {
       documentLoading={false}
     />,
   );
-  expect(query).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: ref }));
+  const trigger = screen.getByRole("button");
+  expect(version).not.toHaveBeenCalled();
+  fireEvent.click(trigger);
+  return within(await screen.findByRole("dialog"));
 }
 
-it("links an unscoped dependency to its exact package owner, not the Template owner or an official shortcut", () => {
-  query.mockReturnValue({
-    package: { name: "demo", family: "code-plugin" },
-    owner: { handle: "community" },
+it("previews the pinned summary with the publisher's verified identity and a new-tab listing action", async () => {
+  const pkg = { name: "@maker/demo", displayName: "Demo Tools", family: "bundle-plugin" };
+  query.mockResolvedValue({ package: pkg, owner: { handle: "maker", official: true } });
+  version.mockResolvedValue({
+    package: pkg,
+    version: {
+      version: "1.0.0",
+      pluginManifestSummary: {
+        manifestIdentity: { description: "Published summary of this release." },
+      },
+    },
   });
-  openPlugin("demo");
-  expect(screen.getByRole("link", { name: "View plugin on ClawHub" }).getAttribute("href")).toBe(
-    "/community/plugins/demo",
-  );
-  const [fn, args] = query.mock.lastCall!;
-  expect(getFunctionName(fn)).toBe("packages:getByName");
-  expect(args).toEqual({ name: "demo" });
+  const dialog = await openPlugin(pkg.name);
+  expect(await dialog.findByText("Published summary of this release.")).toBeTruthy();
+  expect(dialog.getByRole("heading", { name: "Demo Tools" })).toBeTruthy();
+  expect(dialog.getByText("@maker")).toBeTruthy();
+  expect(dialog.getByLabelText("Official")).toBeTruthy();
+  expect(dialog.queryByText(/1\.0\.0/)).toBeNull();
+  const link = dialog.getByRole("link", { name: "View plugin" });
+  expect(link.getAttribute("href")).toBe("/maker/plugins/demo");
+  expect(link.getAttribute("target")).toBe("_blank");
+  expect(version).toHaveBeenCalledWith(pkg.name, "1.0.0", { viewerMode: "anonymous" });
 });
 
-it("keeps a scoped reference direct without a package lookup", () => {
-  openPlugin("@named/demo");
-  expect(screen.getByRole("link", { name: "View plugin on ClawHub" }).getAttribute("href")).toBe(
-    "/named/plugins/demo",
-  );
-  expect(query).not.toHaveBeenCalled();
+it("resolves a bare name to its exact registry owner, not the Template author or an official shortcut", async () => {
+  query.mockResolvedValue({
+    package: { name: "demo", family: "code-plugin", displayName: "Demo", isOfficial: true },
+    owner: { handle: "community", official: false },
+  });
+  version.mockResolvedValue(null);
+  const dialog = await openPlugin("demo");
+  const link = await dialog.findByRole("link", { name: "View plugin" });
+  expect(link.getAttribute("href")).toBe("/community/plugins/demo");
+  expect(dialog.getByText("@community")).toBeTruthy();
+  expect(dialog.queryByLabelText("Official")).toBeNull();
+  expect(await dialog.findByText("No summary is available for this release.")).toBeTruthy();
 });
 
 it.each([
-  undefined,
   null,
+  { package: { name: "other", family: "bundle-plugin" }, owner: { handle: "community" } },
   { package: { name: "demo", family: "bundle-plugin" }, owner: null },
   { package: { name: "demo", family: "skill" }, owner: { handle: "community" } },
-])("never offers an ownerless fallback for an unresolved plugin: %j", (result) => {
-  query.mockReturnValue(result);
-  openPlugin("demo");
-  expect(screen.queryByRole("link", { name: "View plugin on ClawHub" })).toBeNull();
+])("offers no shortcut or attribution for an unresolved bare plugin: %j", async (result) => {
+  query.mockResolvedValue(result);
+  version.mockResolvedValue(null);
+  const dialog = await openPlugin("demo");
+  await dialog.findByText("No summary is available for this release.");
+  expect(dialog.queryByRole("link")).toBeNull();
+  expect(dialog.queryByText("@community")).toBeNull();
 });
+
+it.each([
+  ["@other/demo", "1.0.0", "code-plugin"],
+  ["@named/demo", "2.0.0", "code-plugin"],
+  ["@named/demo", "1.0.0", "template"],
+])(
+  "keeps the declared scope and never borrows a summary from %s@%s (%s)",
+  async (name, tag, family) => {
+    query.mockResolvedValue(null);
+    version.mockResolvedValue({
+      package: { name, family },
+      version: {
+        version: tag,
+        pluginManifestSummary: { manifestIdentity: { description: "Wrong!" } },
+      },
+    });
+    const dialog = await openPlugin("@named/demo");
+    await dialog.findByText("No summary is available for this release.");
+    expect(dialog.queryByText("Wrong!")).toBeNull();
+    expect(dialog.getByRole("link").getAttribute("href")).toBe("/named/plugins/demo");
+    expect(dialog.queryByLabelText("Official")).toBeNull();
+  },
+);

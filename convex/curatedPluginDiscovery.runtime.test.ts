@@ -38,7 +38,7 @@ type Fixture = {
   topic?: string;
 };
 
-async function setup(fixtures: Fixture[]) {
+async function setup(fixtures: Fixture[], defaultCategory = "memory") {
   const t = convexTest(schema, modules);
   registerRateLimiter(t, "rateLimiterV2");
   await t.run(async (ctx) => {
@@ -73,7 +73,7 @@ async function setup(fixtures: Fixture[]) {
         channel: fixture.private ? "private" : fixture.official ? "official" : "community",
         isOfficial: fixture.official ?? false,
         scanStatus: fixture.blocked ? "malicious" : "clean",
-        categories: [fixture.category ?? "memory"],
+        categories: [fixture.category ?? defaultCategory],
         topics: fixture.topic ? [fixture.topic] : undefined,
         tags: {},
         stats: { downloads: fixture.downloads, installs: 0, stars: 0, versions: 1 },
@@ -240,7 +240,7 @@ describe("curated plugin discovery", () => {
     ).rejects.toThrow("Invalid curated category cursor");
   });
 
-  it("orders overview pins and officials before filling the shelf with community plugins", async () => {
+  it("ranks Memory officials by downloads without pinning former picks on the overview", async () => {
     const t = await setup([
       ...Array.from({ length: 12 }, (_, index) => ({
         name: `community-${index}`,
@@ -258,14 +258,14 @@ describe("curated plugin discovery", () => {
     expect(response.status).toBe(200);
     const { items } = await response.json();
     expect(items.map((row: { name: string }) => row.name)).toEqual([
-      "@honcho-ai/openclaw-honcho",
-      "@mem0/openclaw-mem0",
       "a-org-official",
       "z-official",
+      "@honcho-ai/openclaw-honcho",
       "low-official",
       "community-0",
       "community-1",
       "community-2",
+      "community-3",
     ]);
   });
 
@@ -280,19 +280,22 @@ describe("curated plugin discovery", () => {
       downloads: 0,
       ...(index % 2 === 0 ? { official: true } : { officialPublisherKind: "org" as const }),
     }));
-    const pin = "@honcho-ai/openclaw-honcho";
-    const t = await setup([
-      ...Array.from({ length: 505 }, (_, index) => ({
-        name: `community-${index.toString().padStart(3, "0")}`,
-        downloads: 1000,
-      })),
-      ...(pins ? [{ name: pin, downloads: 0 }] : []),
-      ...officialFixtures,
-    ]);
+    const pin = "@openclaw/telegram";
+    const t = await setup(
+      [
+        ...Array.from({ length: 505 }, (_, index) => ({
+          name: `community-${index.toString().padStart(3, "0")}`,
+          downloads: 1000,
+        })),
+        ...(pins ? [{ name: pin, downloads: 0 }] : []),
+        ...officialFixtures,
+      ],
+      "channels",
+    );
     const response = await t.fetch("/api/v1/plugins/overview");
     expect(response.status).toBe(200);
     const payload = parseArk(ApiV1PluginOverviewResponseSchema, await response.json(), "overview");
-    expect(payload.categories.find((category) => category.slug === "memory")).not.toHaveProperty(
+    expect(payload.categories.find((category) => category.slug === "channels")).not.toHaveProperty(
       "previewCursor",
     );
     expect(payload.items.map((item) => item.name)).toEqual(
@@ -308,7 +311,7 @@ describe("curated plugin discovery", () => {
   });
 
   it.each([1, 2, 3])(
-    "orders pins, official, then community across HTTP pages of %i",
+    "orders Memory by official status then downloads across HTTP pages of %i",
     async (limit) => {
       const t = await setup([
         { name: "z-community", downloads: 1000, family: "bundle-plugin" },
@@ -335,7 +338,7 @@ describe("curated plugin discovery", () => {
         expect(response.status).toBe(200);
         const payload = await response.json();
         expect(payload.items.length).toBeLessThanOrEqual(limit);
-        expect(payload.categories[0].pinnedPackages[0]).toBe("@honcho-ai/openclaw-honcho");
+        expect(payload.categories[0].pinnedPackages).toEqual([]);
         names.push(...payload.items.map((item: { name: string }) => item.name));
         expect(payload.nextCursor).not.toBe(cursor);
         cursor = payload.nextCursor;
@@ -343,11 +346,11 @@ describe("curated plugin discovery", () => {
       }
       expect(cursor).toBeNull();
       expect(names).toEqual([
-        "@honcho-ai/openclaw-honcho",
-        "@mem0/openclaw-mem0",
         "b-org-official",
         "z-official",
         "a-low-official",
+        "@honcho-ai/openclaw-honcho",
+        "@mem0/openclaw-mem0",
         "personal-badge",
         "a-community",
         "z-community",
@@ -389,7 +392,7 @@ describe("curated plugin discovery", () => {
         .filter((item: { categories: string[] }) => item.categories.includes("research"))
         .map((item: { name: string }) => item.name),
     ).toEqual(Array.from({ length: 8 }, (_, index) => `research-${index}`));
-    expect((await t.fetch("/api/v1/packages/non-english")).status).toBe(200);
+    expect((await t.fetch("/api/v1/packages/@fixture-publisher/non-english")).status).toBe(200);
     const browse = await t.fetch(
       "/api/v1/plugins?curated=true&category=research&sort=downloads&limit=100",
     );
@@ -404,18 +407,18 @@ describe("curated plugin discovery", () => {
     {
       route: "plugins",
       filter: "isOfficial=true",
-      names: ["@honcho-ai/openclaw-honcho", "org-other-topic", "explicit", "org"],
+      names: ["org-other-topic", "explicit", "org", "@honcho-ai/openclaw-honcho"],
     },
-    { route: "plugins", filter: "isOfficial=false", names: ["@mem0/openclaw-mem0", "community"] },
+    { route: "plugins", filter: "isOfficial=false", names: ["community", "@mem0/openclaw-mem0"] },
     {
       route: "plugins",
       filter: "channel=community",
-      names: ["@mem0/openclaw-mem0", "org-other-topic", "org", "community"],
+      names: ["org-other-topic", "org", "community", "@mem0/openclaw-mem0"],
     },
     {
       route: "plugins",
       filter: "topic=research",
-      names: ["@honcho-ai/openclaw-honcho", "explicit", "org", "community"],
+      names: ["explicit", "org", "@honcho-ai/openclaw-honcho", "community"],
     },
     {
       route: "plugins",
@@ -425,9 +428,9 @@ describe("curated plugin discovery", () => {
     {
       route: "code-plugins",
       filter: "",
-      names: ["@honcho-ai/openclaw-honcho", "org-other-topic", "explicit"],
+      names: ["org-other-topic", "explicit", "@honcho-ai/openclaw-honcho"],
     },
-    { route: "bundle-plugins", filter: "", names: ["@mem0/openclaw-mem0", "org", "community"] },
+    { route: "bundle-plugins", filter: "", names: ["org", "community", "@mem0/openclaw-mem0"] },
   ])(
     "preserves $route filters ($filter) within the curated tiers",
     async ({ route, filter, names }) => {
@@ -588,22 +591,25 @@ describe("curated plugin discovery", () => {
   });
 
   it("continues a public English overview shelf without changing multilingual category browse", async () => {
-    const pin = "@honcho-ai/openclaw-honcho";
-    const t = await setup([
-      { name: pin, downloads: 0 },
-      { name: "official-low", downloads: 1, official: true },
-      { name: "official-high", downloads: 2, official: true, family: "bundle-plugin" },
-      ...Array.from({ length: 10 }, (_, i) => ({ name: `item-${9 - i}`, downloads: 10 })),
-      { name: "item-6a", downloads: 10, title: "社媒数据助手" },
-      { name: "item-7a", downloads: 10, private: true },
-      { name: "item-8a", downloads: 10, blocked: true },
-      { name: "item-8b", downloads: 10, title: "社媒数据助手" },
-      { name: "small-shelf", downloads: 1, category: "research" },
-    ]);
+    const pin = "@openclaw/telegram";
+    const t = await setup(
+      [
+        { name: pin, downloads: 0 },
+        { name: "official-low", downloads: 1, official: true },
+        { name: "official-high", downloads: 2, official: true, family: "bundle-plugin" },
+        ...Array.from({ length: 10 }, (_, i) => ({ name: `item-${9 - i}`, downloads: 10 })),
+        { name: "item-6a", downloads: 10, title: "社媒数据助手" },
+        { name: "item-7a", downloads: 10, private: true },
+        { name: "item-8a", downloads: 10, blocked: true },
+        { name: "item-8b", downloads: 10, title: "社媒数据助手" },
+        { name: "small-shelf", downloads: 1, category: "research" },
+      ],
+      "channels",
+    );
     // The published v1 schema rejects unknown category fields. Older readers keep its shape.
     const original = await (await t.fetch("/api/v1/plugins/overview")).json();
     expect(
-      original.categories.find((category: { slug: string }) => category.slug === "memory"),
+      original.categories.find((category: { slug: string }) => category.slug === "channels"),
     ).not.toHaveProperty("previewCursor");
     const overview = await t.fetch("/api/v1/plugins/overview?previewCursors=true");
     expect(overview.status).toBe(200);
@@ -619,16 +625,16 @@ describe("curated plugin discovery", () => {
       ...Array.from({ length: 5 }, (_, i) => "item-" + i),
     ];
     expect(
-      items.filter((item) => item.categories?.includes("memory")).map((item) => item.name),
+      items.filter((item) => item.categories?.includes("channels")).map((item) => item.name),
     ).toEqual(firstShelf);
     const category = (slug: string) => categories.find((entry) => entry.slug === slug);
     expect(category("research")).not.toHaveProperty("previewCursor");
-    const cursor = category("memory")?.previewCursor;
+    const cursor = category("channels")?.previewCursor;
     expect(cursor).toEqual(expect.any(String));
     const list = async (limit: number, after?: string) => {
       const query = new URLSearchParams({
         curated: "true",
-        category: "memory",
+        category: "channels",
         sort: "downloads",
         limit: String(limit),
       });

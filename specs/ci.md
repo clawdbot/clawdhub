@@ -134,9 +134,11 @@ Long or cross-filesystem scratch paths use a short writable ancestor on the work
 The runner starts the backend without publishing functions, configures the
 backend environment, and then publishes once. Cron definitions read deployment
 environment variables during publication, so `CLAWHUB_DISABLE_CRONS=1` must be
-set before the first push. Application readiness checks never republish code,
-and no development watcher can push again while the app builds. A persistent
-launcher retains ownership of the backend process group through cleanup.
+set before the first push. The no-push bootstrap uses the locked
+`convex-local-auth-bootstrap` CLI version so its server stays running after
+provisioning. The existing launcher owns the server until cleanup. Application
+commands use the repository's main Convex pin. Readiness checks never republish
+code, and no development watcher can push again while the app builds.
 
 CI pins the local-auth backend with `PLAYWRIGHT_LOCAL_AUTH_BACKEND_VERSION`.
 Before bootstrap, it restores the versioned binary cache or downloads the Linux
@@ -220,10 +222,11 @@ Production-only checks stay in the manual deploy workflow:
 - `bun run test:e2e:prod-http`
 - production Playwright smoke tests
 
-The default backend deploy remains fail-closed when external-skill rollouts are active. Maintainers
-can explicitly select the backend-only pause/deploy/restore path with
-`active_rollout_deploy_confirm=pause-and-restore-active-rollouts`; the workflow restores the exact
-prior modes under `always()` and verifies the restored public capability modes before smoke.
+The `deploy-production` queue serializes production deploys with the entire skills.sh sync job.
+Ordinary `full` and `backend` deploys preserve the skills.sh mode and public capabilities.
+Active GitHub Skill Sync still requires backend-only maintenance. Maintainers can also request
+maintenance for skills.sh with `active_rollout_deploy_confirm=pause-and-restore-active-rollouts`;
+the workflow pauses active modes and restores and verifies them under `always()` before smoke.
 
 Successful `full` and `frontend` production deploys create two annotated Git
 tags:

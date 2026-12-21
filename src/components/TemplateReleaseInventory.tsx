@@ -1,7 +1,6 @@
 import "clawhub-schema/arkConfig";
 import { type } from "arktype";
 import type { TemplateDependencyInventory, TemplateManifest } from "clawhub-schema";
-import { useQuery } from "convex/react";
 import {
   ChevronDown,
   ChevronRight,
@@ -11,19 +10,21 @@ import {
   Sparkles,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { api } from "../../convex/_generated/api";
+import { useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { sha256Hex } from "../../convex/lib/hash";
-import { fetchPackageFile } from "../lib/packageApi";
-import { buildPluginDetailHref, parseScopedPackageName } from "../lib/pluginRoutes";
+import type { fetchPackageFile } from "../lib/packageApi";
 import { publicApiUrl } from "../lib/publicApiUrl";
 import type { TemplateWorkspaceContents } from "../lib/templateDetail";
 import type { TemplateDisplayInventory } from "../lib/templateDisplayInventory";
+import { TemplateFileReader } from "../lib/templateFileReader";
 import { CatalogPreviewContent } from "./CatalogPreviewContent";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { stripFrontmatter } from "./skillDetailUtils";
+import { TemplateCapabilityDialog } from "./TemplateCapabilityDialog";
 import { TemplateDependencyIdentity } from "./TemplateDependencyIdentity";
-import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "./ui/dialog";
+import { TemplatePluginDependency } from "./TemplatePluginDependency";
+import { Dialog, DialogDescription, DialogTrigger } from "./ui/dialog";
+import { Skeleton } from "./ui/skeleton";
 
 export function TemplatePersonality({ markdown }: { markdown: string }) {
   const [expanded, setExpanded] = useState(false);
@@ -93,8 +94,9 @@ type Row = {
   key: string;
   name: string;
   description?: string;
-  catalogKind?: "skill" | "plugin";
-  details: ReactNode;
+  catalogSkill?: boolean;
+  pluginVersion?: string;
+  details?: ReactNode;
   preview?: PreviewSource;
 };
 
@@ -106,8 +108,12 @@ const verifiedSource = type({
   artifact: { files: type({ path: "string", sha256: "string" }).array() },
 });
 
-async function readSkillDocument(source: PreviewSource, signal: AbortSignal) {
-  if ("package" in source) return fetchPackageFile(source.package, source.path, source.version);
+async function readSkillDocument(
+  source: PreviewSource,
+  signal: AbortSignal,
+  readFile: typeof fetchPackageFile,
+) {
+  if ("package" in source) return readFile(source.package, source.path, source.version);
   // Bare references lack a publisher pin. Never guess the Template's owner or use latest.
   const ref = /^@([a-z0-9][a-z0-9._-]*)\/([a-z0-9][a-z0-9._-]*)$/.exec(source.skill);
   if (!ref || !source.version.trim()) return null;
@@ -150,11 +156,12 @@ async function readSkillDocument(source: PreviewSource, signal: AbortSignal) {
 }
 
 function SkillDocument({ source }: { source: PreviewSource }) {
+  const readFile = useContext(TemplateFileReader);
   const [read, setRead] = useState<{ contents?: string | null; failed?: boolean }>({});
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    void readSkillDocument(source, controller.signal).then(
+    void readSkillDocument(source, controller.signal, readFile).then(
       (contents) => {
         if (!controller.signal.aborted) setRead({ contents });
       },
@@ -163,7 +170,7 @@ function SkillDocument({ source }: { source: PreviewSource }) {
       },
     );
     return () => controller.abort();
-  }, [source, attempt]);
+  }, [readFile, source, attempt]);
   if (read.failed)
     return (
       <p role="alert">
@@ -179,35 +186,24 @@ function SkillDocument({ source }: { source: PreviewSource }) {
         </button>
       </p>
     );
-  if (read.contents === undefined) return <p role="status">Loading skill…</p>;
+  if (read.contents === undefined)
+    return (
+      <div role="status" aria-label="Loading skill" className="min-h-0 space-y-7 overflow-hidden">
+        {["w-1/3", "w-1/4", "w-2/5", "w-1/5", "w-1/2"].map((width) => (
+          <div key={width} aria-hidden="true" className="space-y-3">
+            <Skeleton className={`mb-5 h-4 motion-reduce:animate-none ${width}`} />
+            <Skeleton className="h-3 w-full motion-reduce:animate-none" />
+            <Skeleton className="h-3 w-11/12 motion-reduce:animate-none" />
+            <Skeleton className="h-3 w-2/3 motion-reduce:animate-none" />
+          </div>
+        ))}
+      </div>
+    );
   if (read.contents === null) return <p>Skill preview is unavailable for this release.</p>;
   return (
     <MarkdownPreview className="template-catalog-document">
       {stripFrontmatter(read.contents)}
     </MarkdownPreview>
-  );
-}
-
-function UnscopedPluginDependencyLink({ name }: { name: string }) {
-  // A bare dependency is an exact registry package, not an official web shortcut.
-  const result = useQuery(api.packages.getByName, { name });
-  const pkg = result?.package;
-  const ownerHandle =
-    pkg?.name === name && (pkg.family === "code-plugin" || pkg.family === "bundle-plugin")
-      ? result?.owner?.handle
-      : null;
-  if (!ownerHandle)
-    return (
-      <p>{result === undefined ? "Loading plugin listing…" : "Plugin listing unavailable."}</p>
-    );
-  return <PluginListingLink href={buildPluginDetailHref(name, { ownerHandle })} />;
-}
-
-function PluginListingLink({ href }: { href: string }) {
-  return (
-    <p>
-      <a href={href}>View plugin on ClawHub</a>
-    </p>
   );
 }
 
@@ -228,10 +224,14 @@ function CapabilitySection({
       <h2>{label}</h2>
       <div className="template-catalog-group">
         {rows.map((row) => {
+          if (row.pluginVersion !== undefined)
+            return (
+              <TemplatePluginDependency key={row.key} name={row.name} version={row.pluginVersion} />
+            );
           const rowContent = (
             <>
-              {row.catalogKind ? (
-                <TemplateDependencyIdentity kind={row.catalogKind} packageRef={row.name} />
+              {row.catalogSkill ? (
+                <TemplateDependencyIdentity kind="skill" packageRef={row.name} />
               ) : (
                 <>
                   <span className="template-catalog-row-icon">
@@ -254,23 +254,21 @@ function CapabilitySection({
                 </button>
               </DialogTrigger>
               {dialog === "automation" ? (
-                <DialogContent
-                  className="template-automation-dialog"
-                  {...(!row.description && { "aria-describedby": undefined })}
-                >
-                  <header>
+                <TemplateCapabilityDialog
+                  title={row.name}
+                  icon={
                     <span className="template-automation-dialog-icon">
                       <Icon aria-hidden="true" />
                     </span>
-                    <div>
-                      <DialogTitle>{row.name}</DialogTitle>
-                      {row.description && <DialogDescription>{row.description}</DialogDescription>}
-                    </div>
-                  </header>
-                  <div className="template-automation-dialog-body">{row.details}</div>
-                </DialogContent>
+                  }
+                  subtitle={
+                    row.description && <DialogDescription>{row.description}</DialogDescription>
+                  }
+                >
+                  {row.details}
+                </TemplateCapabilityDialog>
               ) : (
-                <CatalogPreviewContent title={row.name}>
+                <CatalogPreviewContent title={row.name} fullHeight={Boolean(row.preview)}>
                   {row.preview ? (
                     <SkillDocument source={row.preview} />
                   ) : (
@@ -291,16 +289,33 @@ function CapabilitySection({
   );
 }
 
-function scheduleLabel(expression: string) {
-  // Ordinary daily/weekday schedules get words; retain other valid cron expressions verbatim.
-  const fields = /^(\d{1,2}) (\d{1,2}) \* \* (\*|1-5)$/.exec(expression);
-  if (!fields || +fields[1] > 59 || +fields[2] > 23) return expression;
+function zoneLabel(timeZone: string) {
+  if (timeZone === "UTC") return timeZone;
+  try {
+    // A recurring schedule needs a generic name, not today's daylight/standard offset.
+    const name = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longGeneric" })
+      .formatToParts(Date.UTC(2024, 0, 1))
+      .find((part) => part.type === "timeZoneName")?.value;
+    return name && !name.startsWith("GMT") ? name : timeZone;
+  } catch {
+    return timeZone;
+  }
+}
+
+const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+function scheduleLabel(expression: string, timeZone: string) {
+  const fields = /^(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+(\*|1-5|[0-7])$/.exec(expression.trim());
+  if (!fields || +fields[1] > 59 || +fields[2] > 23) return `${expression} · ${timeZone}`;
+  const day = fields[3];
+  const cadence = day === "*" ? "Daily" : day === "1-5" ? "Weekdays" : `Every ${days[+day % 7]}`;
+  // The cron fields already express wall time in the declared zone. Do not shift them.
   const time = new Intl.DateTimeFormat("en-US", {
     hour: "numeric",
     minute: "2-digit",
     timeZone: "UTC",
   }).format(Date.UTC(2024, 0, 1, +fields[2], +fields[1]));
-  return (fields[3] === "*" ? "Daily" : "Weekdays") + " at " + time;
+  return `${cadence} at ${time} ${zoneLabel(timeZone)}`;
 }
 
 /** Named release contents paint even while CLAW.md is loading. */
@@ -326,35 +341,31 @@ export function TemplateReleaseInventory({
   const packages = (kind: "skill" | "plugin"): Row[] =>
     dependencies
       .filter((entry) => entry.kind === kind)
-      .map((entry) => ({
-        key: entry.source === "bundled" ? entry.path : entry.ref,
-        name: entry.source === "bundled" ? entry.name || entry.path : entry.ref,
-        catalogKind: entry.source === "clawhub" ? kind : undefined,
-        preview:
-          kind !== "skill"
-            ? undefined
-            : entry.source === "clawhub"
-              ? { skill: entry.ref, version: entry.version }
-              : releaseVersion
-                ? { package: packageName, version: releaseVersion, path: entry.path + "/SKILL.md" }
-                : undefined,
-        details:
-          entry.source === "bundled" ? (
+      .map((entry) => {
+        if (entry.source === "clawhub") {
+          if (kind === "plugin")
+            return { key: entry.ref, name: entry.ref, pluginVersion: entry.version };
+          return {
+            key: entry.ref,
+            name: entry.ref,
+            catalogSkill: true,
+            preview: { skill: entry.ref, version: entry.version },
+          };
+        }
+        return {
+          key: entry.path,
+          name: entry.name || entry.path,
+          preview:
+            kind === "skill" && releaseVersion
+              ? { package: packageName, version: releaseVersion, path: entry.path + "/SKILL.md" }
+              : undefined,
+          details: (
             <>
               Bundled · <code>{entry.path}</code>
             </>
-          ) : (
-            <>
-              {kind === "plugin" ? "Plugin" : "Skill"} · {entry.version}
-              {kind === "plugin" &&
-                (parseScopedPackageName(entry.ref) ? (
-                  <PluginListingLink href={buildPluginDetailHref(entry.ref)} />
-                ) : (
-                  <UnscopedPluginDependencyLink name={entry.ref} />
-                ))}
-            </>
           ),
-      }));
+        };
+      });
   const workspaceRows = (kind: "skills" | "plugins"): Row[] =>
     (workspace?.[kind] ?? []).map((entry) => {
       const path =
@@ -389,8 +400,7 @@ export function TemplateReleaseInventory({
     key: job.name + ":" + index,
     name: job.name,
     description: [
-      scheduleLabel(job.schedule),
-      job.timezone,
+      scheduleLabel(job.schedule, job.timezone),
       job.enabled ? "Enabled" : "Disabled",
     ].join(" · "),
     details: documentLoading ? (

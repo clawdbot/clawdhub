@@ -330,6 +330,10 @@ describe("built CLI artifact", () => {
       "templates",
       "textFiles",
     ];
+    const distFiles = await readdir(join(isolatedRoot, "dist"), { recursive: true });
+    const maps = distFiles.filter((file) => file.endsWith(".map")).sort();
+    expect(maps).toEqual(modules.map((name) => join("schema", name + ".js.map")).sort());
+
     for (const name of modules) {
       for (const extension of [".js", ".d.ts"]) {
         expect(await readFile(join(isolatedRoot, "dist", "schema", name + extension), "utf8")).toBe(

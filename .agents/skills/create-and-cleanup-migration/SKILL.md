@@ -21,7 +21,8 @@ temporary migration code.
 ## Required Companion Guidance
 
 1. Start with `convex-migration-helper`.
-2. Read `convex/_generated/ai/guidelines.md` before editing Convex code.
+2. Follow the Convex documentation lookup in the `clawhub-convex` skill before
+   editing Convex code.
 3. Default to `@convex-dev/migrations` for production data changes.
 4. If not using `@convex-dev/migrations`, write down why the component is
    unnecessary and provide equivalent:

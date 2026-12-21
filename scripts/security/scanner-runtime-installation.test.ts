@@ -19,8 +19,8 @@ import { describe, expect, it } from "vitest";
 const run = promisify(execFile);
 const scripts = resolve("scripts/security");
 const pin = "c3cfaf1515a47685786d72f031c714b1e5d9b34e";
-const candidate = "ed969ee5cba3cd1577ec402506e66704e6c1f9c5";
-const candidateTree = "96e45ed5f58c05c87f1b78dd6c823b875b35ff3f";
+const candidate = "ab1b3e4918f6006da25e73b32da2e880e3be0edf";
+const candidateTree = "b002ec55030b15c0781aa92c6ec2d97a2f2e26e9";
 const runtimeTree = "b2a30606b8e045254a197690a453efaf676e2b1b";
 const image =
   "ghcr.io/openclaw/clawscan-runtime@sha256:72c4c360b8761d190a60d873528c9e72748cc5a32b907e8dd51d30e7ca37ab53";

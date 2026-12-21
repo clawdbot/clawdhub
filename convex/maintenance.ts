@@ -15,6 +15,7 @@ import { assertFeaturedCapacity } from "./lib/featuredPolicy";
 import { resolvePackageIcon } from "./lib/packageIcons";
 import { hasNoPublishedPackageVersions } from "./lib/packageReleaseVisibility";
 import { extractPackageDigestFields } from "./lib/packageSearchDigestProjection";
+import { consolidationArgs, consolidateListings } from "./lib/pluginConsolidation";
 import { retryFailedPublishAttemptChecks } from "./lib/publishAttemptOperationalRecovery";
 import { ACTIVE_PUBLISH_ATTEMPT_STATUSES } from "./lib/publishAttemptState";
 import {
@@ -4437,3 +4438,9 @@ function clampInt(value: number, min: number, max: number) {
   if (!Number.isFinite(rounded)) return min;
   return Math.min(max, Math.max(min, rounded));
 }
+
+// A bounded group must flip together: a table-wide migration would expose partial state.
+export const consolidatePluginListings = internalMutation({
+  args: consolidationArgs,
+  handler: consolidateListings,
+});

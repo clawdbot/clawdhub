@@ -7,10 +7,10 @@ import { BrowseCategoryIcon } from "../lib/browseCategoryIcons";
 import { getPluginCategoryBySlug } from "../lib/categories";
 import { formatCompactStat } from "../lib/numberFormat";
 import type { PackageListItem } from "../lib/packageApi";
-import { buildPluginDetailHref } from "../lib/pluginRoutes";
 import { presentationTitle } from "../lib/presentationTitle";
 import { themeChipStyle, themeModeFor, useSiteThemeMode } from "../lib/themePreviewTokens";
 import { PUBLIC_CATALOG_NAME_PREVIEW_LENGTH, truncateText } from "../lib/truncateText";
+import { usePluginRouteLinks } from "../lib/usePluginRouteLinks";
 import { CatalogTopicList } from "./CatalogTopicList";
 import { InlineMarkdownSummary } from "./InlineMarkdownSummary";
 import { MarketplaceIcon } from "./MarketplaceIcon";
@@ -62,7 +62,8 @@ export function PluginListItem({
   const taxonomy = itemKind === "plugin" ? getPluginTaxonomyDisplay(item) : null;
   const categories = itemKind === "plugin" ? getPluginCategories(item) : [];
   const primaryCategory = categories[0] ?? null;
-  const pluginHref = href ?? buildPluginDetailHref(item.name, { ownerHandle: item.ownerHandle });
+  const getPluginHref = usePluginRouteLinks(itemKind === "plugin" && !href ? [item] : []);
+  const pluginHref = href ?? getPluginHref(item);
   const displayName = presentationTitle(item.displayName, item.name);
   const siteMode = useSiteThemeMode();
   const recordSelection = () => {

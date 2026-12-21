@@ -16,6 +16,7 @@ import {
 import type { PublicSkill } from "../lib/public";
 import { normalizePublisherHandle, PUBLISHER_HANDLE_PATTERN } from "../lib/publishers";
 import { getRuntimeRolloutCapabilities } from "../lib/rolloutCapabilities";
+import { buildSkillMetadata, type PublicSkillVersionParsed } from "../lib/skillHttpMetadata";
 import { resolvePublicSkillVersions } from "../lib/skillHttpVersions";
 import { normalizeSkillSlug } from "../lib/skillSlugValidator";
 
@@ -41,58 +42,6 @@ type ListSkillsResult = {
   }>;
   nextCursor: string | null;
 };
-
-export type PublicSkillVersionParsed = {
-  description?: string;
-  license?: "MIT-0";
-  clawdis?: {
-    os?: string[];
-    nix?: { plugin?: boolean; systems?: string[] };
-    requires?: { env?: string[]; config?: string[] };
-    envVars?: Array<{ name: string; required?: boolean; description?: string }>;
-  };
-};
-
-type SkillSetupEntry = {
-  key: string;
-  required: boolean;
-};
-
-function addSetupEntry(
-  entries: SkillSetupEntry[],
-  seen: Set<string>,
-  key: string,
-  options: { required?: boolean } = {},
-) {
-  const normalizedKey = key.trim();
-  if (!normalizedKey) return;
-  if (seen.has(normalizedKey)) return;
-  seen.add(normalizedKey);
-  entries.push({
-    key: normalizedKey,
-    required: options.required ?? true,
-  });
-}
-
-export function buildSkillSetup(parsed: PublicSkillVersionParsed | undefined): SkillSetupEntry[] {
-  const clawdis = parsed?.clawdis;
-  if (!clawdis) return [];
-
-  const entries: SkillSetupEntry[] = [];
-  const seen = new Set<string>();
-
-  for (const key of clawdis.requires?.env ?? []) {
-    addSetupEntry(entries, seen, key, { required: true });
-  }
-  for (const key of clawdis.requires?.config ?? []) {
-    addSetupEntry(entries, seen, key, { required: true });
-  }
-  for (const entry of clawdis.envVars ?? []) {
-    addSetupEntry(entries, seen, entry.name, { required: entry.required ?? true });
-  }
-
-  return entries;
-}
 
 type SkillListSort =
   | "recommended"
@@ -323,13 +272,7 @@ export async function listSkillsV1Handler(ctx: ActionCtx, request: Request) {
             license: parsed?.license ?? null,
           }
         : null,
-      metadata: parsed?.clawdis
-        ? {
-            setup: buildSkillSetup(parsed),
-            os: parsed.clawdis.os ?? null,
-            systems: parsed.clawdis.nix?.systems ?? null,
-          }
-        : null,
+      metadata: buildSkillMetadata(parsed),
     };
   });
 

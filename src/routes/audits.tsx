@@ -12,8 +12,8 @@ import {
   type MarketplaceIconComponent,
 } from "../lib/marketplaceIcons";
 import { formatCompactStat } from "../lib/numberFormat";
-import { buildPluginDetailHref } from "../lib/pluginRoutes";
 import { presentationTitle } from "../lib/presentationTitle";
+import { usePluginRouteLinks } from "../lib/usePluginRouteLinks";
 
 type AuditTarget = "skills" | "plugins";
 type AuditFeedStatus = "loading" | "idle" | "loadingMore" | "done";
@@ -189,8 +189,7 @@ function useAuditFeed(type: AuditTarget) {
   };
 }
 
-function itemHref(row: AuditRow) {
-  if (row.kind === "plugin") return buildPluginDetailHref(row.package.name, row.package);
+function skillHref(row: SkillAuditRow) {
   const owner = row.ownerHandle?.trim() || "unknown";
   return `/${encodeURIComponent(owner)}/${encodeURIComponent(row.skill.slug)}`;
 }
@@ -204,6 +203,9 @@ function AuditsPage() {
   const navigate = Route.useNavigate();
   const type = search.type ?? "skills";
   const { rows, sentinelRef, status, error, canLoadMore, loadMore } = useAuditFeed(type);
+  const getPluginHref = usePluginRouteLinks(
+    rows.flatMap((row) => (row.kind === "plugin" ? [row.package] : [])),
+  );
   const isInitialLoading = status === "loading";
   const itemColumnLabel = type === "skills" ? "Skill" : "Plugin";
 
@@ -262,7 +264,15 @@ function AuditsPage() {
           {isInitialLoading ? (
             <AuditSkeletonRows />
           ) : (
-            rows.map((row) => <AuditTableRow key={`${row.kind}-${itemHref(row)}`} row={row} />)
+            rows.map((row) => (
+              <AuditTableRow
+                key={
+                  row.kind === "plugin" ? `plugin:${row.package.name}` : `skill:${skillHref(row)}`
+                }
+                row={row}
+                href={row.kind === "plugin" ? getPluginHref(row.package) : skillHref(row)}
+              />
+            ))
           )}
         </div>
         {error ? (
@@ -280,7 +290,7 @@ function AuditsPage() {
   );
 }
 
-function AuditTableRow({ row }: { row: AuditRow }) {
+function AuditTableRow({ row, href }: { row: AuditRow; href: string }) {
   const latest = row.kind === "plugin" ? row.latestRelease : row.latestVersion;
   const clawScanStatus = getClawScanDisplayStatus(latest?.llmAnalysis ?? null);
   const ownerHandle = row.kind === "plugin" ? row.package.ownerHandle : row.ownerHandle;
@@ -300,7 +310,7 @@ function AuditTableRow({ row }: { row: AuditRow }) {
           skill={row.kind === "skill" ? row.skill : null}
         />
         <div className="audits-item-copy">
-          <Link to={itemHref(row)} className="audits-item-name">
+          <Link to={href} className="audits-item-name">
             {ownerHandle ? <span>@{ownerHandle} / </span> : null}
             {displayName}
           </Link>

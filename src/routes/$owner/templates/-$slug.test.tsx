@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -31,7 +32,8 @@ vi.mock("../../../components/MarkdownPreview", async (importOriginal) => {
   };
 });
 
-import { loadPublisherTemplate, Route } from "./$slug";
+import { loadPublisherTemplate } from "../../-templateDetail";
+import { Route } from "./$slug";
 
 function expectNoTemplateInstallAction() {
   expect(screen.queryByRole("link", { name: "Install in OpenClaw" })).toBeNull();
@@ -123,6 +125,35 @@ describe("publisher Template detail route loader", () => {
     vi.clearAllMocks();
     mocks.fetchPackageVersion.mockResolvedValue(null);
     mocks.fetchPackageFile.mockResolvedValue("# Release Brief");
+  });
+
+  it("keeps hydrated manifest and workspace-file previews anonymous on the short route", async () => {
+    const { Route: shortcut } = await import("../../templates_/$slug");
+    const detail = packageDetail();
+    const inv = publicInventory();
+    mocks.fetchPackageDetail.mockResolvedValue({ ...detail, templateInventory: inv });
+    mocks.fetchPackageFile.mockResolvedValue("# Public workspace document");
+    const data = await loadPublisherTemplate({ owner: "maker", slug: "release-brief" });
+    vi.spyOn(shortcut, "useLoaderData").mockReturnValue(data);
+    const Page = shortcut.options.component!;
+    render(<Page />);
+    await waitFor(() =>
+      expect(mocks.fetchPackageFile).toHaveBeenCalledWith(
+        detail.package!.name,
+        inv.manifestPath,
+        inv.version,
+        "anonymous",
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "review-notes" }));
+    await waitFor(() =>
+      expect(mocks.fetchPackageFile).toHaveBeenCalledWith(
+        detail.package!.name,
+        "workspace/skills/review-notes/SKILL.md",
+        inv.version,
+        "anonymous",
+      ),
+    );
   });
 
   it("returns exact, digest-bound inventory without reading preview bytes", async () => {
@@ -639,8 +670,7 @@ describe("Template detail composition and interactions", () => {
     const included = screen.getByRole("region", { name: "Included in this release" });
     for (const name of ["release-triage", "review-notes", "release-watcher", "Weekly report"])
       expect(included.textContent).toContain(name);
-    expect(included.textContent).toContain("0 17 * * 5");
-    expect(included.textContent).toContain("UTC");
+    expect(included.textContent).toContain("Every Friday at 5:00 PM UTC · Disabled");
     expect(mocks.fetchPackageFile.mock.calls).toEqual([
       ["@maker/release-brief", "template/CLAW.md", "0.1.0"],
     ]);
@@ -669,7 +699,7 @@ describe("Template detail composition and interactions", () => {
     try {
       renderTemplate();
       const trigger = screen.getByRole("button", { name: /^Weekday release brief/ });
-      expect(trigger.textContent).toContain("Weekdays at 9:00 AM · America/Los_Angeles");
+      expect(trigger.textContent).toContain("Weekdays at 9:00 AM Pacific Time");
     } finally {
       zone.mockRestore();
     }
@@ -702,6 +732,28 @@ describe("Template detail composition and interactions", () => {
         (chip) => chip.textContent,
       ).join(" · ") || undefined,
     ).toBe(shown);
+  });
+
+  it("keeps category labels on one line in the metadata sidebar", () => {
+    const sheet = document.createElement("style");
+    sheet.textContent = readFileSync("src/components/template-catalog-detail.css", "utf8");
+    document.head.append(sheet);
+    try {
+      renderTemplate({ categories: ["productivity", "people"] });
+
+      const chip = document.querySelector(".template-catalog-category")!;
+      expect(chip.closest(".catalog-detail__fact")?.className).toContain(
+        "catalog-detail__fact--wide",
+      );
+      expect(getComputedStyle(chip).whiteSpace).toBe("nowrap");
+      expect(getComputedStyle(chip).maxWidth).toBe("100%");
+      // The label, not the chip, is what gets cut off when it cannot fit.
+      const label = getComputedStyle(within(chip as HTMLElement).getByText("Productivity"));
+      expect(label.overflow).toBe("hidden");
+      expect(label.textOverflow).toBe("ellipsis");
+    } finally {
+      sheet.remove();
+    }
   });
 
   it.each([
@@ -811,7 +863,10 @@ describe("Template detail composition and interactions", () => {
     expect(mocks.fetchPackageFile).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Research" }));
     const dialog = within(screen.getByRole("dialog", { name: "Research" }));
+    const loading = dialog.getByRole("status", { name: "Loading skill" });
+    expect(loading.textContent).toBe("");
     expect(await dialog.findByRole("heading", { name: "Workspace instructions" })).toBeTruthy();
+    expect(dialog.queryByRole("status")).toBeNull();
     expect(mocks.fetchPackageFile).toHaveBeenCalledWith(
       "@maker/release-brief",
       "skills/research/SKILL.md",
@@ -910,7 +965,14 @@ describe("Template detail composition and interactions", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("opens the corresponding release metadata for each row in the Plugins section", () => {
+  it("opens the pinned registry summary and preserves metadata for the other plugin rows", async () => {
+    mocks.fetchPackageVersion.mockResolvedValue({
+      package: { name: "@maker/release-alerts", family: "code-plugin" },
+      version: {
+        version: "2.0.0",
+        pluginManifestSummary: { manifestIdentity: { description: "Sends release alerts." } },
+      },
+    });
     const workspacePath = ".openclaw/extensions/alerts/openclaw.plugin.json";
     renderTemplate({
       contents:
@@ -931,17 +993,34 @@ describe("Template detail composition and interactions", () => {
     });
     const plugins = within(screen.getByRole("region", { name: "Plugins" }));
     for (const [name, metadata] of [
-      ["@maker/release-alerts", "2.0.0"],
+      ["@maker/release-alerts", "Sends release alerts."],
       ["plugins/handoff", "Bundled · plugins/handoff"],
       ["alerts", "Workspace file · " + workspacePath],
       ["filings", "MCP server"],
     ] as const) {
       fireEvent.click(plugins.getByRole("button", { name: (label) => label.startsWith(name) }));
       const dialog = screen.getByRole("dialog", { name });
-      expect(dialog.textContent).toContain(metadata);
+      await waitFor(() => expect(dialog.textContent).toContain(metadata));
+      expect(dialog.textContent).not.toContain("2.0.0");
       fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
       expect(screen.queryByRole("dialog")).toBeNull();
     }
+  });
+
+  it.each([
+    ["0 9 * * 1", "Every Monday at 9:00 AM UTC"],
+    ["15 0 * * 0", "Every Sunday at 12:15 AM UTC"],
+    ["30 13 * * 7", "Every Sunday at 1:30 PM UTC"],
+    ["0 9 1 * 1", "0 9 1 * 1 · UTC"],
+  ])("shows the same schedule in the row and dialog for %s", (cron, label) => {
+    const job = { ...manifest.automations[0], schedule: { cron, timezone: "UTC" } };
+    renderTemplate({
+      contents: `---\n${JSON.stringify({ ...manifest, automations: [job] })}\n---\n# Instructions`,
+    });
+    const row = screen.getByRole("button", { name: /^Weekday release brief/ });
+    expect(row.textContent).toContain(`${label} · Disabled`);
+    fireEvent.click(row);
+    expect(screen.getByRole("dialog").textContent).toContain(`${label} · Disabled`);
   });
 
   it("shows the readable schedule and instructions without a duplicate cron footer", () => {
@@ -951,7 +1030,7 @@ describe("Template detail composition and interactions", () => {
     expect(automation.queryByText("Summarize the approved release sources.")).toBeNull();
     fireEvent.click(trigger);
     const job = screen.getByRole("dialog", { name: "Weekday release brief" });
-    expect(job.textContent).toContain("Weekdays at 9:00 AM · America/Los_Angeles · Disabled");
+    expect(job.textContent).toContain("Weekdays at 9:00 AM Pacific Time · Disabled");
     expect(job.textContent).not.toContain("Declared schedule:");
     expect(job.textContent).not.toContain("0 9 * * 1-5");
     expect(job.textContent).toContain("Summarize the approved release sources.");

@@ -167,6 +167,9 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
   rows that cannot supply the required string fields and exact skills.sh URL.
 - Snapshot ingestion uses bounded page/offset cursors. Pause is checked before
   another source batch is fetched; resume continues at the exact stored cursor.
+  A local timeout or HTTP 504 on a mirror step does not tell us whether the batch
+  committed. Read the exact run and source view, wait for any live lease on the
+  unchanged cursor, and continue from the stored cursor with bounded retries.
   Reconciliation tombstones disappeared rows and reactivates later
   observations without deleting or changing native skills.
 - The authenticated `view=trending` feed is an ordering overlay on these same
@@ -200,9 +203,10 @@ Automation must identify its runtime explicitly. The scheduled live canary runs
 the generic sync path against an in-memory database with `CLAWHUB_ENV=test` and
 the GitHub Skill Sync rollout in `test` mode. Production deploys stamp
 `CLAWHUB_ENV=production` before deploying Convex. Ordinary production deploys
-still require both external-skill rollout modes to remain `off`; the explicit
-backend-only maintenance path temporarily pauses active modes and restores and
-verifies their exact prior values before production smoke.
+require GitHub Skill Sync to be unset or `off`. They preserve skills.sh and wait
+for any running skills.sh sync. The explicit backend-only maintenance path
+temporarily pauses active modes and restores and verifies their exact prior
+values before production smoke.
 
 When enabled, repository enrollment requires:
 

@@ -3,6 +3,12 @@
   grid-template-columns: minmax(0, 1fr);
   overflow-wrap: anywhere;
   width: min(720px, calc(100vw - 32px));
-  max-height: 84dvh;
+  --preview-height: 84dvh;
+  max-height: var(--preview-height);
   overflow-y: auto;
+}
+
+.catalog-preview-dialog[data-full-height] {
+  height: var(--preview-height);
+  grid-template-rows: auto 1fr;
 }

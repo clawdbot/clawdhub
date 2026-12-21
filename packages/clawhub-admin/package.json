@@ -30,7 +30,7 @@
   },
   "dependencies": {
     "@clack/prompts": "1.9.0",
-    "arktype": "3.0.5",
+    "arktype": "3.0.6",
     "commander": "15.1.0",
     "fflate": "0.8.3",
     "ignore": "7.0.17",
@@ -42,7 +42,7 @@
     "undici": "7.30.5"
   },
   "devDependencies": {
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@typescript/native": "npm:typescript@7.0.2",
     "typescript": "6.0.3"
   },

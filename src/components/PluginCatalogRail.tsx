@@ -31,7 +31,6 @@ function repositoryLink(raw: string | undefined) {
     github && owner && repo
       ? `${owner}/${repo.replace(/\.git$/u, "")}`
       : url.hostname + url.pathname.replace(/\/$/u, "");
-  const cut = label.lastIndexOf("/") + 1;
   return (
     <a
       className="plugin-catalog-repo"
@@ -42,10 +41,7 @@ function repositoryLink(raw: string | undefined) {
       title={label}
     >
       {github && <GitHubIcon size={15} />}
-      <span className="plugin-catalog-repo__path">
-        <span>{label.slice(0, cut)}</span>
-        <span>{label.slice(cut)}</span>
-      </span>
+      <span className="plugin-catalog-repo__path">{label}</span>
       <ArrowUpRight size={12} aria-hidden="true" />
     </a>
   );
@@ -113,7 +109,9 @@ export function PluginCatalogRail({
       ) : null}
       <WorkflowPublicationFact version={release?.version} publication={release?.publication} />
       {categories.length ? (
-        <CatalogDetailFact label="Categories">
+        // Full row like Topics: half of the 248px sidebar is narrower than labels such as
+        // "Documents & files", which used to wrap inside their fixed-height chip.
+        <CatalogDetailFact label="Categories" wide>
           <span className="plugin-catalog-chips" aria-label="Categories">
             {categories.map((category) => (
               <a
@@ -121,7 +119,7 @@ export function PluginCatalogRail({
                 href={buildPluginCategoryBrowseHref(category)}
                 aria-label={`View ${category.label} plugins`}
               >
-                {category.label}
+                <span>{category.label}</span>
               </a>
             ))}
           </span>
@@ -141,7 +139,7 @@ export function PluginCatalogRail({
                 href={buildPluginTopicBrowseHref(topic)}
                 aria-label={`View plugins tagged ${formatCatalogTopicLabel(topic)}`}
               >
-                {formatCatalogTopicLabel(topic)}
+                <span>{formatCatalogTopicLabel(topic)}</span>
               </a>
             ))}
             {onEditTopics ? (

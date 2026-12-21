@@ -974,6 +974,22 @@ See also: [acceptable-usage.md](./acceptable-usage.md) for the marketplace polic
   retains the original hashes, encrypted capture, scanner/judge settings,
   inspection receipts and nonpublishing boundary. This mode grants no publication,
   retry, security bypass or issue-closeout authority.
+  Fixed skill originals `014` (Ego Browser 2.1.0) and `013` (Whetstone 0.1.1)
+  use sealed, anonymous public Git file retrieval in the current consumer.
+  `014` reads only `skills/ego-browser` at
+  `citrolabs/ego-lite@4cf79356509bccdead17863250b442f60a881c25`; `013` reads only
+  `skills/whetstone` at
+  `Ricardodpalmeida/whetstone@1b9c81059a3b36946a031b131341cc556bf25ca9`.
+  The existing registry manifest selects every path and exact size/SHA-256.
+  This transport is selected before any request and is not a fallback after an
+  API denial. Callers cannot supply a URL, repository, revision or subtree.
+  Requests carry no credentials, reject redirects and share a bounded deadline;
+  any missing or changed file fails before scanner entry. A generated transfer
+  ZIP passes through the unchanged fixed-skill materializer. Original archive
+  container identity remains unproved. The envelope and custody receipt record
+  retrieval provenance separately from the unchanged scanner-source and original
+  ClawHub publication identity. This does not alter the pinned recovery consumer;
+  a new current consumer still needs normal source/runtime qualification.
   New fixed-original registry admissions do not extend the older pinned consumer's
   closed selector set. Until a new merged consumer is qualified, those selectors
   may use only `consumer: workflow`. Keep active recovery workflows and their

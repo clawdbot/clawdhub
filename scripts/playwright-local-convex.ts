@@ -14,7 +14,7 @@ process.on("disconnect", () => {
   setTimeout(() => process.kill(-process.pid, "SIGKILL"), 5_000);
 });
 
-const bootstrap = spawn("bunx", process.argv.slice(2), { stdio: "inherit" });
+const bootstrap = spawn("node", process.argv.slice(2), { stdio: "inherit" });
 function report(result: LocalConvexBootstrapResult) {
   if (process.connected) send(result);
 }

@@ -74,6 +74,7 @@ import {
   getPublicSkillVersionDownloadBlock,
   getSkillFileModerationInfoFromSkill,
 } from "../lib/skillFileAccess";
+import { buildSkillMetadata, type PublicSkillVersionParsed } from "../lib/skillHttpMetadata";
 import type { PublicSkillVersionSelection } from "../lib/skills/publicVersions";
 import {
   buildDeterministicZip,
@@ -92,7 +93,7 @@ import {
   versionDeleteRouteGuidance,
   chunkedParallel,
   MAX_RAW_FILE_BYTES,
-  type AmbiguousSkillSlugChoice,
+  buildAmbiguousSkillChoices,
   ambiguousSkillSlugResponse,
   deleteStoredMultipartFiles,
   formatAuthzMessage,
@@ -117,7 +118,6 @@ import {
   toOptionalNumber,
   transientConvexErrorResponse,
 } from "./shared";
-import { buildSkillSetup, type PublicSkillVersionParsed } from "./skillDiscoveryV1";
 import {
   parseSkillsShCatalogReference,
   resolveSkillsShInstall,
@@ -1374,30 +1374,6 @@ function skillOwnerHandleExample(slug: string, suffix = "") {
   return `/api/v1/skills/${encodedSlug}${suffix}?ownerHandle=<owner>`;
 }
 
-function ambiguousSkillChoicesForRequest(
-  request: Request,
-  matches: Array<{ slug: string; ownerHandle?: string | null }> | undefined,
-): AmbiguousSkillSlugChoice[] {
-  const origin = publicApiOrigin(request);
-  return (matches ?? []).flatMap((match) => {
-    const ownerHandle = match.ownerHandle?.trim().replace(/^@+/, "");
-    if (!ownerHandle) return [];
-    const slug = match.slug.trim().toLowerCase();
-    if (!slug) return [];
-    return [
-      {
-        ownerHandle,
-        slug,
-        ref: `@${ownerHandle}/${slug}`,
-        url: new URL(
-          `/${encodeURIComponent(ownerHandle)}/skills/${encodeURIComponent(slug)}`,
-          origin,
-        ).toString(),
-      },
-    ];
-  });
-}
-
 function skillNotFoundOrAmbiguousResponse(
   request: Request,
   result:
@@ -1416,7 +1392,7 @@ function skillNotFoundOrAmbiguousResponse(
         slug,
         examplePath,
         headers,
-        ambiguousSkillChoicesForRequest(request, result.ambiguousMatches),
+        buildAmbiguousSkillChoices(publicApiOrigin(request), result.ambiguousMatches),
       )
     : text("Skill not found", 404, headers);
 }
@@ -1655,7 +1631,7 @@ export async function skillsGetRouterV1Handler(ctx: ActionCtx, request: Request)
     const description = descriptionAccessBlock
       ? null
       : await readSkillDescriptionMarkdown(ctx, result.skill._id, latestVersionId);
-    const setup = buildSkillSetup(result.latestVersion?.parsed);
+    const metadata = buildSkillMetadata(result.latestVersion?.parsed);
 
     return json(
       {
@@ -1679,13 +1655,7 @@ export async function skillsGetRouterV1Handler(ctx: ActionCtx, request: Request)
               license: result.latestVersion.parsed?.license ?? null,
             }
           : null,
-        metadata: result.latestVersion?.parsed?.clawdis
-          ? {
-              setup,
-              os: result.latestVersion.parsed.clawdis.os ?? null,
-              systems: result.latestVersion.parsed.clawdis.nix?.systems ?? null,
-            }
-          : null,
+        metadata,
         owner: result.owner
           ? {
               handle: result.owner.handle ?? null,

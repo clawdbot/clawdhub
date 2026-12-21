@@ -137,6 +137,11 @@ did not change. Pass `skill_path` to bound that to one skill. See the
 
 ## Plugins
 
+The manifest ID is the short install name for official plugins. For example,
+`@composio/slack` uses `composio-slack`, not `slack`. Another official plugin
+cannot claim the same ID. Choose a distinct ID before publishing or requesting
+official status. Community plugins install by publisher-qualified name.
+
 Plugins use npm-style package names. Scoped package names include the owner in
 the first part of the name:
 

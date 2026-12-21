@@ -5,8 +5,40 @@ import { contentDispositionAttachment } from "./contentDisposition";
 import { buildDownloadMetricArgs, getDownloadIdentity } from "./downloadIdentity";
 import { areDownloadMetricsPaused } from "./downloadMetricsSwitch";
 import { corsHeaders, mergeHeaders, text } from "./httpHeaders";
+import { parseInstallSource } from "./installSource";
 import type { PublicPackageDocLike, ReleaseLike } from "./packageReadProjection";
 import { getPackageDownloadSecurityBlock } from "./packageSecurity";
+
+/** Best-effort attribution for a served package download; never affects the response. */
+export async function recordInstallSourceMetric(
+  ctx: Pick<ActionCtx, "runMutation">,
+  request: Request,
+  pkg: Pick<PublicPackageDocLike, "_id" | "name" | "family">,
+  viewerUserId: Id<"users"> | null,
+) {
+  const source = parseInstallSource(request, pkg.family);
+  if (!source || areDownloadMetricsPaused()) return;
+  try {
+    const identity = getDownloadIdentity(request, viewerUserId ? String(viewerUserId) : null);
+    if (!identity) return;
+    const { identityKind, identityHash, dayStart, occurredAt } = await buildDownloadMetricArgs({
+      target: { kind: "package", id: pkg._id },
+      identity,
+      now: Date.now(),
+    });
+    await ctx.runMutation(internal.downloadMetrics.recordInstallSourceMetricInternal, {
+      source,
+      packageId: pkg._id,
+      packageName: pkg.name,
+      identityKind,
+      identityHash,
+      dayStart,
+      occurredAt,
+    });
+  } catch {
+    // Kept apart from the download counters so a failure here cannot drop their writes.
+  }
+}
 
 export async function streamClawPackRelease(
   ctx: ActionCtx,
@@ -54,6 +86,7 @@ export async function streamClawPackRelease(
   } catch {
     // Best-effort metric path; never fail package downloads.
   }
+  if (statKind === "download") await recordInstallSourceMetric(ctx, request, pkg, viewerUserId);
   const headers: Record<string, string> = {
     "Content-Type": "application/octet-stream",
     "Content-Disposition": contentDispositionAttachment(

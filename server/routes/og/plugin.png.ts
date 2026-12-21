@@ -1,5 +1,5 @@
 import { defineEventHandler, getQuery, getRequestHost, setHeader } from "h3";
-import { fetchImageDataUrl } from "../../og/fetchImageDataUrl";
+import { fetchImageDataUrl, fetchPublisherProfileImageDataUrl } from "../../og/fetchImageDataUrl";
 import { fetchPluginOgMeta } from "../../og/fetchPluginOgMeta";
 import { resolveOgDownloadsDisplay } from "../../og/formatOgStats";
 import {
@@ -20,20 +20,22 @@ type OgQuery = {
   description?: string;
   downloads?: string;
   installs?: string;
-  audit?: string;
   avatar?: string;
   v?: string;
 };
 
-function getAuditLabel(status: string | null | undefined) {
-  const normalized = status?.trim().toLowerCase();
-  if (normalized === "malicious") return "Audit BLOCK";
-  if (normalized === "suspicious") return "Audit REVIEW";
-  if (normalized === "clean" || normalized === "benign" || normalized === "pass") {
-    return "Audit PASS";
+function auditLabel(status: string | null | undefined) {
+  switch (status) {
+    case "clean":
+    case "suspicious":
+    case "malicious":
+    case "pending":
+      return status.toUpperCase();
+    case "not-run":
+      return "NOT RUN";
+    default:
+      return null;
   }
-  if (normalized === "pending" || normalized === "not-run") return "Audit PENDING";
-  return "Audit UNKNOWN";
 }
 
 export default defineEventHandler(async (event) => {
@@ -47,26 +49,33 @@ export default defineEventHandler(async (event) => {
   const ownerFromQuery = cleanString(query.owner);
   const titleFromQuery = cleanString(query.title);
   const descriptionFromQuery = cleanString(query.description);
-  const auditFromQuery = cleanString(query.audit);
   const avatarFromQuery = cleanString(query.avatar);
   const needFetch = !ownerFromQuery || !titleFromQuery || !descriptionFromQuery;
   const meta = needFetch ? await fetchPluginOgMeta(name, getApiBase(getRequestHost(event))) : null;
   const packageName = meta?.name || name;
   const owner = ownerFromQuery || meta?.owner || "";
-  const ownerLabel = owner ? `@${owner}` : "clawhub";
+  const ownerLabel = owner ? `@${owner}` : "ClawHub";
   const title = titleFromQuery || meta?.displayName || packageName;
   const description =
     descriptionFromQuery || meta?.summary || "OpenClaw plugin published on ClawHub.";
 
-  const cacheKey = meta?.latestVersion
-    ? "public, max-age=31536000, immutable"
-    : "public, max-age=3600";
   const [markDataUrl, watermarkDataUrl, fontBuffers] = await Promise.all([
     getMarkDataUrl(),
     getWatermarkDataUrl(),
     ensureResvgWasm().then(() => getFontBuffers()),
   ]);
-  const avatarDataUrl = await fetchImageDataUrl(avatarFromQuery || meta?.ownerImage);
+  // The card shows the plugin's own icon; the publisher avatar is only a fallback.
+  const pluginIconDataUrl = avatarFromQuery
+    ? null
+    : await fetchPublisherProfileImageDataUrl(meta?.icon);
+  const avatarDataUrl =
+    pluginIconDataUrl ?? (await fetchImageDataUrl(avatarFromQuery || meta?.ownerImage));
+
+  // Never attach a registry result to caller-supplied plugin identity or copy.
+  const customCard = ownerFromQuery || titleFromQuery || descriptionFromQuery || avatarFromQuery;
+  const audit = customCard ? null : auditLabel(meta?.scanStatus);
+  const stats = [buildOgDownloadsStat(resolveOgDownloadsDisplay(query, meta?.stats.downloads))];
+  if (audit) stats.push({ label: "Audit", value: audit });
 
   const svg = buildPluginOgSvg({
     markDataUrl,
@@ -81,17 +90,11 @@ export default defineEventHandler(async (event) => {
       action: "install",
       target: `clawhub:${packageName}`,
     },
-    stats: [
-      buildOgDownloadsStat(resolveOgDownloadsDisplay(query, meta?.stats.downloads)),
-      {
-        value: (auditFromQuery || getAuditLabel(meta?.verification?.scanStatus)).replace(
-          /^Audit\s+/i,
-          "",
-        ),
-        label: "Audit",
-      },
-    ],
+    stats,
   });
 
-  return pngResponse(svg, fontBuffers, cacheKey, { mode: "width", value: 1200 });
+  // Scans and icons can change without a release. Retry incomplete renders on the next fetch.
+  const cacheControl =
+    audit && (!meta?.icon || pluginIconDataUrl) ? "public, max-age=300" : "no-store";
+  return pngResponse(svg, fontBuffers, cacheControl, { mode: "width", value: 1200 });
 });

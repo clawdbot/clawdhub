@@ -144,6 +144,7 @@ import type * as lib_httpUtils from "../lib/httpUtils.js";
 import type * as lib_indexCursor from "../lib/indexCursor.js";
 import type * as lib_initialPluginFamilyRead from "../lib/initialPluginFamilyRead.js";
 import type * as lib_installResolver from "../lib/installResolver.js";
+import type * as lib_installSource from "../lib/installSource.js";
 import type * as lib_lazyHttpAction from "../lib/lazyHttpAction.js";
 import type * as lib_leaderboardEntry from "../lib/leaderboardEntry.js";
 import type * as lib_leaderboards from "../lib/leaderboards.js";
@@ -153,6 +154,7 @@ import type * as lib_moderation from "../lib/moderation.js";
 import type * as lib_moderationEngine from "../lib/moderationEngine.js";
 import type * as lib_moderationReasonCodes from "../lib/moderationReasonCodes.js";
 import type * as lib_observabilityEvents from "../lib/observabilityEvents.js";
+import type * as lib_officialPluginId from "../lib/officialPluginId.js";
 import type * as lib_officialPublishers from "../lib/officialPublishers.js";
 import type * as lib_openClawPublishAuthorization from "../lib/openClawPublishAuthorization.js";
 import type * as lib_openaiResponse from "../lib/openaiResponse.js";
@@ -192,6 +194,7 @@ import type * as lib_pluginCategoryClassification from "../lib/pluginCategoryCla
 import type * as lib_pluginCategoryClassificationContract from "../lib/pluginCategoryClassificationContract.js";
 import type * as lib_pluginCategoryReview from "../lib/pluginCategoryReview.js";
 import type * as lib_pluginConnections from "../lib/pluginConnections.js";
+import type * as lib_pluginConsolidation from "../lib/pluginConsolidation.js";
 import type * as lib_pluginDiscovery from "../lib/pluginDiscovery.js";
 import type * as lib_pluginDiscoveryQueries from "../lib/pluginDiscoveryQueries.js";
 import type * as lib_pluginInspectorReleaseScan from "../lib/pluginInspectorReleaseScan.js";
@@ -217,6 +220,7 @@ import type * as lib_publisherAbuseOwnerSynchronyContract from "../lib/publisher
 import type * as lib_publisherAbuseScoreContract from "../lib/publisherAbuseScoreContract.js";
 import type * as lib_publisherAbuseScoring from "../lib/publisherAbuseScoring.js";
 import type * as lib_publisherCatalogDisplay from "../lib/publisherCatalogDisplay.js";
+import type * as lib_publisherPluginRoutes from "../lib/publisherPluginRoutes.js";
 import type * as lib_publisherStats from "../lib/publisherStats.js";
 import type * as lib_publishers from "../lib/publishers.js";
 import type * as lib_rankingMetricsImportLock from "../lib/rankingMetricsImportLock.js";
@@ -258,6 +262,7 @@ import type * as lib_skillEvaluationResult from "../lib/skillEvaluationResult.js
 import type * as lib_skillFileAccess from "../lib/skillFileAccess.js";
 import type * as lib_skillFileReadAccess from "../lib/skillFileReadAccess.js";
 import type * as lib_skillHourlyStats from "../lib/skillHourlyStats.js";
+import type * as lib_skillHttpMetadata from "../lib/skillHttpMetadata.js";
 import type * as lib_skillHttpVersions from "../lib/skillHttpVersions.js";
 import type * as lib_skillInstallBackfill from "../lib/skillInstallBackfill.js";
 import type * as lib_skillOfficialBrowse from "../lib/skillOfficialBrowse.js";
@@ -552,6 +557,7 @@ declare const fullApi: ApiFromModules<{
   "lib/indexCursor": typeof lib_indexCursor;
   "lib/initialPluginFamilyRead": typeof lib_initialPluginFamilyRead;
   "lib/installResolver": typeof lib_installResolver;
+  "lib/installSource": typeof lib_installSource;
   "lib/lazyHttpAction": typeof lib_lazyHttpAction;
   "lib/leaderboardEntry": typeof lib_leaderboardEntry;
   "lib/leaderboards": typeof lib_leaderboards;
@@ -561,6 +567,7 @@ declare const fullApi: ApiFromModules<{
   "lib/moderationEngine": typeof lib_moderationEngine;
   "lib/moderationReasonCodes": typeof lib_moderationReasonCodes;
   "lib/observabilityEvents": typeof lib_observabilityEvents;
+  "lib/officialPluginId": typeof lib_officialPluginId;
   "lib/officialPublishers": typeof lib_officialPublishers;
   "lib/openClawPublishAuthorization": typeof lib_openClawPublishAuthorization;
   "lib/openaiResponse": typeof lib_openaiResponse;
@@ -600,6 +607,7 @@ declare const fullApi: ApiFromModules<{
   "lib/pluginCategoryClassificationContract": typeof lib_pluginCategoryClassificationContract;
   "lib/pluginCategoryReview": typeof lib_pluginCategoryReview;
   "lib/pluginConnections": typeof lib_pluginConnections;
+  "lib/pluginConsolidation": typeof lib_pluginConsolidation;
   "lib/pluginDiscovery": typeof lib_pluginDiscovery;
   "lib/pluginDiscoveryQueries": typeof lib_pluginDiscoveryQueries;
   "lib/pluginInspectorReleaseScan": typeof lib_pluginInspectorReleaseScan;
@@ -625,6 +633,7 @@ declare const fullApi: ApiFromModules<{
   "lib/publisherAbuseScoreContract": typeof lib_publisherAbuseScoreContract;
   "lib/publisherAbuseScoring": typeof lib_publisherAbuseScoring;
   "lib/publisherCatalogDisplay": typeof lib_publisherCatalogDisplay;
+  "lib/publisherPluginRoutes": typeof lib_publisherPluginRoutes;
   "lib/publisherStats": typeof lib_publisherStats;
   "lib/publishers": typeof lib_publishers;
   "lib/rankingMetricsImportLock": typeof lib_rankingMetricsImportLock;
@@ -666,6 +675,7 @@ declare const fullApi: ApiFromModules<{
   "lib/skillFileAccess": typeof lib_skillFileAccess;
   "lib/skillFileReadAccess": typeof lib_skillFileReadAccess;
   "lib/skillHourlyStats": typeof lib_skillHourlyStats;
+  "lib/skillHttpMetadata": typeof lib_skillHttpMetadata;
   "lib/skillHttpVersions": typeof lib_skillHttpVersions;
   "lib/skillInstallBackfill": typeof lib_skillInstallBackfill;
   "lib/skillOfficialBrowse": typeof lib_skillOfficialBrowse;

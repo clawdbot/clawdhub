@@ -1,4 +1,3 @@
-import { Building2 } from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { getSkillIconCategoryForSkill } from "../lib/categories";
 import { getCategoryIconComponent, UNRESOLVED_SKILL_CATEGORY_ICON } from "../lib/categoryIcons";
@@ -83,7 +82,6 @@ export function MarketplaceIcon({
     [directRasterUrl, supportedImageUrl, publisherUrl].find(
       (url) => url && !failedImageUrls.includes(url),
     ) ?? null;
-  const showingPublisher = visibleImageUrl !== null && visibleImageUrl === publisherUrl;
 
   useEffect(() => {
     // SSR images can fail before React attaches onError. Recover the completed
@@ -126,14 +124,6 @@ export function MarketplaceIcon({
               )
             }
           />
-          {showingPublisher && publisherFallback ? (
-            <span
-              className="marketplace-icon-publisher-mark"
-              title={`Official publisher logo: @${publisherFallback.handle}`}
-            >
-              <Building2 />
-            </span>
-          ) : null}
         </Fragment>
       ) : (
         <Icon className="marketplace-icon-glyph" strokeWidth={1.8} />

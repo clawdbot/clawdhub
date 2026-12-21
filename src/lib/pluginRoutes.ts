@@ -19,6 +19,9 @@ export function displayPluginPackageName(name: string) {
 type PluginRouteOptions = {
   ownerHandle?: string | null;
   version?: string | null;
+  // Only IDs verified by the registry resolver may be used as link targets.
+  routeId?: string | null;
+  officialId?: string | null;
 };
 
 function cleanOwnerHandle(ownerHandle: string | null | undefined) {
@@ -31,7 +34,12 @@ function routeSegment(value: string) {
 
 export function buildPluginDetailHref(name: string, options: PluginRouteOptions = {}) {
   const scoped = parseScopedPackageName(name);
-  const ownerHandle = cleanOwnerHandle(scoped?.scope) ?? cleanOwnerHandle(options.ownerHandle);
+  if (options.officialId) return `/plugins/${routeSegment(options.officialId)}`;
+  const publisher = cleanOwnerHandle(options.ownerHandle);
+  if (publisher && options.routeId) {
+    return `/${routeSegment(publisher)}/plugins/${routeSegment(options.routeId)}`;
+  }
+  const ownerHandle = cleanOwnerHandle(scoped?.scope) ?? publisher;
 
   if (ownerHandle) {
     return `/${routeSegment(ownerHandle)}/plugins/${routeSegment(scoped?.name ?? name)}`;
@@ -45,7 +53,8 @@ export function buildPluginDetailHref(name: string, options: PluginRouteOptions 
 }
 
 export function buildPluginSecurityAuditHref(name: string, options: PluginRouteOptions = {}) {
-  const href = `${buildPluginDetailHref(name, options)}/security-audit`;
+  // Historical audits always identify a distribution, not its current public shortcut.
+  const href = `${buildPluginDetailHref(name, { ownerHandle: options.ownerHandle })}/security-audit`;
   if (!options.version) return href;
   const search = new URLSearchParams({ version: options.version });
   return `${href}?${search.toString()}`;

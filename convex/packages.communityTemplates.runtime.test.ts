@@ -152,6 +152,64 @@ async function fixture(extra: Variant[] = []) {
 }
 
 describe("community Template discovery", () => {
+  it("resolves shortcuts only for exact, currently feed-eligible OpenClaw Templates", async () => {
+    const { t } = await fixture([
+      { name: "unscoped", official: true },
+      { name: "@maker/community-only" },
+      { name: "@openclaw/plugin", official: true, family: "code-plugin" },
+      { name: "@openclaw/impersonator", official: true, officialOrg: false },
+      { name: "@openclaw/private", official: true, channel: "private" },
+      { name: "@openclaw/deleted", official: true, softDeletedAt: 1 },
+      { name: "@openclaw/staged", official: true, published: false },
+      { name: "@openclaw/blocked", official: true, scanStatus: "malicious" },
+    ]);
+    const resolve = (slug: string) =>
+      t.query(api.catalogFeed.resolveOfficialTemplateShortcut, { slug });
+    expect(await resolve("research-claw")).toEqual({ name: expectedNames[1], version: "1.0.0" });
+    for (const slug of [
+      "community-only",
+      "unscoped",
+      "research-spoof",
+      "plugin",
+      "private",
+      "deleted",
+      "impersonator",
+      "staged",
+      "blocked",
+      "@openclaw/research-claw",
+      "RESEARCH-CLAW",
+    ]) {
+      expect(await resolve(slug), slug).toBeNull();
+    }
+    const designation = await t.run((ctx) => ctx.db.query("officialPublishers").unique());
+    // A stale user-side pointer must not substitute the OpenClaw org for an inactive package owner.
+    await t.run(async (ctx) => {
+      const impersonator = await ctx.db
+        .query("packages")
+        .withIndex("by_name", (q) => q.eq("normalizedName", "@openclaw/impersonator"))
+        .unique();
+      await ctx.db.patch(impersonator!.ownerUserId, {
+        personalPublisherId: designation!.publisherId,
+      });
+      await ctx.db.patch(impersonator!.ownerPublisherId!, { deactivatedAt: 10 });
+    });
+    expect(await resolve("impersonator")).toBeNull();
+    await t.run((ctx) => ctx.db.patch(designation!.publisherId, { deactivatedAt: 10 }));
+    expect(await resolve("research-claw")).toBeNull();
+    await t.run(async (ctx) => {
+      await ctx.db.patch(designation!.publisherId, { deactivatedAt: undefined });
+      await ctx.db.delete(designation!._id);
+    });
+    expect(await resolve("research-claw")).toBeNull();
+  });
+
+  it("does not pick one of two packages stored at the same official Template name", async () => {
+    const { t } = await fixture([{ name: expectedNames[1], official: true }]);
+    expect(
+      await t.query(api.catalogFeed.resolveOfficialTemplateShortcut, { slug: "research-claw" }),
+    ).toBeNull();
+  });
+
   it("returns the same public featured and category selection in one overview", async () => {
     const { t, personalPublisherId } = await fixture();
     const overview = await t.query(internal.templateOverview.get, { limit: 8 });

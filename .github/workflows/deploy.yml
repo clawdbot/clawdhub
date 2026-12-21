@@ -18,13 +18,13 @@ on:
         default: false
         type: boolean
       active_rollout_deploy_confirm:
-        description: "For backend-only deploys with active external-skill rollouts, enter: pause-and-restore-active-rollouts"
+        description: "Backend maintenance only (required for active GitHub Skill Sync): pause-and-restore-active-rollouts"
         required: false
         default: ""
         type: string
 
-# Keep the production lifecycle group aligned with skills-sh-sync.yml so rollout
-# pauses cannot interrupt a catalog sync or its rollback.
+# Wait for the entire skills-sh-sync.yml job, including rollback and proof upload.
+# An enabled skills.sh rollout is not evidence of a running sync.
 concurrency:
   group: deploy-production
   queue: max
@@ -141,49 +141,50 @@ jobs:
         run: |
           set -euo pipefail
           names="$(bunx convex env list --names-only --prod)"
-          pause_required=false
-
           for name in \
             CLAWHUB_SKILLS_SH_ROLLOUT_MODE \
             CLAWHUB_GITHUB_SKILL_SYNC_ROLLOUT_MODE
           do
-            value=""
+            value=off
             if grep -Fxq "$name" <<< "$names"; then
               value="$(bunx convex env get "$name" --prod)"
             fi
             case "$value" in
-              ""|off)
-                expected_mode=off
-                restore_mode=""
-                ;;
-              test|production)
-                expected_mode="$value"
-                restore_mode="$value"
-                pause_required=true
-                ;;
+              off|test|production) ;;
               *)
-                echo "::error::$name has unsupported rollout mode '$value'"
+                echo "::error::$name has unsupported rollout mode"
                 exit 1
                 ;;
             esac
-
             case "$name" in
-              CLAWHUB_SKILLS_SH_ROLLOUT_MODE)
-                echo "skills_sh_expected_mode=$expected_mode" >> "$GITHUB_OUTPUT"
-                echo "skills_sh_restore_mode=$restore_mode" >> "$GITHUB_OUTPUT"
-                ;;
-              CLAWHUB_GITHUB_SKILL_SYNC_ROLLOUT_MODE)
-                echo "github_skill_sync_expected_mode=$expected_mode" >> "$GITHUB_OUTPUT"
-                echo "github_skill_sync_restore_mode=$restore_mode" >> "$GITHUB_OUTPUT"
-                ;;
+              CLAWHUB_SKILLS_SH_ROLLOUT_MODE) skills_mode="$value" ;;
+              CLAWHUB_GITHUB_SKILL_SYNC_ROLLOUT_MODE) github_mode="$value" ;;
             esac
           done
 
-          echo "pause_required=$pause_required" >> "$GITHUB_OUTPUT"
-          if [[ "$pause_required" == "true" && "$ACTIVE_ROLLOUT_DEPLOY_CONFIRM" != "pause-and-restore-active-rollouts" ]]; then
-            echo "::error::Active external-skill rollouts require a backend deploy with active_rollout_deploy_confirm=pause-and-restore-active-rollouts."
+          skills_restore=""
+          github_restore=""
+          if [[ "$ACTIVE_ROLLOUT_DEPLOY_CONFIRM" == "pause-and-restore-active-rollouts" ]]; then
+            if [[ "$skills_mode" != off ]]; then skills_restore="$skills_mode"; fi
+            if [[ "$github_mode" != off ]]; then github_restore="$github_mode"; fi
+          elif [[ "$github_mode" != off ]]; then
+            echo "::error::Active GitHub Skill Sync requires a backend deploy with active_rollout_deploy_confirm=pause-and-restore-active-rollouts."
             exit 1
           fi
+
+          bash scripts/verify-release-rollouts.sh capture "$skills_mode" "$github_mode"
+          # Never arm always() restoration on a rejected or failed inspection.
+          {
+            echo "skills_sh_expected_mode=$skills_mode"
+            echo "github_skill_sync_expected_mode=$github_mode"
+            echo "skills_sh_restore_mode=$skills_restore"
+            echo "github_skill_sync_restore_mode=$github_restore"
+            if [[ -n "$skills_restore$github_restore" ]]; then
+              echo "pause_required=true"
+            else
+              echo "pause_required=false"
+            fi
+          } >> "$GITHUB_OUTPUT"
 
       - name: Pause external skill rollouts
         if: steps.rollout.outputs.pause_required == 'true'
@@ -264,23 +265,20 @@ jobs:
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
         run: bun run verify:convex-contract -- --prod
 
-      - name: Verify dark rollout capabilities
+      - name: Verify deployed rollout capabilities
         if: needs.validate-deploy-request.outputs.deploy_backend == 'true'
         env:
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+          PAUSE_REQUIRED: ${{ steps.rollout.outputs.pause_required }}
+          SKILLS_SH_EXPECTED_MODE: ${{ steps.rollout.outputs.skills_sh_expected_mode }}
+          GITHUB_SKILL_SYNC_EXPECTED_MODE: ${{ steps.rollout.outputs.github_skill_sync_expected_mode }}
         run: |
           set -euo pipefail
-          capabilities="$(bunx convex run rolloutCapabilities:getPublicCapabilities --prod)"
-          jq -e '
-            .environment == "production" and
-            .skillsSh.mode == "off" and
-            .skillsSh.runtimeEnabled == false and
-            .skillsSh.publicCatalogEnabled == false and
-            .skillsSh.scanPlanningEnabled == false and
-            .skillsSh.scanAdmissionEnabled == false and
-            .githubSkillSync.mode == "off" and
-            .githubSkillSync.selfServiceEnabled == false
-          ' <<< "$capabilities"
+          if [[ "$PAUSE_REQUIRED" == true ]]; then
+            bash scripts/verify-release-rollouts.sh paused off off
+          else
+            bash scripts/verify-release-rollouts.sh verify "$SKILLS_SH_EXPECTED_MODE" "$GITHUB_SKILL_SYNC_EXPECTED_MODE"
+          fi
 
       - name: Restore external skill rollouts
         if: always() && steps.rollout.outputs.pause_required == 'true'
@@ -311,17 +309,7 @@ jobs:
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
           GITHUB_SKILL_SYNC_EXPECTED_MODE: ${{ steps.rollout.outputs.github_skill_sync_expected_mode }}
           SKILLS_SH_EXPECTED_MODE: ${{ steps.rollout.outputs.skills_sh_expected_mode }}
-        run: |
-          set -euo pipefail
-          capabilities="$(bunx convex run rolloutCapabilities:getPublicCapabilities --prod)"
-          jq -e \
-            --arg skills_sh_mode "$SKILLS_SH_EXPECTED_MODE" \
-            --arg github_skill_sync_mode "$GITHUB_SKILL_SYNC_EXPECTED_MODE" \
-            '
-              .environment == "production" and
-              .skillsSh.mode == $skills_sh_mode and
-              .githubSkillSync.mode == $github_skill_sync_mode
-            ' <<< "$capabilities"
+        run: bash scripts/verify-release-rollouts.sh verify "$SKILLS_SH_EXPECTED_MODE" "$GITHUB_SKILL_SYNC_EXPECTED_MODE"
 
       - name: Wait for Vercel production deployment
         id: vercel

@@ -83,7 +83,8 @@ export function getPackagePublisherContribution(pkg: Doc<"packages">): Publisher
   }
   return {
     publishedSkills: 0,
-    publishedPackages: 1,
+    // The canonical listing represents its aliases; each row still owns its usage.
+    publishedPackages: pkg.consolidatedInto ? 0 : 1,
     totalInstalls: pkg.stats.installs,
     totalDownloads: pkg.stats.downloads,
     totalStars: pkg.stats.stars,
@@ -299,7 +300,14 @@ export async function adjustPublisherStatsForPackageChange(
     nextPackage ? getPackagePublisherContribution(nextPackage) : null,
   );
 
-  if (previousPublisherId && previousPublisherId === nextPublisherId && previousCount < nextCount) {
+  // Restoring an alias reverses a known count delta; unlike a legacy staged
+  // parent, it cannot already be counted as a listing.
+  if (
+    previousPublisherId &&
+    previousPublisherId === nextPublisherId &&
+    !previousPackage?.consolidatedInto &&
+    previousCount < nextCount
+  ) {
     await recomputeAndPatchPublisherStats(ctx, previousPublisherId);
     return;
   }

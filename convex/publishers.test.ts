@@ -227,6 +227,7 @@ const getDeletionInventoryHandler = getTestHandler<
   { publisherId?: string },
   Array<{
     handle: string;
+    stats: { skills: number; packages: number };
     publishedItems: Array<{ displayName: string }>;
   }>
 >(getDeletionInventory);
@@ -550,7 +551,7 @@ function captureIndexRange(buildQuery: (q: unknown) => unknown) {
 
 type RowPredicate = (row: Record<string, unknown>) => boolean;
 
-/** Evaluates the `q.eq` / `q.neq` field comparisons a Convex `.filter()` callback builds. */
+/** Evaluates the field comparisons a Convex `.filter()` callback builds. */
 function buildRowPredicate(buildFilter: (q: unknown) => unknown): RowPredicate {
   const isFieldRef = (operand: unknown): operand is { fieldName: string } =>
     typeof operand === "object" && operand !== null && "fieldName" in operand;
@@ -558,6 +559,10 @@ function buildRowPredicate(buildFilter: (q: unknown) => unknown): RowPredicate {
     isFieldRef(operand) ? row[operand.fieldName] : operand;
   return buildFilter({
     field: (fieldName: string) => ({ fieldName }),
+    and:
+      (...predicates: RowPredicate[]) =>
+      (row: Record<string, unknown>) =>
+        predicates.every((predicate) => predicate(row)),
     eq: (left: unknown, right: unknown) => (row: Record<string, unknown>) =>
       read(left, row) === read(right, row),
     neq: (left: unknown, right: unknown) => (row: Record<string, unknown>) =>
@@ -2083,7 +2088,7 @@ describe("publishers membership controls", () => {
         totalStars: 1,
       }),
       makePersonalPublisher("bob", {
-        displayName: "Bob Tools",
+        displayName: "Bob Labs",
         publishedSkills: 1,
         totalInstalls: 2,
         totalDownloads: 8,
@@ -2097,6 +2102,7 @@ describe("publishers membership controls", () => {
         totalStars: 2,
       }),
     ];
+    const officialRows = [{ publisherId: "publishers:bob" }, { publisherId: "publishers:alice" }];
     const ctx = {
       db: {
         get: vi.fn(async (id: string) => {
@@ -2163,8 +2169,15 @@ describe("publishers membership controls", () => {
             ) {
               return indexedRows([]);
             }
+            if (table === "officialPublishers" && indexName === "by_created") {
+              return { take: vi.fn(async () => officialRows) };
+            }
             if (table === "officialPublishers" && indexName === "by_publisher") {
-              return { unique: vi.fn(async () => null) };
+              return {
+                unique: vi.fn(async () =>
+                  officialRows.find((row) => row.publisherId === fields.publisherId),
+                ),
+              };
             }
             throw new Error(`unexpected ${table} index ${indexName}`);
           }),
@@ -2181,6 +2194,22 @@ describe("publishers membership controls", () => {
     expect(result.counts).toEqual({ all: 1, individuals: 1, organizations: 0 });
     expect(result.globalCounts).toEqual({ all: 3, individuals: 2, organizations: 1 });
     expect(result.page.map((item) => item.handle)).toEqual(["alice"]);
+
+    // All three names contain “a”. The most downloaded publisher is not official.
+    const first = await listPublicPageHandler(ctx as never, {
+      query: "a",
+      paginationOpts: { cursor: null, numItems: 2 },
+    });
+    expect(first.page.map((item) => item.handle)).toEqual(["alice", "bob"]);
+    const second = await listPublicPageHandler(ctx as never, {
+      query: "a",
+      paginationOpts: { cursor: first.continueCursor, numItems: 2 },
+    });
+    expect(second.page.map((item) => item.handle)).toEqual(["openclaw"]);
+    const browse = await listPublicPageHandler(ctx as never, {
+      paginationOpts: { cursor: null, numItems: 3 },
+    });
+    expect(browse.page.map((item) => item.handle)).toEqual(["openclaw", "alice", "bob"]);
   });
 
   it("finds publishers outside the popular install window via handle prefix search", async () => {
@@ -2576,7 +2605,7 @@ describe("publishers membership controls", () => {
     expect(creators.globalCounts).toEqual({ all: 2, individuals: 1, organizations: 1 });
   });
 
-  it("orders and renders public publisher card previews by downloads", async () => {
+  it("orders public publisher card previews by downloads without listing consolidated aliases", async () => {
     const publisherRows = [
       makeOrgPublisher("openclaw", {
         displayName: "OpenClaw",
@@ -2601,6 +2630,15 @@ describe("publishers membership controls", () => {
       },
     ];
     const packageRows = [
+      {
+        _id: "packages:old-plugin",
+        ownerPublisherId: "publishers:openclaw",
+        family: "bundle-plugin",
+        consolidatedInto: "packages:popular-plugin",
+        displayName: "Old Plugin",
+        stats: { downloads: 200, stars: 1, installs: 6, versions: 1 },
+        updatedAt: 6,
+      },
       {
         _id: "packages:popular-plugin",
         ownerPublisherId: "publishers:openclaw",
@@ -2742,9 +2780,20 @@ describe("publishers membership controls", () => {
     expect(result.page[0]?.publishedItems.map((item) => item.downloads)).toEqual([128, 98, 12]);
   });
 
-  it("omits private packages from public directory previews when counters are missing", async () => {
+  it("omits private packages and consolidated aliases from public directory previews when counters are missing", async () => {
     const publisherRows = [makeOrgPublisherIdentity("openclaw", "OpenClaw")];
     const packageRows = [
+      {
+        _id: "packages:old-name",
+        ownerPublisherId: "publishers:openclaw",
+        family: "bundle-plugin",
+        name: "@openclaw/old-name",
+        consolidatedInto: "packages:public-plugin",
+        displayName: "Old Name",
+        channel: "community",
+        stats: { downloads: 15, stars: 2, installs: 3, versions: 1 },
+        updatedAt: 2,
+      },
       {
         _id: "packages:secret-package",
         ownerPublisherId: "publishers:openclaw",
@@ -2833,9 +2882,9 @@ describe("publishers membership controls", () => {
     const expectedStats = {
       skills: 0,
       packages: 3,
-      installs: 16,
-      downloads: 5120,
-      stars: 3,
+      installs: 19,
+      downloads: 5135,
+      stars: 5,
     };
 
     expect(listed.items[0]?.publishedItems?.map((item) => item.displayName)).toEqual(expectedNames);
@@ -3578,6 +3627,14 @@ describe("publishers membership controls", () => {
     // Download order interleaves the two kinds, as it does for real publishers.
     const packageRows = [
       packageRow({
+        _id: "packages:alias",
+        family: "bundle-plugin",
+        name: "old-pet",
+        consolidatedInto: "packages:code-plugin",
+        displayName: "Old Pet",
+        stats: { downloads: 50, installs: 5, stars: 0, versions: 1 },
+      }),
+      packageRow({
         _id: "packages:scoped-template",
         family: "claw",
         name: "@openclaw/travel-copilot",
@@ -3707,6 +3764,8 @@ describe("publishers membership controls", () => {
       latestReleaseId: "packageReleases:demo",
       stats: { downloads: 8, installs: 5, stars: 1, versions: 1 },
     };
+    const alias = { ...pkg, _id: "packages:legacy", consolidatedInto: pkg._id };
+    const privatePkg = { ...pkg, _id: "packages:private", channel: "private" };
     const ctx = {
       db: {
         query: vi.fn((table: string) => ({
@@ -3724,7 +3783,9 @@ describe("publishers membership controls", () => {
               return indexedRows(fields.ownerPublisherId === publisher._id ? [skill] : []);
             }
             if (table === "packages" && indexName === "by_owner_publisher_active_updated") {
-              return indexedRows(fields.ownerPublisherId === publisher._id ? [pkg] : []);
+              return indexedRows(
+                fields.ownerPublisherId === publisher._id ? [pkg, alias, privatePkg] : [],
+              );
             }
             throw new Error(`unexpected ${table} index ${indexName}`);
           }),
@@ -3737,9 +3798,9 @@ describe("publishers membership controls", () => {
     expect(result?.stats).toEqual({
       skills: 1,
       packages: 1,
-      installs: 12,
-      downloads: 50,
-      stars: 3,
+      installs: 17,
+      downloads: 58,
+      stars: 4,
     });
   });
 
@@ -4154,6 +4215,7 @@ describe("publishers membership controls", () => {
     // Public plugins mirror the manifest icon used on browse cards.
     expect(byName["Example Plugin"]).toMatchObject({
       kind: "plugin",
+      slug: "@openclaw/example-plugin",
       icon: "https://cdn.simpleicons.org/github/111111",
     });
     // Blocked plugin icon URLs also stay out of public publisher profiles.
@@ -6794,6 +6856,10 @@ describe("official publisher administration", () => {
           if (table === "officialPublishers" && indexName === "by_created") {
             return { take: vi.fn(async () => []) };
           }
+          if (table === "packages" && indexName === "by_owner_publisher_active_updated") {
+            expect(fields.ownerPublisherId).toBe(publisher._id);
+            return [];
+          }
           throw new Error(`unexpected ${table} index ${indexName}`);
         },
       ),
@@ -7610,6 +7676,14 @@ describe("publisher bootstrap", () => {
         stats: { downloads: 8, stars: 0, installs: 8, versions: 1 },
       },
       {
+        _id: "packages:plugin-alias",
+        ownerPublisherId: "publishers:alice",
+        family: "bundle-plugin",
+        consolidatedInto: "packages:plugin-1",
+        displayName: "Plugin Alias",
+        stats: { downloads: 5, stars: 0, installs: 1, versions: 1 },
+      },
+      {
         _id: "packages:staged",
         _creationTime: 11,
         ownerPublisherId: "publishers:alice",
@@ -7685,8 +7759,10 @@ describe("publisher bootstrap", () => {
 
     const result = await getDeletionInventoryHandler(ctx as never, {});
 
+    expect(result[0]?.stats).toEqual({ skills: 4, packages: 3 });
     expect(result[0]?.publishedItems.map((item) => item.displayName)).toEqual([
       "Plugin 1",
+      "Plugin Alias",
       "Skill 4",
       "Skill 3",
       "Skill 2",

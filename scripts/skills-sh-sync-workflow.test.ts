@@ -57,5 +57,14 @@ describe("skills.sh production synchronization workflow", () => {
     expect(serializedSteps).toContain("https://clawhub.ai/ops/skills-sh/mirror");
     expect(run).toContain("bun scripts/skills-sh-catalog/sync.ts");
     expect(run).not.toContain("CLAWHUB_SKILLS_SH_SYNC_TOKEN");
+    // Proof is written after the sync CLI finishes cleanup, even on failure.
+    const syncIndex =
+      job.steps?.findIndex((step) => step.run?.includes("bun scripts/skills-sh-catalog/sync.ts")) ??
+      -1;
+    const proofIndex =
+      job.steps?.findIndex((step) => step.name === "Upload skills.sh synchronization proof") ?? -1;
+    expect(syncIndex).toBeGreaterThanOrEqual(0);
+    expect(proofIndex).toBeGreaterThan(syncIndex);
+    expect(job.steps?.[proofIndex]?.uses).toMatch(/^actions\/upload-artifact@/);
   });
 });

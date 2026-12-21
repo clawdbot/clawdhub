@@ -89,6 +89,48 @@ describe("package publish reusable workflow", () => {
     },
   );
 
+  it.each([
+    [
+      " @obsidian/obsidian ",
+      " Obsidian Skills ",
+      "--name @obsidian/obsidian --display-name 'Obsidian Skills'",
+    ],
+    ["@obsidian/obsidian", "", "--name @obsidian/obsidian"],
+    ["", "Obsidian", "--display-name Obsidian"],
+    [" ", " ", ""],
+  ])("resolves identity overrides %j and %j", async (name, displayName, expected) => {
+    const workflow = parseYaml(await readFile(".github/workflows/package-publish.yml", "utf8"));
+    const steps = workflow.jobs.publish.steps as WorkflowStep[];
+    const resolver = steps.find((step) => step.name === "Resolve publish command");
+    if (!resolver?.run || !resolver.env) throw new Error("Missing publish command resolver");
+
+    const root = await mkdtemp(join(tmpdir(), "package-workflow-"));
+    try {
+      const cliDir = join(root, "clawhub-source/packages/clawhub/src");
+      await mkdir(cliDir, { recursive: true });
+      await writeFile(join(cliDir, "cli.ts"), "");
+      const result = spawnSync("bash", ["-e", "-c", resolver.run], {
+        cwd: root,
+        encoding: "utf8",
+        env: {
+          ...Object.fromEntries(Object.keys(resolver.env).map((key) => [key, ""])),
+          PATH: process.env.PATH,
+          RUNNER_TEMP: root,
+          GITHUB_WORKSPACE: root,
+          GITHUB_OUTPUT: join(root, "outputs"),
+          INPUT_SOURCE: ".",
+          INPUT_DRY_RUN: "true",
+          INPUT_NAME: name,
+          INPUT_DISPLAY_NAME: displayName,
+        },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout.trimEnd().split("--dry-run --json")[1]?.trim()).toBe(expected);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("waits for definitive publication by default", async () => {
     const workflow = parseYaml(await readFile(".github/workflows/package-publish.yml", "utf8")) as {
       jobs: {
