@@ -191,18 +191,10 @@ a.plugin-prompt-row:focus-visible {
   color: color-mix(in srgb, var(--detail-text) 30%, transparent);
 }
 .plugin-catalog-page .plugin-catalog-repo__path {
-  display: flex;
-  min-width: 0;
-  white-space: nowrap;
-}
-.plugin-catalog-page .plugin-catalog-repo__path > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.plugin-catalog-page .plugin-catalog-repo__path > span:last-child {
-  flex-shrink: 0;
-  max-width: 100%;
+  white-space: nowrap;
 }
 .plugin-catalog-page .plugin-catalog-repo:hover .plugin-catalog-repo__path {
   text-decoration: underline;

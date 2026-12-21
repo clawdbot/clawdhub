@@ -31,7 +31,6 @@ function repositoryLink(raw: string | undefined) {
     github && owner && repo
       ? `${owner}/${repo.replace(/\.git$/u, "")}`
       : url.hostname + url.pathname.replace(/\/$/u, "");
-  const cut = label.lastIndexOf("/") + 1;
   return (
     <a
       className="plugin-catalog-repo"
@@ -42,10 +41,7 @@ function repositoryLink(raw: string | undefined) {
       title={label}
     >
       {github && <GitHubIcon size={15} />}
-      <span className="plugin-catalog-repo__path">
-        <span>{label.slice(0, cut)}</span>
-        <span>{label.slice(cut)}</span>
-      </span>
+      <span className="plugin-catalog-repo__path">{label}</span>
       <ArrowUpRight size={12} aria-hidden="true" />
     </a>
   );
