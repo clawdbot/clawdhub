@@ -5,6 +5,7 @@
 - Development: update Convex, use its versioned documentation, and keep the local-auth browser test backend running through fixture setup.
 - Development: use a four-vCPU Testbox for Crabbox checks.
 - Dependency security: update the HTML sanitizer used for Markdown diagrams and editor content, and the Windows subprocess helper used by Vercel OIDC tooling.
+- Dependency security: update Mermaid so Markdown diagrams use a patched KaTeX version.
 - Email rendering: use the updated plain-text renderer that omits preview titles from the message body.
 - Scanner runtime: adopt the ClawScan complete-bundle reader while preserving native plugin and Template routes, the immutable scanner image, and existing report admission rules.
 - Fixed-original scanner diagnostics: restore Ego Browser 2.1.0 and Whetstone 0.1.1 inputs from manifest-verified public source snapshots, with explicit retrieval provenance.
