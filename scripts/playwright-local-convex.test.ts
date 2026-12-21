@@ -45,48 +45,78 @@ it("starts the provisioned version with the same loopback deployment and state",
   ]);
 });
 
-it("resumes the backend from the provisioning host's binary cache", () => {
+it.each([
+  ["8014/", "convex-test-8014"],
+  ["8050/", "convex-test-8050"],
+  ["8050", "convex-test"],
+])("resumes from the binary cache for provision port %s", (port, cacheName) => {
   const { executable } = localConvexBackendProcess(config, state, cloud, site, {
-    CONVEX_PROVISION_HOST: "http://127.0.0.1:8014/",
+    CONVEX_PROVISION_HOST: `http://127.0.0.1:${port}`,
   });
-  expect(executable).toContain(join("convex-test-8014", "binaries"));
+  expect(executable).toContain(join(cacheName, "binaries"));
 });
 
-it.skipIf(process.platform === "win32").each(["bootstrap", "backend"] as const)(
-  "stops Convex during %s when its runner disconnects",
-  async (phase) => {
-    const directory = await mkdtemp(join(tmpdir(), "clawhub-convex-owner-"));
-    const pidFile = join(directory, "backend.pid");
-    const owner = spawn("bun", ["scripts/playwright-local-convex.ts"], {
-      detached: true,
-      stdio: ["ignore", "ignore", "ignore", "ipc"],
+it.skipIf(process.platform === "win32").each([
+  ["bootstrap", "disconnect"],
+  ["backend", "disconnect"],
+  ["bootstrap", "failure"],
+  ["bootstrap", "signal"],
+] as const)("cleans up Convex during %s on %s", async (phase, stop) => {
+  const directory = await mkdtemp(join(tmpdir(), "clawhub-convex-owner-"));
+  const pidFile = join(directory, "backend.pid");
+  const owner = spawn("bun", ["scripts/playwright-local-convex.ts"], {
+    detached: true,
+    stdio: ["ignore", "ignore", "ignore", "ipc"],
+  });
+  const exited = once(owner, "exit");
+  try {
+    await once(owner, "spawn");
+    const stayAlive =
+      "require('node:fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000)";
+    const failingBootstrap = `
+const spawn = require('node:child_process').spawn;
+spawn(process.execPath, ['-e', ${JSON.stringify(stayAlive)}, process.argv[1]], {stdio: 'ignore'});
+setInterval(() => {
+  if (require('node:fs').existsSync(process.argv[1])) process.exit(7);
+}, 10);
+`;
+    const result = stop === "failure" ? once(owner, "message") : undefined;
+    owner.send({
+      phase,
+      executable: process.execPath,
+      args: ["-e", stop === "failure" ? failingBootstrap : stayAlive, pidFile],
     });
-    const exited = once(owner, "exit");
-    try {
-      await once(owner, "spawn");
-      owner.send({
-        phase,
-        executable: process.execPath,
-        args: [
-          "-e",
-          "require('node:fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000)",
-          pidFile,
-        ],
+    await expect.poll(() => readFile(pidFile, "utf8").catch(() => "")).toMatch(/^\d+$/);
+    const backendPid = Number(await readFile(pidFile, "utf8"));
+    if (result) {
+      expect((await result)[0]).toEqual({
+        status: "failed",
+        message: "Local Convex bootstrap exited with code 7.",
       });
-      await expect.poll(() => readFile(pidFile, "utf8").catch(() => "")).toMatch(/^\d+$/);
-      const backendPid = Number(await readFile(pidFile, "utf8"));
-      owner.disconnect();
-      await exited;
-      expect(() => process.kill(backendPid, 0)).toThrow(/ESRCH/);
-    } finally {
-      if (owner.pid && owner.exitCode === null && owner.signalCode === null) {
-        process.kill(-owner.pid, "SIGKILL");
-        await exited;
-      }
-      await rm(directory, { recursive: true, force: true });
+      expect(owner.exitCode).toBeNull();
     }
-  },
-);
+    if (stop === "disconnect") owner.disconnect();
+    else if (owner.pid) process.kill(-owner.pid, "SIGTERM");
+    await exited;
+    await expect
+      .poll(() => {
+        try {
+          process.kill(backendPid, 0);
+          return true;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+          return false;
+        }
+      })
+      .toBe(false);
+  } finally {
+    if (owner.pid && owner.exitCode === null && owner.signalCode === null) {
+      process.kill(-owner.pid, "SIGKILL");
+      await exited;
+    }
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 it("rejects a bootstrap config for an unexpected port or binary location", () => {
   expect(() =>

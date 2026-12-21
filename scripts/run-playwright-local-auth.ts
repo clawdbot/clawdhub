@@ -14,7 +14,11 @@ import {
   resolveLocalAuthExternalNodeDependencies,
   resolveLocalAuthRunnerConfig,
 } from "./playwright-local-auth-config";
-import { localConvexBackendProcess, type LocalConvexCommand } from "./playwright-local-convex";
+import {
+  localConvexBackendProcess,
+  type LocalConvexCommand,
+  type LocalConvexResult,
+} from "./playwright-local-convex";
 
 const DEFAULT_DEV_AUTH_CONVEX_DEPLOYMENT = "anonymous:anonymous-agent";
 const DEFAULT_PLAYWRIGHT_PORT = 4173;
@@ -431,13 +435,17 @@ async function startLocalConvex(
       new Promise<void>((resolve, reject) => {
         owner.send(command, (error) => (error ? reject(error) : resolve()));
       });
+    const readResult = async () => {
+      const [result] = (await once(owner, "message")) as [LocalConvexResult];
+      if (result.status === "failed") throw new Error(result.message);
+    };
     try {
       await once(owner, "spawn");
       // The CLI stops its backend when the no-push bootstrap exits.
       // Own the provisioned backend until Playwright and its fixtures finish.
       await Promise.all([
         Promise.race([
-          once(owner, "message"),
+          readResult(),
           once(owner, "exit").then(([code, signal]) => {
             throw new Error(`Local Convex bootstrap exited with ${signal ?? `code ${code}`}.`);
           }),
@@ -457,9 +465,11 @@ async function startLocalConvex(
         new URL(convexSiteUrl),
         env,
       );
-      await send({ phase: "backend", ...backend });
       const instanceUrl = new URL("/instance_name", convexUrl).href;
-      await waitUntilReachable(instanceUrl, "Local Convex", owner);
+      await Promise.all([
+        Promise.race([waitUntilReachable(instanceUrl, "Local Convex", owner), readResult()]),
+        send({ phase: "backend", ...backend }),
+      ]);
       const instance = await fetch(instanceUrl, {
         redirect: "error",
         signal: AbortSignal.timeout(REACHABILITY_REQUEST_TIMEOUT_MS),
