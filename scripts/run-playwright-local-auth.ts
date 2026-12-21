@@ -1,7 +1,6 @@
 #!/usr/bin/env bun
 import { spawn, spawnSync, type ChildProcess, type StdioOptions } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
@@ -14,11 +13,7 @@ import {
   resolveLocalAuthExternalNodeDependencies,
   resolveLocalAuthRunnerConfig,
 } from "./playwright-local-auth-config";
-import {
-  localConvexBackendProcess,
-  type LocalConvexCommand,
-  type LocalConvexResult,
-} from "./playwright-local-convex";
+import type { LocalConvexBootstrapResult } from "./playwright-local-convex";
 
 const DEFAULT_DEV_AUTH_CONVEX_DEPLOYMENT = "anonymous:anonymous-agent";
 const DEFAULT_PLAYWRIGHT_PORT = 4173;
@@ -41,10 +36,7 @@ const REACHABILITY_REQUEST_TIMEOUT_MS = readPositiveIntegerEnv(
 
 type LocalDeploymentConfig = {
   adminKey: string;
-  backendVersion: string;
   deploymentName: string;
-  instanceSecret: string;
-  ports: { cloud: number; site: number };
 };
 
 const managedChildren = new Set<ChildProcess>();
@@ -173,24 +165,13 @@ function buildAuthKeys() {
 
 function readLocalDeploymentConfig(): LocalDeploymentConfig | null {
   try {
-    const raw = readFileSync(join(LOCAL_CONVEX_STATE_DIR, "config.json"), "utf8");
-    const parsed = JSON.parse(raw) as Partial<LocalDeploymentConfig>;
+    const raw = readFileSync(".convex/local/default/config.json", "utf8");
+    const parsed = JSON.parse(raw) as { adminKey?: unknown; deploymentName?: unknown };
     return typeof parsed.adminKey === "string" &&
       parsed.adminKey &&
-      typeof parsed.backendVersion === "string" &&
       typeof parsed.deploymentName === "string" &&
-      parsed.deploymentName &&
-      typeof parsed.instanceSecret === "string" &&
-      parsed.instanceSecret &&
-      typeof parsed.ports?.cloud === "number" &&
-      typeof parsed.ports.site === "number"
-      ? {
-          adminKey: parsed.adminKey,
-          backendVersion: parsed.backendVersion,
-          deploymentName: parsed.deploymentName,
-          instanceSecret: parsed.instanceSecret,
-          ports: parsed.ports,
-        }
+      parsed.deploymentName
+      ? { adminKey: parsed.adminKey, deploymentName: parsed.deploymentName }
       : null;
   } catch {
     return null;
@@ -211,9 +192,13 @@ function devAuthDeploymentMarker(deployment: string) {
 
 function getLocalUrlPort(url: string, label: string) {
   const parsed = new URL(url);
-  const isLocalhost = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost";
+  const isLocalhost =
+    parsed.hostname === "127.0.0.1" ||
+    parsed.hostname === "localhost" ||
+    parsed.hostname === "::1" ||
+    parsed.hostname === "[::1]";
   if (!isLocalhost) {
-    throw new Error(`${label} must use IPv4 loopback for the local-auth runner: ${url}`);
+    throw new Error(`${label} must be a localhost URL for the local-auth runner: ${url}`);
   }
 
   const port = Number(parsed.port);
@@ -416,70 +401,31 @@ function runBuffered(command: string, args: string[], env: NodeJS.ProcessEnv) {
   };
 }
 
-async function startLocalConvex(
-  args: string[],
-  env: NodeJS.ProcessEnv,
-  convexUrl: string,
-  convexSiteUrl: string,
-) {
+async function startLocalConvex(args: string[], env: NodeJS.ProcessEnv, convexUrl: string) {
   const maxAttempts = 3;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const owner = spawnManaged(
+    const child = spawnManaged(
       "bun",
-      ["scripts/playwright-local-convex.ts"],
-      { ...env, RUST_LOG: env.RUST_LOG ?? "warn" },
+      ["scripts/playwright-local-convex.ts", ...args],
+      env,
       process.cwd(),
       ["inherit", "inherit", "inherit", "ipc"],
     );
-    const send = (command: LocalConvexCommand) =>
-      new Promise<void>((resolve, reject) => {
-        owner.send(command, (error) => (error ? reject(error) : resolve()));
-      });
-    const readResult = async () => {
-      const [result] = (await once(owner, "message")) as [LocalConvexResult];
-      if (result.status === "failed") throw new Error(result.message);
-    };
     try {
-      await once(owner, "spawn");
-      // The CLI stops its backend when the no-push bootstrap exits.
-      // Own the provisioned backend until Playwright and its fixtures finish.
-      await Promise.all([
-        Promise.race([
-          readResult(),
-          once(owner, "exit").then(([code, signal]) => {
-            throw new Error(`Local Convex bootstrap exited with ${signal ?? `code ${code}`}.`);
-          }),
-        ]),
-        send({ phase: "bootstrap", executable: "bunx", args }),
-      ]);
-      await Promise.all([
-        waitUntilUnreachable(convexUrl, "Convex bootstrap cloud server"),
-        waitUntilUnreachable(convexSiteUrl, "Convex bootstrap site server"),
-      ]);
-      const config = readLocalDeploymentConfig();
-      if (!config) throw new Error("Convex did not provision a usable isolated local deployment.");
-      const backend = localConvexBackendProcess(
-        config,
-        LOCAL_CONVEX_STATE_DIR,
-        new URL(convexUrl),
-        new URL(convexSiteUrl),
-        env,
-      );
-      const instanceUrl = new URL("/instance_name", convexUrl).href;
-      await Promise.all([
-        Promise.race([waitUntilReachable(instanceUrl, "Local Convex", owner), readResult()]),
-        send({ phase: "backend", ...backend }),
-      ]);
-      const instance = await fetch(instanceUrl, {
-        redirect: "error",
-        signal: AbortSignal.timeout(REACHABILITY_REQUEST_TIMEOUT_MS),
+      await new Promise<void>((resolve, reject) => {
+        child.once("error", reject);
+        child.once("exit", (code, signal) =>
+          reject(new Error(`Local Convex launcher exited with ${signal ?? `code ${code}`}.`)),
+        );
+        child.once("message", (result: LocalConvexBootstrapResult) => {
+          if (result.status === "ready") resolve();
+          else reject(new Error(result.message));
+        });
       });
-      if (!instance.ok || (await instance.text()) !== config.deploymentName) {
-        throw new Error("The server on the local Convex port belongs to a different deployment.");
-      }
+      await waitUntilReachable(convexUrl, "Local Convex", child);
       return;
     } catch (error) {
-      await stopManagedChild(owner);
+      await stopManagedChild(child);
       rmSync(LOCAL_CONVEX_STATE_DIR, { force: true, recursive: true });
       if (attempt >= maxAttempts) throw error;
       console.log(
@@ -668,7 +614,8 @@ async function main() {
 
   console.log(`Starting local Convex at ${convexUrl} with isolated e2e state.`);
   const convexArgs = [
-    "convex",
+    // Newer CLIs stop the backend when the no-push bootstrap exits.
+    "node_modules/convex-local-auth-bootstrap/bin/main.js",
     "dev",
     "--env-file",
     envFile,
@@ -683,7 +630,7 @@ async function main() {
     ...buildLocalAuthBackendVersionArgs(),
   ];
   // Deployment environment controls cron registration, so configure it before any push.
-  await startLocalConvex([...convexArgs, "--skip-push"], e2eEnv, convexUrl, convexSiteUrl);
+  await startLocalConvex([...convexArgs, "--skip-push"], e2eEnv, convexUrl);
   activeConvexUrl = convexUrl;
 
   console.log("Configuring local Convex environment for local-auth Playwright e2e.");

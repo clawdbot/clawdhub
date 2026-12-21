@@ -181,6 +181,7 @@
     "@typescript/native": "npm:typescript@7.0.2",
     "@vitejs/plugin-react": "6.3.1",
     "@vitest/coverage-v8": "5.1.2",
+    "convex-local-auth-bootstrap": "npm:convex@1.49.0",
     "convex-test": "^0.0.76",
     "esbuild": "0.28.2",
     "jsdom": "31.3.0",

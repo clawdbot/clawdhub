@@ -134,11 +134,11 @@ Long or cross-filesystem scratch paths use a short writable ancestor on the work
 The runner starts the backend without publishing functions, configures the
 backend environment, and then publishes once. Cron definitions read deployment
 environment variables during publication, so `CLAWHUB_DISABLE_CRONS=1` must be
-set before the first push. Application readiness checks never republish code,
-and no development watcher can push again while the app builds. The CLI stops
-its backend after the no-push bootstrap. The runner starts the provisioned
-binary on the same loopback ports, verifies its deployment identity, and owns
-its process group through a supervisor that also handles abrupt runner exit.
+set before the first push. The no-push bootstrap uses the locked
+`convex-local-auth-bootstrap` CLI version so its server stays running after
+provisioning. The existing launcher owns the server until cleanup. Application
+commands use the repository's main Convex pin. Readiness checks never republish
+code, and no development watcher can push again while the app builds.
 
 CI pins the local-auth backend with `PLAYWRIGHT_LOCAL_AUTH_BACKEND_VERSION`.
 Before bootstrap, it restores the versioned binary cache or downloads the Linux
