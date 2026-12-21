@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Development: use a four-vCPU Testbox for Crabbox checks.
 - Dependency security: update the HTML sanitizer used for Markdown diagrams and editor content, and the Windows subprocess helper used by Vercel OIDC tooling.
 - Email rendering: use the updated plain-text renderer that omits preview titles from the message body.
 - Scanner runtime: adopt the ClawScan complete-bundle reader while preserving native plugin and Template routes, the immutable scanner image, and existing report admission rules.
