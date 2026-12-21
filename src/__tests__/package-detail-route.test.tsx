@@ -327,7 +327,7 @@ describe("plugin detail route", () => {
     {
       family: "bundle-plugin",
       name: "discord",
-      href: "openclaw://plugins/install?name=%40maker%2Fdiscord",
+      href: "openclaw://plugins/install?name=discord",
     },
     {
       family: "code-plugin",
@@ -335,7 +335,7 @@ describe("plugin detail route", () => {
       href: "openclaw://plugins/install?name=%40owner%2Fplugin",
     },
   ] as const)(
-    "qualifies the community $family name $name in the Mac link",
+    "preserves the stored community $family name $name in the desktop link",
     async ({ family, name, href }) => {
       loaderDataMock.detail.package!.ownerHandle = "maker";
       loaderDataMock.detail.package = {
@@ -461,7 +461,7 @@ describe("plugin detail route", () => {
     { isOfficial: true, barePluginIdAvailable: false, target: "@composio/slack" },
     { isOfficial: false, target: "@composio/slack" },
   ])(
-    "uses a bare runtime ID only for an official package ($isOfficial)",
+    "uses the qualified desktop target even when the CLI supports a bare ID ($isOfficial)",
     async ({ isOfficial, target, barePluginIdAvailable }) => {
       const writeText = vi.fn().mockResolvedValue(undefined);
       vi.stubGlobal("navigator", { clipboard: { writeText } });
@@ -480,7 +480,7 @@ describe("plugin detail route", () => {
       const command = `openclaw plugins install ${target}`;
       expect(
         getPluginHeader().getByRole("link", { name: "Install in OpenClaw" }).getAttribute("href"),
-      ).toBe(`openclaw://plugins/install?${new URLSearchParams({ name: target })}`);
+      ).toBe("openclaw://plugins/install?name=%40composio%2Fslack");
       const item = openInstallMenu();
       expect(item.querySelector("code")?.textContent).toBe(command);
       fireEvent.click(item);
@@ -898,7 +898,7 @@ describe("plugin detail route", () => {
   });
 
   it.each([
-    { name: "demo-plugin", expectedHref: "openclaw://plugins/install?name=%40maker%2Fdemo-plugin" },
+    { name: "demo-plugin", expectedHref: "openclaw://plugins/install?name=demo-plugin" },
     {
       name: "@maker/demo-plugin",
       expectedHref: "openclaw://plugins/install?name=%40maker%2Fdemo-plugin",
@@ -973,7 +973,13 @@ describe("plugin detail route", () => {
       const examples = ["Find free time for a project review.", "Summarize my café notes ☕."];
       vi.mocked(fetchPackageDetail).mockResolvedValue({
         ...loaderDataMock.detail,
-        package: { ...loaderDataMock.detail.package!, name, latestVersion: "1.0.0" },
+        package: {
+          ...loaderDataMock.detail.package!,
+          name,
+          runtimeId: "listing-alias",
+          isOfficial: true,
+          latestVersion: "1.0.0",
+        },
       });
       vi.mocked(fetchPackageVersion).mockResolvedValue({
         package: { name, displayName: "Demo Plugin", family: "code-plugin" },

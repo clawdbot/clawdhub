@@ -328,7 +328,10 @@ test("plugin header install menu and catalog rail stay usable at phone and deskt
   const header = detail.locator("header").filter({ has: page.getByRole("heading", { level: 1 }) });
   const install = header.getByRole("link", { name: "Install in OpenClaw" });
   const more = header.getByRole("button", { name: "More install options" });
-  await expect(install).toHaveAttribute("href", "openclaw://plugins/install?name=codex");
+  await expect(install).toHaveAttribute(
+    "href",
+    "openclaw://plugins/install?name=%40openclaw%2Fcodex",
+  );
   await expect(install).toHaveAccessibleDescription("Requires OpenClaw desktop app");
   await expect(header.getByRole("link", { name: "OpenClaw desktop app" })).toHaveAttribute(
     "href",
