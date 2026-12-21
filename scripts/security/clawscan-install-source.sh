@@ -1,9 +1,9 @@
 # Shared installer-only qualification binding. Sourced after script_dir is set.
-# SkillSpector 2.13.7 from merged openclaw/clawscan#225; staged evidence-only judge input from openclaw/clawscan#227.
+# SkillSpector 2.13.7 and evidence-only judge input, with complete-bundle reading from openclaw/clawscan#231.
 # Both native architectures and immutable index: runtime run 46527933418 (attempt 2).
 # Verify the matching host and scanner-tools trees before installation.
-qualified_source_commit=ed969ee5cba3cd1577ec402506e66704e6c1f9c5
-qualified_source_tree=96e45ed5f58c05c87f1b78dd6c823b875b35ff3f
+qualified_source_commit=ab1b3e4918f6006da25e73b32da2e880e3be0edf
+qualified_source_tree=b002ec55030b15c0781aa92c6ec2d97a2f2e26e9
 qualified_runtime_tree=b2a30606b8e045254a197690a453efaf676e2b1b
 qualified_runtime_image=ghcr.io/openclaw/clawscan-runtime@sha256:72c4c360b8761d190a60d873528c9e72748cc5a32b907e8dd51d30e7ca37ab53
 

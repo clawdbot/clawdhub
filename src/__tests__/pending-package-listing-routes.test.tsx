@@ -761,7 +761,7 @@ describe.each(["plugin", "template"] as const)("canonical pending %s listing", (
       } else expect(notice).toBeNull();
       expectHeaderInstall(
         kind === "plugin"
-          ? "openclaw://plugins/install?name=%40maker%2Fbrief"
+          ? "openclaw://plugins/install?name=brief"
           : "openclaw://templates/install?name=%40maker%2Fbrief",
       );
       expect(screen.queryByRole("dialog")).toBeNull();

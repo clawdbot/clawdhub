@@ -9,6 +9,7 @@ import { defineConfig, type Plugin } from "vite";
 import { copyOgAssets } from "./scripts/copy-og-assets";
 import { analyticsReleaseDefine } from "./scripts/lib/frontendBuildMetadata";
 import { patchArkSafariInOperator } from "./scripts/lib/safariInOperator";
+import vercelConfig from "./vercel.json" with { type: "json" };
 
 const require = createRequire(import.meta.url);
 
@@ -18,6 +19,13 @@ const convexReactPath = join(convexRoot, "dist/esm/react/index.js");
 const convexBrowserPath = join(convexRoot, "dist/esm/browser/index.js");
 const convexValuesPath = join(convexRoot, "dist/esm/values/index.js");
 const convexAuthReactPath = require.resolve("@convex-dev/auth/react");
+
+const relayHtml = "/oauth/relay/relay.html";
+const relayHeaders = Object.fromEntries(
+  vercelConfig.headers
+    .find((rule) => rule.source === "/oauth/relay/:path*")!
+    .headers.map(({ key, value }) => [key, value]),
+);
 
 function handleRollupWarning(
   warning: { code?: string; message: string; id?: string },
@@ -91,6 +99,22 @@ const config = defineConfig({
     devtools(),
     nitro({
       serverDir: "server",
+      // Nitro only emits CDN rewrites for external proxies. On Vercel resolve
+      // these aliases at the edge, before the filesystem/SSR fallback; the
+      // Node preset uses an internal subrequest to the same static file.
+      vercel: {
+        config: {
+          version: 3,
+          routes: [
+            { src: "^/oauth/relay/(?:start|callback)$", dest: relayHtml, headers: relayHeaders },
+          ],
+        },
+      },
+      routeRules: {
+        "/oauth/relay/start": { proxy: relayHtml },
+        "/oauth/relay/callback": { proxy: relayHtml },
+        "/oauth/relay/**": { headers: relayHeaders },
+      },
       handlers: [
         { route: "/api/analytics-consent", handler: "./server/handlers/analyticsConsent.ts" },
         { route: "/api/**", handler: "./server/handlers/convexProxy.ts" },

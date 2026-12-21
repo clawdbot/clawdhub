@@ -1,10 +1,45 @@
 import { once } from "node:events";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { loadSmokeSkillFixture } from "../scripts/lib/smokeSkillFixture";
 import { buildPluginDetailHref } from "../src/lib/pluginRoutes";
 import { stubExternalMediaInVitePreview } from "./helpers/externalMedia";
 import { expectHealthyPage, trackRuntimeErrors, waitForHydration } from "./helpers/runtimeErrors";
+
+test("OAuth relay aliases and assets serve only the static files with locked-down headers", async ({
+  request,
+  baseURL,
+}) => {
+  const securityHeaders = {
+    "cache-control": "no-store",
+    "content-security-policy":
+      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "referrer-policy": "no-referrer",
+    "x-content-type-options": "nosniff",
+  };
+  for (const [route, file, mime] of [
+    ["start?gateway=https%3A%2F%2Fexample.test&state=smoke", "relay.html", /text\/html/],
+    ["callback?code=example&state=smoke", "relay.html", /text\/html/],
+    ["relay.html", "relay.html", /text\/html/],
+    ["relay.js", "relay.js", /javascript/],
+    ["relay.css", "relay.css", /text\/css/],
+  ] as const) {
+    const url = new URL(`/oauth/relay/${route}`, baseURL).href;
+    const response = await request.get(url, { maxRedirects: 0 });
+    expect(response.status(), route).toBe(200);
+    expect(response.url()).toBe(url);
+    expect(response.headers()).toMatchObject(securityHeaders);
+    expect(response.headers()["content-type"]).toMatch(mime);
+    expect(await response.body()).toEqual(
+      await readFile(new URL(`../public/oauth/relay/${file}`, import.meta.url)),
+    );
+  }
+  const missing = await request.get("/oauth/relay/not-a-file", { maxRedirects: 0 });
+  expect(missing.status()).toBe(404);
+  expect(missing.headers()).toMatchObject(securityHeaders);
+  expect(await missing.text()).not.toContain("<script");
+});
 
 type SeedFixtures = {
   skill: {
@@ -293,7 +328,10 @@ test("plugin header install menu and catalog rail stay usable at phone and deskt
   const header = detail.locator("header").filter({ has: page.getByRole("heading", { level: 1 }) });
   const install = header.getByRole("link", { name: "Install in OpenClaw" });
   const more = header.getByRole("button", { name: "More install options" });
-  await expect(install).toHaveAttribute("href", "openclaw://plugins/install?name=codex");
+  await expect(install).toHaveAttribute(
+    "href",
+    "openclaw://plugins/install?name=%40openclaw%2Fcodex",
+  );
   await expect(install).toHaveAccessibleDescription("Requires OpenClaw desktop app");
   await expect(header.getByRole("link", { name: "OpenClaw desktop app" })).toHaveAttribute(
     "href",

@@ -1081,7 +1081,10 @@ them. Bundled IDs continue to select bundled plugins first.
 The plugin detail Install card uses the official plugin runtime ID for a bare
 shortcut, and `@publisher/package` for community plugins. Keep the explicit
 version for a beta-only release. CLI copy, prompt and desktop install must target
-the same distribution. Public detail URLs use `/plugins/{id}` for uniquely resolved
+the same distribution, but not necessarily the same selector. Desktop Install and
+example Try links pass the exact stored package name (scoped or unscoped) to the
+desktop catalog's exact-name detail lookup, never a synthesized publisher name
+or runtime shortcut. Public detail URLs use `/plugins/{id}` for uniquely resolved
 trusted official shortcuts, and `/{publisher}/plugins/{id}` for unambiguous
 community IDs (lowercase, final segment). Preserve exact package paths first:
 an ID must never take over another distribution's link. Keep package URLs when

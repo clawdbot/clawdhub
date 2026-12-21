@@ -328,7 +328,7 @@ export async function cmdSearch(
       );
 
       spinner.stop();
-      if (result.items.length === 0) console.log("No skills found.");
+      if (result.items.length === 0 && !result.nextCursor) console.log("No skills found.");
       for (const item of result.items) console.log(formatExploreLine(item));
       if (result.nextCursor) console.log(`Next cursor: ${result.nextCursor}`);
       return;

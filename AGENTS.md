@@ -82,19 +82,12 @@ Specialized corpus, scanner, security-worker, UI proof, proof publishing, Crabbo
 - For app production deploys or stable CLI npm releases, use
   `.agents/skills/clawhub-production-release/SKILL.md`.
 
-<!-- convex-ai-start -->
+## Convex Guidance
 
-This project uses [Convex](https://convex.dev) as its backend.
-
-When working on Convex code, **always read
-`convex/_generated/ai/guidelines.md` first** for important guidelines on
-how to correctly use Convex APIs and patterns. The file contains rules that
-override what you may have learned about Convex from training data.
-
-Convex agent skills for common tasks can be installed by running
-`npx convex ai-files install`.
-
-<!-- convex-ai-end -->
+Before editing Convex code, read
+`node_modules/convex/docs/what-to-use-when.md` and the relevant guide listed in
+`node_modules/convex/docs/index.md`. These guides ship with the pinned Convex
+package. Follow the ClawHub Convex skill for repository-specific rules.
 
 ## Autoreview priority
 

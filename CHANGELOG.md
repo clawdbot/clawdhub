@@ -3,6 +3,15 @@
 ## Unreleased
 
 - Plugins: summarize a bundle plugin from its manifest description when `package.json` has none, instead of the first line of its README.
+- Refresh the icon and social-card font packages, and update the search-report Workpool to its compatible 0.4 patch release. Thanks @dependabot.
+
+- Development: update Convex, use its versioned documentation, and keep the local-auth browser test backend running through fixture setup.
+- Development: use a four-vCPU Testbox for Crabbox checks.
+- Dependency security: update the HTML sanitizer used for Markdown diagrams and editor content, and the Windows subprocess helper used by Vercel OIDC tooling.
+- Dependency security: update Mermaid so Markdown diagrams use a patched KaTeX version.
+- Dependency security: update Convex Auth while preserving the GitHub session refresh fix.
+- Email rendering: use the updated plain-text renderer that omits preview titles from the message body.
+- Scanner runtime: adopt the ClawScan complete-bundle reader while preserving native plugin and Template routes, the immutable scanner image, and existing report admission rules.
 - Fixed-original scanner diagnostics: restore Ego Browser 2.1.0 and Whetstone 0.1.1 inputs from manifest-verified public source snapshots, with explicit retrieval provenance.
 - Wait seven days before Dependabot proposes routine Bun or GitHub Actions updates.
 - Shrink the CLI download by omitting maps that point to unpublished TypeScript files. Shared schema maps still include their sources.
