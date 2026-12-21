@@ -10,7 +10,8 @@ for ClawHub's repository-specific boundaries.
 
 ## Start Here
 
-1. Read `convex/_generated/ai/guidelines.md` before editing Convex code.
+1. Read `node_modules/convex/docs/what-to-use-when.md` and the relevant guide
+   listed in `node_modules/convex/docs/index.md` before editing Convex code.
 2. Name the target runtime before running a Convex command: `local`, `dev`, or
    `prod`. Include the exact deployment when known and whether the current
    function/schema code has already been pushed there.

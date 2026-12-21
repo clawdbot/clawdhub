@@ -1,5 +1,8 @@
 {
   "functions": "convex",
+  "aiFiles": {
+    "enabled": false
+  },
   "node": {
     "nodeVersion": "24",
     "externalPackages": ["sharp"]

@@ -52,7 +52,7 @@ server.listen(0, '127.0.0.1', () => {
 `,
     );
     await writeFile(
-      join(directory, "bunx"),
+      join(directory, "node"),
       `#!/usr/bin/env bun
 import { spawn } from 'node:child_process';
 const backend = spawn(process.execPath, [${JSON.stringify(serverPath)}], {

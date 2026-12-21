@@ -128,7 +128,7 @@
     "class-variance-authority": "0.7.1",
     "clawhub-schema": "workspace:0.0.2",
     "clsx": "2.1.1",
-    "convex": "1.49.0",
+    "convex": "1.51.2",
     "convex-helpers": "0.1.139",
     "fflate": "0.8.3",
     "franc-min": "6.2.0",
@@ -181,6 +181,7 @@
     "@typescript/native": "npm:typescript@7.0.2",
     "@vitejs/plugin-react": "6.3.1",
     "@vitest/coverage-v8": "5.1.2",
+    "convex-local-auth-bootstrap": "npm:convex@1.49.0",
     "convex-test": "^0.0.76",
     "esbuild": "0.28.2",
     "jsdom": "31.3.0",
@@ -214,7 +215,7 @@
     "shell-quote": "1.12.0",
     "socket.io-parser": "4.2.7",
     "source-map-js": "1.2.2",
-    "ws": "8.23.0"
+    "ws": "8.23.2"
   },
   "patchedDependencies": {
     "@convex-dev/auth@0.0.99": "patches/@convex-dev%2Fauth@0.0.99.patch",
