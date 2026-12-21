@@ -1,31 +1,60 @@
-import { spawn } from "node:child_process";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
-export type LocalConvexBootstrapResult = { status: "ready" } | { status: "error"; message: string };
+type LocalConvexBackendConfig = {
+  backendVersion: string;
+  deploymentName: string;
+  instanceSecret: string;
+  ports: { cloud: number; site: number };
+};
 
-if (!process.send) throw new Error("Local Convex requires its runner's IPC channel.");
-const send = process.send.bind(process);
-
-// Keep the process-group leader alive after Convex's one-shot bootstrap exits.
-process.on("message", () => {});
-process.on("SIGTERM", () => {});
-process.on("SIGINT", () => {});
-process.on("disconnect", () => {
-  process.kill(-process.pid, "SIGTERM");
-  setTimeout(() => process.kill(-process.pid, "SIGKILL"), 5_000);
-});
-
-const bootstrap = spawn("bunx", process.argv.slice(2), { stdio: "inherit" });
-function report(result: LocalConvexBootstrapResult) {
-  if (process.connected) send(result);
+export function localConvexBackendProcess(
+  config: LocalConvexBackendConfig,
+  stateDir: string,
+  cloudUrl: URL,
+  siteUrl: URL,
+) {
+  if (!/^[a-z0-9][a-z0-9._+-]*$/i.test(config.backendVersion)) {
+    throw new Error("Convex reported an invalid local backend version.");
+  }
+  if (config.ports.cloud !== Number(cloudUrl.port) || config.ports.site !== Number(siteUrl.port)) {
+    throw new Error("Convex configured different ports from the isolated local-auth ports.");
+  }
+  const bindAddress = (url: URL) => (url.hostname === "[::1]" ? "::1" : "127.0.0.1");
+  const host = bindAddress(cloudUrl);
+  if (host !== bindAddress(siteUrl)) {
+    throw new Error(
+      "The local Convex cloud and site URLs must use the same loopback address family.",
+    );
+  }
+  return {
+    executable: join(
+      homedir(),
+      ".cache",
+      "convex",
+      "binaries",
+      config.backendVersion,
+      "convex-local-backend",
+    ),
+    args: [
+      "--interface",
+      host,
+      "--port",
+      cloudUrl.port,
+      "--site-proxy-port",
+      siteUrl.port,
+      "--convex-origin",
+      cloudUrl.origin,
+      "--convex-site",
+      siteUrl.origin,
+      "--instance-name",
+      config.deploymentName,
+      "--instance-secret",
+      config.instanceSecret,
+      "--disable-beacon",
+      "--local-storage",
+      join(stateDir, "convex_local_storage"),
+      join(stateDir, "convex_local_backend.sqlite3"),
+    ],
+  };
 }
-bootstrap.once("error", (error) => report({ status: "error", message: error.message }));
-bootstrap.once("exit", (code, signal) => {
-  report(
-    code === 0
-      ? { status: "ready" }
-      : {
-          status: "error",
-          message: `Local Convex bootstrap exited with ${signal ?? `code ${code}`}.`,
-        },
-  );
-});

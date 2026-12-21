@@ -135,8 +135,10 @@ The runner starts the backend without publishing functions, configures the
 backend environment, and then publishes once. Cron definitions read deployment
 environment variables during publication, so `CLAWHUB_DISABLE_CRONS=1` must be
 set before the first push. Application readiness checks never republish code,
-and no development watcher can push again while the app builds. A persistent
-launcher retains ownership of the backend process group through cleanup.
+and no development watcher can push again while the app builds. The CLI stops
+its backend after the no-push bootstrap. The runner starts the provisioned
+binary on the same loopback ports, verifies its deployment identity, and owns
+its process group through cleanup.
 
 CI pins the local-auth backend with `PLAYWRIGHT_LOCAL_AUTH_BACKEND_VERSION`.
 Before bootstrap, it restores the versioned binary cache or downloads the Linux
