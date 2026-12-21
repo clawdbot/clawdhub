@@ -56,13 +56,13 @@ jobs:
         run: |
           "$(bun pm bin)/convex" ai-files update
 
-      - name: Check Convex AI files status
-        run: |
-          "$(bun pm bin)/convex" ai-files status
-
       - name: Preserve repository AI guidance
         run: |
           set -euo pipefail
+          # The explicit refresh also generates agent instruction files.
+          git restore --source=HEAD --worktree -- AGENTS.md
+          test -s node_modules/convex/docs/what-to-use-when.md
+          git diff --exit-code -- convex.json
           correction=scripts/convex-ai-files-local.patch
           if git apply --check "$correction"; then
             git apply "$correction"
@@ -97,7 +97,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           git checkout -B "$UPDATE_BRANCH"
-          git add AGENTS.md .agents/skills convex/_generated/ai/guidelines.md convex/_generated/ai/ai-files.state.json
+          git add .agents/skills convex/_generated/ai/ai-files.state.json
           git commit -m "chore: update Convex AI files"
           git push --force-with-lease origin "$UPDATE_BRANCH"
 
@@ -119,7 +119,7 @@ jobs:
             printf '%s\n' '## Validation'
             printf '\n'
             # shellcheck disable=SC2016
-            printf '%s\n' '- `$(bun pm bin)/convex ai-files status`'
+            printf '%s\n' '- verify the bundled Convex guide and confirm the canonical instructions and configuration stay unchanged'
           } > "$body_file"
 
           if ! open_pr_number="$(
