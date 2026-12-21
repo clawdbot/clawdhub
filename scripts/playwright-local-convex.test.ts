@@ -47,14 +47,14 @@ it("starts the provisioned version with the same loopback deployment and state",
 
 it("resumes the backend from the provisioning host's binary cache", () => {
   const { executable } = localConvexBackendProcess(config, state, cloud, site, {
-    CONVEX_PROVISION_HOST: "http://127.0.0.1:8014",
+    CONVEX_PROVISION_HOST: "http://127.0.0.1:8014/",
   });
   expect(executable).toContain(join("convex-test-8014", "binaries"));
 });
 
-it.skipIf(process.platform === "win32")(
-  "stops the backend when its runner disconnects",
-  async () => {
+it.skipIf(process.platform === "win32").each(["bootstrap", "backend"] as const)(
+  "stops Convex during %s when its runner disconnects",
+  async (phase) => {
     const directory = await mkdtemp(join(tmpdir(), "clawhub-convex-owner-"));
     const pidFile = join(directory, "backend.pid");
     const owner = spawn("bun", ["scripts/playwright-local-convex.ts"], {
@@ -65,6 +65,7 @@ it.skipIf(process.platform === "win32")(
     try {
       await once(owner, "spawn");
       owner.send({
+        phase,
         executable: process.execPath,
         args: [
           "-e",

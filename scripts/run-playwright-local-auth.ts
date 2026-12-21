@@ -14,7 +14,7 @@ import {
   resolveLocalAuthExternalNodeDependencies,
   resolveLocalAuthRunnerConfig,
 } from "./playwright-local-auth-config";
-import { localConvexBackendProcess } from "./playwright-local-convex";
+import { localConvexBackendProcess, type LocalConvexCommand } from "./playwright-local-convex";
 
 const DEFAULT_DEV_AUTH_CONVEX_DEPLOYMENT = "anonymous:anonymous-agent";
 const DEFAULT_PLAYWRIGHT_PORT = 4173;
@@ -420,11 +420,30 @@ async function startLocalConvex(
 ) {
   const maxAttempts = 3;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    let child: ChildProcess | undefined;
+    const owner = spawnManaged(
+      "bun",
+      ["scripts/playwright-local-convex.ts"],
+      { ...env, RUST_LOG: env.RUST_LOG ?? "warn" },
+      process.cwd(),
+      ["inherit", "inherit", "inherit", "ipc"],
+    );
+    const send = (command: LocalConvexCommand) =>
+      new Promise<void>((resolve, reject) => {
+        owner.send(command, (error) => (error ? reject(error) : resolve()));
+      });
     try {
+      await once(owner, "spawn");
       // The CLI stops its backend when the no-push bootstrap exits.
       // Own the provisioned backend until Playwright and its fixtures finish.
-      await runRequired("bunx", args, env);
+      await Promise.all([
+        Promise.race([
+          once(owner, "message"),
+          once(owner, "exit").then(([code, signal]) => {
+            throw new Error(`Local Convex bootstrap exited with ${signal ?? `code ${code}`}.`);
+          }),
+        ]),
+        send({ phase: "bootstrap", executable: "bunx", args }),
+      ]);
       await Promise.all([
         waitUntilUnreachable(convexUrl, "Convex bootstrap cloud server"),
         waitUntilUnreachable(convexSiteUrl, "Convex bootstrap site server"),
@@ -438,20 +457,9 @@ async function startLocalConvex(
         new URL(convexSiteUrl),
         env,
       );
-      const owner = spawnManaged(
-        "bun",
-        ["scripts/playwright-local-convex.ts"],
-        { ...env, RUST_LOG: env.RUST_LOG ?? "warn" },
-        process.cwd(),
-        ["inherit", "inherit", "inherit", "ipc"],
-      );
-      child = owner;
-      await once(owner, "spawn");
-      await new Promise<void>((resolve, reject) => {
-        owner.send(backend, (error) => (error ? reject(error) : resolve()));
-      });
+      await send({ phase: "backend", ...backend });
       const instanceUrl = new URL("/instance_name", convexUrl).href;
-      await waitUntilReachable(instanceUrl, "Local Convex", child);
+      await waitUntilReachable(instanceUrl, "Local Convex", owner);
       const instance = await fetch(instanceUrl, {
         redirect: "error",
         signal: AbortSignal.timeout(REACHABILITY_REQUEST_TIMEOUT_MS),
@@ -461,7 +469,7 @@ async function startLocalConvex(
       }
       return;
     } catch (error) {
-      if (child) await stopManagedChild(child);
+      await stopManagedChild(owner);
       rmSync(LOCAL_CONVEX_STATE_DIR, { force: true, recursive: true });
       if (attempt >= maxAttempts) throw error;
       console.log(

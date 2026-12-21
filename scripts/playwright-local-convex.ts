@@ -10,6 +10,7 @@ type LocalConvexBackendConfig = {
 };
 
 type BackendProcess = { executable: string; args: string[] };
+export type LocalConvexCommand = BackendProcess & { phase: "bootstrap" | "backend" };
 
 export function localConvexBackendProcess(
   config: LocalConvexBackendConfig,
@@ -26,7 +27,7 @@ export function localConvexBackendProcess(
   }
   // Convex separates the cache for local provision-host fixtures.
   const provisionHost = env.CONVEX_PROVISION_HOST;
-  const provisionPort = provisionHost?.split(":")[2];
+  const provisionPort = provisionHost?.split(":")[2]?.replace(/\/+$/, "");
   if (provisionPort && !/^\d+$/.test(provisionPort)) {
     throw new Error("Convex reported an invalid local provisioning port.");
   }
@@ -76,12 +77,20 @@ if (import.meta.main) {
     setTimeout(() => process.kill(-process.pid, "SIGKILL"), 5_000);
   });
 
-  process.once("message", ({ executable, args }: BackendProcess) => {
+  process.on("message", ({ executable, args, phase }: LocalConvexCommand) => {
     const backend = spawn(executable, args, { stdio: "inherit" });
     backend.once("error", (error) => {
-      console.error(`Failed to start the local Convex backend: ${error.message}`);
+      console.error(`Failed to start local Convex ${phase}: ${error.message}`);
       process.exit(1);
     });
-    backend.once("exit", (code) => process.exit(code ?? 1));
+    backend.once("exit", (code) => {
+      if (!process.connected) {
+        process.kill(-process.pid, "SIGKILL");
+      } else if (phase === "bootstrap" && code === 0) {
+        process.send?.("provisioned");
+      } else {
+        process.exit(code ?? 1);
+      }
+    });
   });
 }
