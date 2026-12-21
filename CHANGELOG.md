@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Refresh the icon and social-card font packages, and update the search-report Workpool to its compatible 0.4 patch release. Thanks @dependabot.
+
 - Development: update Convex, use its versioned documentation, and keep the local-auth browser test backend running through fixture setup.
 - Development: use a four-vCPU Testbox for Crabbox checks.
 - Dependency security: update the HTML sanitizer used for Markdown diagrams and editor content, and the Windows subprocess helper used by Vercel OIDC tooling.
