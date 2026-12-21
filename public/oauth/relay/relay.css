@@ -1,25 +1,43 @@
+/*
+ * This page is a standalone static file, so it cannot import the shared
+ * stylesheet. The values below copy the @openclaw/carapace tokens that
+ * clawhub.ai resolves, under the same names.
+ */
 :root {
   color-scheme: light dark;
-  --bg: #fafafa;
-  --surface: #fff;
-  --ink: #0a0a0a;
-  --muted: #525252;
-  --accent: #b91c1c;
-  --line: #d9d9d9;
-  font:
-    100%/1.55 system-ui,
-    sans-serif;
-  color: var(--ink);
-  background: var(--bg);
+  --oc-bg-page: oklch(0.985 0 0);
+  --oc-bg-surface: oklch(0.97 0 0);
+  --oc-bg-elevated: oklch(1 0 0);
+  --oc-text-primary: oklch(0.205 0 0);
+  --oc-text-secondary: oklch(0.269 0 0);
+  --oc-text-muted: oklch(0.555 0 0);
+  --oc-border-subtle: oklch(0.922 0 0);
+  --oc-border-strong: color-mix(in oklch, var(--oc-text-primary) 28%, transparent);
+  --oc-surface-interactive-hover: oklch(0.922 0 0);
+  --oc-accent-primary: #d84a31;
+  --oc-accent-primary-hover: #c24028;
+  --oc-text-on-accent: oklch(1 0 0);
+  --oc-focus-ring: oklch(0.15 0 0 / 0.7);
+  --oc-radius: 0.5rem;
+  --oc-font-body: "Switzer", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --oc-font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, monospace;
+  --oc-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0a0a0a;
-    --surface: #121212;
-    --ink: #fafafa;
-    --muted: #b0b0b0;
-    --accent: #dc2626;
-    --line: #414141;
+    --oc-bg-page: oklch(0.135 0 0);
+    --oc-bg-surface: oklch(0.178 0 0);
+    --oc-bg-elevated: oklch(0.178 0 0);
+    --oc-text-primary: oklch(0.985 0 0);
+    --oc-text-secondary: oklch(0.87 0 0);
+    --oc-text-muted: oklch(0.716 0 0);
+    --oc-border-subtle: oklch(0.269 0 0);
+    --oc-border-strong: color-mix(in oklch, var(--oc-text-primary) 32%, transparent);
+    --oc-surface-interactive-hover: oklch(0.239 0 0);
+    --oc-accent-primary: #f5654a;
+    --oc-accent-primary-hover: #e05540;
+    --oc-text-on-accent: oklch(0.135 0 0);
+    --oc-focus-ring: oklch(0.935 0 0 / 0.72);
   }
 }
 * {
@@ -29,51 +47,79 @@
   display: none !important;
 }
 body {
+  display: grid;
+  min-height: 100dvh;
   margin: 0;
-  padding: clamp(2rem, 12vh, 8rem) 1rem;
+  padding: 1.5rem 1rem 12vh;
+  place-items: center;
+  color: var(--oc-text-primary);
+  background: var(--oc-bg-page);
+  font:
+    400 0.9375rem/1.55 var(--oc-font-body),
+    sans-serif;
+  letter-spacing: -0.01em;
+  -webkit-font-smoothing: antialiased;
 }
 main {
-  max-width: 35rem;
-  margin: 0 auto;
-  padding: clamp(1.25rem, 5vw, 2.5rem);
-  border: 1px solid var(--line);
-  border-radius: 1rem;
-  background: var(--surface);
+  width: 100%;
+  max-width: 28rem;
+  padding: 2rem;
+  border: 1px solid var(--oc-border-subtle);
+  border-radius: var(--oc-radius);
+  background: var(--oc-bg-elevated);
 }
 header {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.75rem;
-  color: var(--muted);
-  font-size: 0.875rem;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
 }
-.brand {
-  color: var(--ink);
-  font-size: 1rem;
-  font-weight: 750;
+header img {
+  display: block;
+  width: 1.5rem;
+  height: auto;
 }
 h1 {
-  margin: 1.75rem 0 0.75rem;
-  font-size: clamp(1.5rem, 5vw, 2rem);
+  margin: 1.5rem 0 0.5rem;
+  font-size: 1.5rem;
+  font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.025em;
+  text-wrap: balance;
 }
 p {
   margin: 0;
-  color: var(--muted);
+  color: var(--oc-text-secondary);
+  text-wrap: pretty;
 }
 samp {
   display: block;
-  margin-top: 1.25rem;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 0.5rem;
-  padding: 0.75rem 1rem;
-  overflow-wrap: anywhere;
+  margin: 1.25rem 0 1rem;
+  padding: 0.75rem 0.875rem;
+  color: var(--oc-text-muted);
+  border: 1px solid var(--oc-border-subtle);
+  border-radius: var(--oc-radius);
+  background: var(--oc-bg-surface);
   font:
-    600 1.05rem/1.5 ui-monospace,
+    500 0.8125rem/1.6 var(--oc-font-mono),
     monospace;
+  letter-spacing: 0;
+  text-wrap: balance;
+}
+/* Each part of the address is its own box, so a long name wraps at a dot. */
+samp span {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+samp .host {
+  color: var(--oc-text-primary);
+  font-weight: 600;
+}
+strong {
+  color: var(--oc-text-primary);
+  font-weight: 600;
 }
 #actions {
   display: flex;
@@ -82,38 +128,74 @@ samp {
   margin-top: 1.5rem;
 }
 button {
-  min-height: 44px;
-  padding: 0.5rem 1.25rem;
+  min-height: 2.75rem;
+  padding: 0.5rem 1rem;
+  color: var(--oc-text-primary);
+  border: 1px solid var(--oc-border-strong);
+  border-radius: var(--oc-radius);
+  background: var(--oc-bg-elevated);
   font: inherit;
+  font-size: 0.875rem;
   font-weight: 600;
+  line-height: 1.2;
   cursor: pointer;
-  color: var(--ink);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 0.5rem;
+  transition:
+    background 160ms var(--oc-ease-out),
+    border-color 160ms var(--oc-ease-out),
+    transform 160ms var(--oc-ease-out);
 }
 button:hover {
-  border-color: var(--ink);
+  background: var(--oc-surface-interactive-hover);
+}
+button:active {
+  transform: scale(0.98);
 }
 button:focus-visible {
-  outline: 3px solid var(--ink);
+  outline: 2px solid var(--oc-focus-ring);
   outline-offset: 3px;
 }
+#actions button {
+  flex: 1 1 auto;
+}
 #continue {
-  color: #fff;
-  background: var(--accent);
-  border-color: var(--accent);
+  color: var(--oc-text-on-accent);
+  border-color: var(--oc-accent-primary);
+  background: var(--oc-accent-primary);
 }
 #continue:hover {
-  filter: brightness(0.9);
+  border-color: var(--oc-accent-primary-hover);
+  background: var(--oc-accent-primary-hover);
 }
 #forget {
-  margin-top: 1rem;
-  padding: 0.5rem 0;
-  color: var(--muted);
-  background: transparent;
+  min-height: 2.75rem;
+  margin-top: 0.75rem;
+  padding: 0;
+  color: var(--oc-text-secondary);
   border: 0;
-  font-size: 0.875rem;
+  background: none;
+  font-weight: 500;
   text-decoration: underline;
+  text-decoration-color: var(--oc-border-strong);
   text-underline-offset: 0.2em;
+}
+#forget:hover {
+  color: var(--oc-text-primary);
+  background: none;
+  text-decoration-color: currentColor;
+}
+#forget:active {
+  transform: none;
+}
+@media (max-width: 26rem) {
+  main {
+    padding: 1.5rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  button {
+    transition: none;
+  }
+  button:active {
+    transform: none;
+  }
 }

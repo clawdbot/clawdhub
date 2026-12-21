@@ -10,7 +10,9 @@
   </head>
   <body>
     <main id="relay" aria-labelledby="title">
-      <header><span class="brand">ClawHub</span><span>OpenClaw sign-in</span></header>
+      <header>
+        <img src="/logo-transparent.png" alt="" width="24" height="25" /><span>ClawHub</span>
+      </header>
       <h1 id="title" tabindex="-1" aria-live="polite">Connecting to OpenClaw</h1>
       <noscript
         ><p>
@@ -20,11 +22,15 @@
       >
       <p id="message"></p>
       <samp id="gateway" dir="ltr" hidden></samp>
+      <p id="risk" hidden>
+        <strong>Continue only if you recognize it.</strong> Whoever runs this address gets access
+        to the account you sign in to.
+      </p>
       <div id="actions" hidden>
-        <button id="continue" type="button">Continue</button>
         <button id="cancel" type="button">Cancel</button>
+        <button id="continue" type="button">Yes, it’s mine</button>
       </div>
-      <button id="forget" type="button" hidden>Forget saved gateways</button>
+      <button id="forget" type="button" hidden>Forget remembered addresses</button>
     </main>
   </body>
 </html>

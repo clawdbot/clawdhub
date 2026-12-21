@@ -79,12 +79,33 @@ function single(params, key) {
 // The page and the tests both run this module directly; only browser I/O is injected.
 export function runRelay({ document, url, storage, replace, now, locked }) {
   const el = (id) => document.getElementById(id);
+  // Show the whole origin as text. Separate parts let a long name wrap at a
+  // dot and let the host stand out from the scheme and port.
+  function showAddress(origin) {
+    const box = el("gateway");
+    box.textContent = "";
+    if (!origin) return;
+    const { protocol, hostname, port } = new URL(origin);
+    const labels = hostname.split(".");
+    const parts = [
+      [protocol + "//"],
+      ...labels.map((label, index) => [label + (index < labels.length - 1 ? "." : ""), "host"]),
+      ...(port ? [[":" + port]] : []),
+    ];
+    for (const [text, className] of parts) {
+      const part = document.createElement("span");
+      part.textContent = text;
+      if (className) part.className = className;
+      box.append(part);
+    }
+  }
   function screen(title, message, { gateway, forget = false } = {}) {
     const moveFocus = document.activeElement !== document.body;
     el("title").textContent = title;
     el("message").textContent = message;
-    el("gateway").textContent = gateway ?? "";
+    showAddress(gateway);
     el("gateway").hidden = !gateway;
+    el("risk").hidden = !gateway;
     el("actions").hidden = !gateway;
     el("forget").hidden = !forget;
     if (moveFocus) el("title").focus();
@@ -113,13 +134,13 @@ export function runRelay({ document, url, storage, replace, now, locked }) {
     }
   }
   el("forget").onclick = () => {
-    screen("Forgetting saved gateways", "Updating this browser’s saved sign-ins.");
+    screen("Forgetting remembered addresses", "Updating this browser’s saved sign-ins.");
     return withStorage(() => {
       storage().removeItem(pendingKey);
       storage().removeItem(gatewaysKey);
       screen(
-        "Saved gateways forgotten",
-        "Saved gateways and pending sign-ins have been removed from this browser.",
+        "Remembered addresses forgotten",
+        "Remembered addresses and pending sign-ins have been removed from this browser.",
       );
     });
   };
@@ -147,9 +168,9 @@ export function runRelay({ document, url, storage, replace, now, locked }) {
       const list = trustedGateways(storage);
       if (!confirmed && !list.includes(gateway)) {
         screen(
-          "Trust this OpenClaw gateway?",
-          "Sign-ins you start in this browser will be sent to the address below. Continue only if this is your own OpenClaw gateway.",
-          { gateway, forget: true },
+          "Is this your OpenClaw?",
+          "This sign-in will send you back to the address below when you finish.",
+          { gateway },
         );
         return;
       }
@@ -167,7 +188,7 @@ export function runRelay({ document, url, storage, replace, now, locked }) {
     });
   }
   el("continue").onclick = () => {
-    screen("Connecting to OpenClaw", "Returning to your gateway.");
+    screen("Connecting to OpenClaw", "Returning to your OpenClaw.");
     return start(true);
   };
   el("cancel").onclick = () =>

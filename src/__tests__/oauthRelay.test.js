@@ -56,7 +56,7 @@ it("cancel does not alter either store, even if other sign-ins have expired", as
   savePending({ old: pendingEntry({ expiresAt: now - 1 }) });
   const before = storeSnapshot();
   await open("start", { gateway, state: "s" });
-  expect(document.getElementById("forget").hidden).toBe(false);
+  expect(document.getElementById("forget").hidden).toBe(true);
   click("cancel");
   expect(document.getElementById("title").textContent).toBe("Nothing was changed");
   expect(storeSnapshot()).toEqual(before);
@@ -305,13 +305,16 @@ it.each(["start", "callback"])(
   },
 );
 
-it.each(["start", "callback"])(
-  "forgets only the relay’s trust and pending data from %s",
-  async (path) => {
+it.each([
+  ["start", { state: "s" }],
+  ["callback", { state: "s", code: "c" }],
+])(
+  "forgets only the relay’s trust and pending data from the %s error screen",
+  async (path, params) => {
     trusted(["https://other.example"]);
     savePending({ other: pendingEntry() });
     localStorage.setItem("unrelated", "keep");
-    await open(path, { gateway, state: "s", code: "c" });
+    await open(path, params);
     expect(document.getElementById("forget").hidden).toBe(false);
     click("forget");
     expect(saved(gatewaysKey)).toBeNull();
@@ -320,6 +323,29 @@ it.each(["start", "callback"])(
     expect(replace).not.toHaveBeenCalled();
   },
 );
+
+it("asks about a new address with the whole origin as text and Cancel before the confirming button", async () => {
+  await open("start", { gateway: "https://my.openclaw.example:8443", state: "s" });
+  expect(document.getElementById("title").textContent).toBe("Is this your OpenClaw?");
+  const address = document.getElementById("gateway");
+  expect(address.textContent).toBe("https://my.openclaw.example:8443");
+  expect([...address.children].map((part) => [part.textContent, part.className])).toEqual([
+    ["https://", ""],
+    ["my.", "host"],
+    ["openclaw.", "host"],
+    ["example", "host"],
+    [":8443", ""],
+  ]);
+  expect(document.getElementById("risk").hidden).toBe(false);
+  expect([...document.getElementById("actions").children].map((button) => button.id)).toEqual([
+    "cancel",
+    "continue",
+  ]);
+  expect(document.getElementById("forget").hidden).toBe(true);
+  click("cancel");
+  expect(address.textContent).toBe("");
+  expect(document.getElementById("risk").hidden).toBe(true);
+});
 
 function savePending(entries) {
   localStorage.setItem(pendingKey, JSON.stringify(entries));
