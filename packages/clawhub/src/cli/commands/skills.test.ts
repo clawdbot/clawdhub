@@ -415,6 +415,16 @@ describe("cmdSearch", () => {
     expect(url.searchParams.get("cursor")).toBe("cursor-1");
     expect(url.searchParams.has("mode")).toBe(false);
     expect(mockLog).toHaveBeenCalledWith("Next cursor: cursor-2");
+    expect(mockLog).not.toHaveBeenCalledWith("No skills found.");
+  });
+
+  it("reports an empty prefix search when no cursor remains", async () => {
+    mockGetOptionalAuthToken.mockResolvedValue(undefined);
+    mockApiRequest.mockResolvedValue({ items: [], nextCursor: null });
+
+    await cmdSearch(makeOpts(), "aigroup-", { prefix: true });
+
+    expect(mockLog).toHaveBeenCalledWith("No skills found.");
   });
 
   it("sets exact search mode", async () => {
