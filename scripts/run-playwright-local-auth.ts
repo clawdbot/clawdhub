@@ -25,6 +25,9 @@ const FUNCTION_READY_TIMEOUT_MS = 120_000;
 const POLL_MS = 500;
 const LOCAL_CONVEX_STATE_DIR = ".convex/local/default";
 const LOCAL_ENV_FILE = ".env.local";
+const CONVEX_CLI = "node_modules/convex/bin/main.js";
+// Newer CLIs stop the backend when the no-push bootstrap exits.
+const CONVEX_BOOTSTRAP_CLI = "node_modules/convex-local-auth-bootstrap/bin/main.js";
 const START_TIMEOUT_MS = readPositiveIntegerEnv(
   "PLAYWRIGHT_WEB_SERVER_TIMEOUT_MS",
   DEFAULT_START_TIMEOUT_MS,
@@ -493,9 +496,9 @@ async function runConvexFunctionWhenReady(
   const startedAt = Date.now();
   while (true) {
     const result = runBuffered(
-      "bunx",
+      "node",
       [
-        "convex",
+        CONVEX_CLI,
         "run",
         "--typecheck",
         "disable",
@@ -529,7 +532,8 @@ async function main() {
   if (process.platform === "win32") {
     throw new Error("Local-auth browser tests require Linux or macOS process-group cleanup.");
   }
-  if (!existsSync("node_modules/.bin/vite")) {
+  const dependencyPaths = ["node_modules/.bin/vite", CONVEX_CLI, CONVEX_BOOTSTRAP_CLI];
+  if (dependencyPaths.some((path) => !existsSync(path))) {
     console.log("Installing dependencies for the Playwright local-auth e2e runner...");
     await runRequired("bun", ["install", "--frozen-lockfile"], process.env);
   }
@@ -614,8 +618,7 @@ async function main() {
 
   console.log(`Starting local Convex at ${convexUrl} with isolated e2e state.`);
   const convexArgs = [
-    // Newer CLIs stop the backend when the no-push bootstrap exits.
-    "node_modules/convex-local-auth-bootstrap/bin/main.js",
+    CONVEX_BOOTSTRAP_CLI,
     "dev",
     "--env-file",
     envFile,
@@ -659,12 +662,12 @@ async function main() {
     { name: "SITE_URL", value: appUrl },
   ]);
 
-  spawnManaged("bunx", ["convex", "logs", "--history", "0"], e2eEnv);
+  spawnManaged("node", [CONVEX_CLI, "logs", "--history", "0"], e2eEnv);
   console.log("Pushing local Convex functions with the test environment configured.");
   await runRequired(
-    "bunx",
+    "node",
     [
-      "convex",
+      CONVEX_CLI,
       "run",
       "--push",
       "--inline-query",

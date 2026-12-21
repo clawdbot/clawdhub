@@ -54,7 +54,7 @@ jobs:
 
       - name: Update Convex AI files
         run: |
-          "$(bun pm bin)/convex" ai-files update
+          node node_modules/convex/bin/main.js ai-files update
 
       - name: Preserve repository AI guidance
         run: |
