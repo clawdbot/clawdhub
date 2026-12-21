@@ -207,13 +207,9 @@ function devAuthDeploymentMarker(deployment: string) {
 
 function getLocalUrlPort(url: string, label: string) {
   const parsed = new URL(url);
-  const isLocalhost =
-    parsed.hostname === "127.0.0.1" ||
-    parsed.hostname === "localhost" ||
-    parsed.hostname === "::1" ||
-    parsed.hostname === "[::1]";
+  const isLocalhost = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost";
   if (!isLocalhost) {
-    throw new Error(`${label} must be a localhost URL for the local-auth runner: ${url}`);
+    throw new Error(`${label} must use IPv4 loopback for the local-auth runner: ${url}`);
   }
 
   const port = Number(parsed.port);
@@ -440,12 +436,20 @@ async function startLocalConvex(
         LOCAL_CONVEX_STATE_DIR,
         new URL(convexUrl),
         new URL(convexSiteUrl),
+        env,
       );
-      child = spawnManaged(backend.executable, backend.args, {
-        ...env,
-        RUST_LOG: env.RUST_LOG ?? "warn",
+      const owner = spawnManaged(
+        "bun",
+        ["scripts/playwright-local-convex.ts"],
+        { ...env, RUST_LOG: env.RUST_LOG ?? "warn" },
+        process.cwd(),
+        ["inherit", "inherit", "inherit", "ipc"],
+      );
+      child = owner;
+      await once(owner, "spawn");
+      await new Promise<void>((resolve, reject) => {
+        owner.send(backend, (error) => (error ? reject(error) : resolve()));
       });
-      await once(child, "spawn");
       const instanceUrl = new URL("/instance_name", convexUrl).href;
       await waitUntilReachable(instanceUrl, "Local Convex", child);
       const instance = await fetch(instanceUrl, {

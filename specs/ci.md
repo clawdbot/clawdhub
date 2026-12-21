@@ -138,7 +138,7 @@ set before the first push. Application readiness checks never republish code,
 and no development watcher can push again while the app builds. The CLI stops
 its backend after the no-push bootstrap. The runner starts the provisioned
 binary on the same loopback ports, verifies its deployment identity, and owns
-its process group through cleanup.
+its process group through a supervisor that also handles abrupt runner exit.
 
 CI pins the local-auth backend with `PLAYWRIGHT_LOCAL_AUTH_BACKEND_VERSION`.
 Before bootstrap, it restores the versioned binary cache or downloads the Linux
