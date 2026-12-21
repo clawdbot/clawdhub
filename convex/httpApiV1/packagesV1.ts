@@ -794,6 +794,7 @@ async function searchPackageCatalog(
     query: string;
     limit: number;
     family?: "skill" | "code-plugin" | "bundle-plugin" | "template";
+    pluginsOnly?: boolean;
     channel?: "official" | "community" | "private";
     isOfficial?: boolean;
     highlightedOnly?: boolean;
@@ -811,6 +812,7 @@ async function searchPackageCatalog(
       query: args.query,
       limit: args.limit,
       family: args.family,
+      pluginsOnly: args.pluginsOnly,
       channel: args.channel,
       isOfficial: args.isOfficial,
       highlightedOnly: args.highlightedOnly,
@@ -3403,7 +3405,6 @@ async function searchPackages(
   request: Request,
   options?: {
     includeSkills?: boolean;
-    pluginFamilies?: Array<"code-plugin" | "bundle-plugin">;
     pluginConnectors?: readonly PluginConnector[];
   },
 ) {
@@ -3485,50 +3486,20 @@ async function searchPackages(
       },
     );
   } else if (family || !includeSkills) {
-    if (!family && options?.pluginFamilies?.length) {
-      const pluginResults = await Promise.all(
-        options.pluginFamilies.map((pluginFamily) =>
-          searchPackageCatalog(ctx, {
-            query: queryText,
-            limit,
-            family: pluginFamily,
-            channel: channelParam.value,
-            isOfficial: isOfficial.value,
-            highlightedOnly: highlightedOnly || undefined,
-            createdAfter,
-            category,
-            topic,
-            excludedScanStatuses: excludedScanStatuses.value,
-            viewerUserId: viewerUserId ?? undefined,
-          }),
-        ),
-      );
-      const seen = new Set<string>();
-      results = pluginResults
-        .flat()
-        .filter((entry) => {
-          const key = `${entry.package.family}:${entry.package.name}`;
-          if (seen.has(key)) return false;
-          seen.add(key);
-          return true;
-        })
-        .sort(compareCatalogSearchEntries)
-        .slice(0, limit);
-    } else {
-      results = await searchPackageCatalog(ctx, {
-        query: queryText,
-        limit,
-        family,
-        channel: channelParam.value,
-        isOfficial: isOfficial.value,
-        highlightedOnly: highlightedOnly || undefined,
-        createdAfter,
-        category,
-        topic,
-        excludedScanStatuses: excludedScanStatuses.value,
-        viewerUserId: viewerUserId ?? undefined,
-      });
-    }
+    results = await searchPackageCatalog(ctx, {
+      query: queryText,
+      limit,
+      family,
+      pluginsOnly: !family || undefined,
+      channel: channelParam.value,
+      isOfficial: isOfficial.value,
+      highlightedOnly: highlightedOnly || undefined,
+      createdAfter,
+      category,
+      topic,
+      excludedScanStatuses: excludedScanStatuses.value,
+      viewerUserId: viewerUserId ?? undefined,
+    });
   } else {
     const [packageResults, skillResults] = await Promise.all([
       searchPackageCatalog(ctx, {
@@ -4431,7 +4402,6 @@ export async function pluginsGetRouterV1Handler(
   ) {
     return await searchPackages(ctx, request, {
       includeSkills: false,
-      pluginFamilies: ["code-plugin", "bundle-plugin"],
       pluginConnectors: connectors,
     });
   }

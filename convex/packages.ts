@@ -64,7 +64,6 @@ import {
   appendPackageModerationEventLog,
 } from "./lib/artifactModeration";
 import { setPackageFeaturedForActor } from "./lib/badgeWrites";
-import { compareCatalogSearchEntries } from "./lib/catalogPage";
 import {
   type CatalogTextMatch as PackageSearchMatch,
   matchCatalogText,
@@ -98,6 +97,7 @@ import {
   canReadInitialPluginFamilyPage,
 } from "./lib/initialPluginFamilyRead";
 import { toDayKey } from "./lib/leaderboards";
+import { officialBrandMatch, officialBrandPrefixes, officialBrandKey } from "./lib/officialBrand";
 import { isOfficialPublisher, toPublicPublisherWithOfficial } from "./lib/officialPublishers";
 import { verifyOpenClawPublishAuthorization } from "./lib/openClawPublishAuthorization";
 import { getPackageReleaseArtifactSha256, packageArtifactSummary } from "./lib/packageArtifacts";
@@ -4529,6 +4529,7 @@ export const searchPublic = query({
 export const searchForViewerInternal = internalQuery({
   args: {
     query: v.string(),
+    pluginsOnly: v.optional(v.boolean()),
     limit: v.optional(v.number()),
     family: v.optional(
       v.union(
@@ -4570,47 +4571,51 @@ export const searchPublicDiscoveryBatchInternal = internalQuery({
     }
     // Share only within this transaction and identical family/filter/limit scope.
     // Each term retains canonical recall and ranking without rereading common catalog rows.
-    const families = (["code-plugin", "bundle-plugin"] as const).map((family) => ({
-      family,
-      reads: { publicItems: new Map() } as PackageSearchBatchReads,
-    }));
+    const reads: PackageSearchBatchReads = { publicItems: new Map() };
     const results = [];
     for (const queryText of args.queries) {
-      const entries = (
-        await Promise.all(
-          families.map(({ family, reads }) =>
-            searchPackagesImpl(ctx, { query: queryText, family, limit }, reads),
-          ),
-        )
-      ).flat();
+      const entries = await searchPackagesImpl(
+        ctx,
+        { query: queryText, pluginsOnly: true, limit },
+        reads,
+      );
       results.push({
         query: queryText,
-        identities: entries
-          .sort(compareCatalogSearchEntries)
-          .slice(0, limit)
-          .map((entry) => `plugin:${entry.package.name}`),
+        identities: entries.map((entry) => `plugin:${entry.package.name}`),
       });
     }
     return results;
   },
 });
 
+type PackageSearchArgs = {
+  query: string;
+  limit?: number;
+  family?: PackageFamily;
+  pluginsOnly?: boolean;
+  channel?: PackageChannel;
+  isOfficial?: boolean;
+  highlightedOnly?: boolean;
+  category?: string;
+  topic?: string;
+  createdAfter?: number;
+  excludedScanStatuses?: PackageListScanStatus[];
+  viewerUserId?: Id<"users">;
+};
+
+function pluginBrandNames(pkg: {
+  name: string;
+  displayName: string;
+  runtimeId?: string | null;
+  ownerHandle?: string | null;
+}) {
+  return [pkg.displayName, pkg.runtimeId, pkg.name.split("/").at(-1), pkg.ownerHandle];
+}
+
 async function searchPackagesImpl(
   ctx: DbReaderCtx,
-  args: {
-    query: string;
-    limit?: number;
-    family?: PackageFamily;
-    channel?: PackageChannel;
-    isOfficial?: boolean;
-    highlightedOnly?: boolean;
-    category?: string;
-    topic?: string;
-    createdAfter?: number;
-    excludedScanStatuses?: PackageListScanStatus[];
-    viewerUserId?: Id<"users">;
-  },
-  batchReads?: PackageSearchBatchReads,
+  args: PackageSearchArgs,
+  batchReads: PackageSearchBatchReads = { publicItems: new Map() },
 ) {
   const queryText = args.query.trim().toLowerCase();
   if (!queryText) return [];
@@ -4635,58 +4640,15 @@ async function searchPackagesImpl(
   if (args.topic !== undefined && !topic) return [];
   const publicItem = (digest: PackageDigestLike, featuredAt?: number) => {
     const id = String(digest.packageId);
-    let item = batchReads?.publicItems.get(id);
+    let item = batchReads.publicItems.get(id);
     if (!item) {
       item = toPublicPackageListItem(ctx, digest, featuredAt, readCache);
-      batchReads?.publicItems.set(id, item);
+      batchReads.publicItems.set(id, item);
     }
     return item;
   };
-  if (args.highlightedOnly) {
-    const highlightedEntries = await fetchHighlightedPackageEntries(
-      ctx,
-      { ...args, category, topic },
-      "explicit-featured",
-      readCache,
-    );
-    const entries = highlightedEntries
-      .filter(({ digest }) => digestMatchesFilters(digest, { ...args, category, topic }))
-      .filter(({ digest }) =>
-        args.createdAfter === undefined ? true : digest.createdAt >= args.createdAfter,
-      )
-      .filter(
-        ({ digest }) =>
-          !digest.scanStatus || !args.excludedScanStatuses?.includes(digest.scanStatus),
-      )
-      .map(({ digest, featuredAt }) => {
-        const match = packageSearchMatch(digest, queryText);
-        return match ? { ...match, package: digest, featuredAt } : null;
-      })
-      .filter(
-        (
-          entry,
-        ): entry is PackageSearchMatch & {
-          package: PackageDigestLike;
-          featuredAt: number;
-        } => Boolean(entry),
-      )
-      .sort(comparePackageSearchMatches)
-      .slice(0, targetCount);
-    const results: Array<
-      PackageSearchMatch & { rankingOfficial: boolean; package: PublicPackageListItem }
-    > = [];
-    for (const entry of entries) {
-      results.push({
-        score: entry.score,
-        rankTier: entry.rankTier,
-        rankingOfficial: entry.package.isOfficial,
-        package: await publicItem(entry.package, entry.featuredAt),
-      });
-    }
-    return results;
-  }
-
-  const searchFamilies = [args.family];
+  const pluginFamilies = ["code-plugin", "bundle-plugin"] as const;
+  const searchFamilies = args.pluginsOnly ? pluginFamilies : [args.family];
   const buildSearchDigestQuery = (family: PackageFamily | undefined, isOfficial?: boolean) =>
     topic
       ? buildPackageTopicDigestQuery(ctx, {
@@ -4707,39 +4669,48 @@ async function searchPackagesImpl(
             channel: args.channel,
             isOfficial,
           });
-  const matches: Array<
-    PackageSearchMatch & { rankingOfficial: boolean; package: PublicPackageListItem }
-  > = [];
-  const seen = new Set<string>();
+  type RankedMatch = PackageSearchMatch & {
+    rankingOfficial: boolean;
+    package: PublicPackageListItem;
+  };
+  const matches = new Map<string, RankedMatch>();
+  const candidates = new Map<string, PackageDigestLike>();
+  let canonicalQuery: string | undefined;
   const shouldRecallOfficial =
     args.isOfficial === true ||
     (args.isOfficial === undefined && args.channel !== "community" && args.channel !== "private");
   const highlighted =
-    batchReads?.highlighted ??
-    fetchHighlightedPackageEntries(ctx, { ...args, category, topic }, "automatic", readCache);
+    batchReads.highlighted ??
+    fetchHighlightedPackageEntries(
+      ctx,
+      { ...args, families: args.pluginsOnly ? [...pluginFamilies] : undefined, category, topic },
+      args.highlightedOnly ? "explicit-featured" : "automatic",
+      readCache,
+    );
   const official =
-    batchReads?.official ??
-    (shouldRecallOfficial
+    batchReads.official ??
+    (!args.highlightedOnly && shouldRecallOfficial
       ? Promise.all(
           searchFamilies.map(async (family) =>
             buildSearchDigestQuery(family, true).order("desc").take(MAX_PUBLIC_LIST_PAGE_SIZE),
           ),
         )
       : Promise.resolve([]));
-  if (batchReads) {
-    batchReads.highlighted = highlighted;
-    batchReads.official = official;
-  }
-  const [highlightedEntries, officialDigestGroups, directDigests] = await Promise.all([
-    highlighted,
-    official,
-    category && !topic && args.family !== "claw"
+  batchReads.highlighted = highlighted;
+  batchReads.official = official;
+  const skipDirect = args.highlightedOnly || (category && !topic && args.family !== "claw");
+  const readDirect = (term: string) =>
+    skipDirect
       ? Promise.resolve([])
       : Promise.all(
           searchFamilies.map(
-            async (family) => await resolveDirectPackageSearchDigests(ctx, queryText, family),
+            async (family) => await resolveDirectPackageSearchDigests(ctx, term, family),
           ),
-        ).then((results) => results.flat()),
+        ).then((results) => results.flat());
+  const [highlightedEntries, officialDigestGroups, directDigests] = await Promise.all([
+    highlighted,
+    official,
+    readDirect(queryText),
   ]);
   const featuredAtByPackage = new Map(
     highlightedEntries.map(({ digest, featuredAt }) => [String(digest.packageId), featuredAt]),
@@ -4751,40 +4722,104 @@ async function searchPackagesImpl(
     ...officialDigestGroups.flat().filter((digest) => digest.isOfficial),
     ...directDigests,
   ];
-  const collectDigestMatches = async (digests: PackageDigestLike[]) => {
+  const explicitComposio = tokenize(queryText).includes("composio");
+  let composioPublisher: ReturnType<typeof getPublisherByHandle> | undefined;
+  const composioNames = new Set<string>();
+  let preferAlternatives = false;
+  let foundBrand = false;
+  const collectDigestMatches = async (digests: Iterable<PackageDigestLike>, term: string) => {
     for (const digest of digests) {
-      if (seen.has(digest.packageId)) continue;
-      const match = packageSearchMatch(digest, queryText);
-      // When filtering by live organization status, reject unrelated text
-      // before doing any publisher lookups across the bounded fallback window.
-      if (!match && args.isOfficial !== undefined) continue;
+      const plugin = digest.family === "code-plugin" || digest.family === "bundle-plugin";
+      if (args.pluginsOnly && !plugin) continue;
+      const lexical = packageSearchMatch(digest, term);
+      const brand = plugin && officialBrandMatch(term, ...pluginBrandNames(digest));
+      if (!lexical && !brand && (args.isOfficial !== undefined || digest.family !== "claw"))
+        continue;
       if (!(await canViewPackage(digest))) continue;
       if (!(await digestMatchesSearchFilters(ctx, digest, { ...args, topic }, readCache))) continue;
       if (!(await isTemplateCatalogPublisherAvailable(ctx, digest, readCache.publishers))) {
         skippedUnavailableTemplate = true;
         continue;
       }
-      if (!match) continue;
-      seen.add(digest.packageId);
-      matches.push({
-        ...match,
-        rankingOfficial: digest.isOfficial,
-        package: await publicItem(digest, featuredAtByPackage.get(String(digest.packageId))),
-      });
+      if (!lexical && !brand) continue;
+      const item = await publicItem(digest, featuredAtByPackage.get(String(digest.packageId)));
+      const rankTier = item.isOfficial && brand ? (brand === "exact" ? -2 : -1) : lexical?.rankTier;
+      if (rankTier === undefined) continue;
+      const entry = {
+        score: lexical?.score ?? 0,
+        rankTier,
+        rankingOfficial: plugin ? item.isOfficial : digest.isOfficial,
+        package: item,
+      };
+      const prior = matches.get(digest.packageId);
+      if (!prior || comparePackageSearchMatches(entry, prior) < 0)
+        matches.set(digest.packageId, entry);
+      if (plugin) {
+        const fromComposio =
+          !explicitComposio &&
+          digest.ownerPublisherId &&
+          digest.ownerPublisherId ===
+            (await (composioPublisher ??= getPublisherByHandle(ctx, "composio")))?._id;
+        if (fromComposio) composioNames.add(item.name);
+        else if (item.isOfficial) {
+          preferAlternatives = true;
+          if (brand) foundBrand = true;
+        }
+      }
     }
   };
-  await collectDigestMatches(candidateDigests);
+  const collectCandidates = async (digests: PackageDigestLike[]) => {
+    const fresh = digests.filter((digest) => {
+      if (candidates.has(digest.packageId)) return false;
+      candidates.set(digest.packageId, digest);
+      return true;
+    });
+    await collectDigestMatches(fresh, queryText);
+    if (canonicalQuery) await collectDigestMatches(fresh, canonicalQuery);
+  };
+  const eligibleMatches = () =>
+    [...matches.values()].filter(
+      (entry) => !preferAlternatives || !composioNames.has(entry.package.name),
+    );
+  await collectCandidates(candidateDigests);
+  if (
+    !foundBrand &&
+    !skipDirect &&
+    args.isOfficial !== false &&
+    (!args.family || args.family === "code-plugin" || args.family === "bundle-plugin")
+  ) {
+    const brandFamilies = args.family ? [args.family] : pluginFamilies;
+    const groups = await Promise.all(
+      officialBrandPrefixes(queryText).flatMap((prefix) =>
+        brandFamilies.map((family) =>
+          ctx.db
+            .query("packageSearchDigest")
+            .withSearchIndex("search_by_display_name", (q) =>
+              q.search("displayName", prefix).eq("softDeletedAt", undefined).eq("family", family),
+            )
+            .take(8),
+        ),
+      ),
+    );
+    await collectCandidates(groups.flat());
+  }
 
   // Demoted exact hits never satisfy the collection quota: the fallback scan
   // must still gather the adopted lexical alternatives they are ranked against
   // (top-1 queries would otherwise return a name squat unchallenged).
   const authoritativeMatchCount = () =>
-    matches.filter(
+    eligibleMatches().filter(
       (entry) =>
         !isDemotedExactMatch(entry, packageTrustSignals(entry.package, entry.rankingOfficial)),
     ).length;
 
-  if (authoritativeMatchCount() < targetCount) {
+  let collectedFamilyRecovery = false;
+  const collectFallback = async () => {
+    if (
+      args.highlightedOnly ||
+      (authoritativeMatchCount() >= targetCount && !(composioNames.size > 0 && !preferAlternatives))
+    )
+      return;
     const requiresWideScan =
       typeof args.isOfficial === "boolean" ||
       args.family === "claw" ||
@@ -4796,7 +4831,7 @@ async function searchPackagesImpl(
     // Search is a ranked, non-paginated result. A bounded take keeps the full
     // candidate window in one Convex query, including hidden legacy Templates.
     const fallback =
-      batchReads?.fallback ??
+      batchReads.fallback ??
       Promise.all(
         searchFamilies.map(
           async (family) =>
@@ -4805,11 +4840,13 @@ async function searchPackagesImpl(
               .take(scanLimit)) as PackageDigestLike[],
         ),
       ).then((groups) => groups.flat());
-    if (batchReads) batchReads.fallback = fallback;
+    batchReads.fallback = fallback;
     const fallbackDigests = await fallback;
-    await collectDigestMatches(fallbackDigests);
+    await collectCandidates(fallbackDigests);
     if (
+      !collectedFamilyRecovery &&
       !args.family &&
+      !args.pluginsOnly &&
       (fallbackDigests.some((digest) => digest.family === "claw") || skippedUnavailableTemplate) &&
       authoritativeMatchCount() < targetCount
     ) {
@@ -4825,11 +4862,37 @@ async function searchPackagesImpl(
               )) as PackageDigestLike[],
         ),
       );
-      await collectDigestMatches(recoveryGroups.flat());
+      collectedFamilyRecovery = true;
+      await collectCandidates(recoveryGroups.flat());
+    }
+  };
+  await collectFallback();
+
+  const pluginSearch =
+    args.pluginsOnly || args.family === "code-plugin" || args.family === "bundle-plugin";
+  const rankedMatches = () =>
+    eligibleMatches().sort(
+      (a, b) =>
+        (pluginSearch ? Number(b.package.isOfficial) - Number(a.package.isOfficial) : 0) ||
+        comparePackageSearchMatches(a, b),
+    );
+  const ranked = rankedMatches();
+  const best = ranked[0];
+  if (best && best.rankTier < 0 && !queryText.startsWith("@") && !explicitComposio) {
+    const label = pluginBrandNames(best.package).find(
+      (name) =>
+        name && officialBrandMatch(queryText, name) === (best.rankTier === -2 ? "exact" : "typo"),
+    );
+    const canonical = label && officialBrandKey(label);
+    if (canonical && canonical !== queryText) {
+      canonicalQuery = canonical;
+      await collectDigestMatches(candidates.values(), canonical);
+      await collectCandidates(await readDirect(canonical));
+      await collectFallback();
+      return rankedMatches().slice(0, targetCount);
     }
   }
-
-  return matches.sort(comparePackageSearchMatches).slice(0, targetCount);
+  return ranked.slice(0, targetCount);
 }
 
 export const getPackageByNameInternal = internalQuery({

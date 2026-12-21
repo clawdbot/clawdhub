@@ -21,7 +21,13 @@ Numeric scores, popularity, and recency may order results inside those broad tie
 
 ## Creator search
 
-For nonempty queries, put matching official users and organizations ahead of community creators, then paginate. The header suggestions and full search results share this order. Preserve the directory’s downloads, stars, published count, and display name ordering within each group and for unfiltered browsing. Official status does not bypass visibility or text matching.
+For nonempty queries, include the bounded official publisher set in candidate selection before ranking and pagination. Among Official creators, prefer the matching complete handle, then the matching display name. Case and punctuation differences do not change a brand match; one adjacent transposition in a sufficiently long name is eligible as a correction. These matches rank identities but never merge them. Otherwise preserve the directory’s downloads, stars, published count, and display name ordering. Official status does not bypass visibility or text matching.
+
+## Official plugin discovery
+
+For a nonempty plugin discovery query, return matching Official plugins first. If any eligible Official plugin from a publisher other than Composio matches the query, omit plugins owned by Composio. Apply this to the whole ranked candidate set before pagination, including partial queries. The rule is by actual publisher, not by product name or a table of equivalent apps. Preserve explicit Composio searches and identifiers, queries where Composio is the only Official match, unfiltered browsing, and direct access.
+
+Only the website suggestion menu narrows a category to a single confident Official brand match. Full search and registry consumers retain the rest of the eligible results.
 
 ## Canonical mixed skill search
 
@@ -32,7 +38,7 @@ For nonempty queries, put matching official users and organizations ahead of com
 - Matching Official and Featured candidates form one curated group ahead of community candidates. Within each group, preserve relevance ordering, then use ClawHub-observed rolling 60-day installs, rolling Bookmarks, and freshness.
 - Lifetime ClawHub downloads, lifetime OpenClaw installs, skills.sh lifetime installs, GitHub stars, scanner status, and cross-source percentile normalization have zero ordering weight. They may still be returned as clearly labeled metadata.
 - Native public-browse/installability checks and external `active && publicVisible && installable && observed-only && !tombstoned` checks run before ranking. Upstream scanner observations remain source metadata, not a ClawHub verdict.
-- The canonical result includes a ClawHub route, source link, publisher/official metadata, install reference, source identity, trust metadata, rolling metrics, and the native rendering payload when applicable. HTTP, CLI, and web consumers preserve the action order by default.
+- The canonical result includes a ClawHub route, source link, publisher/official metadata, install reference, source identity, trust metadata, rolling metrics, and the native rendering payload when applicable. HTTP, CLI, and web consumers preserve the action order by default. When Official and Community sections would reverse two skills, the Skills and All tabs keep a single ungrouped list instead.
 
 External install references use `skills-sh:<owner>/<repo>/<slug>` and their canonical ClawHub routes use `/skills-sh/<owner>/<repo>/<slug>`.
 

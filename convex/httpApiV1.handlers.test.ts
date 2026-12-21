@@ -12945,7 +12945,7 @@ describe("httpApiV1 handlers", () => {
         runQuery: (_ref: unknown, args: Record<string, unknown>) =>
           typeof args.name === "string"
             ? getPackage(args.name)
-            : args.family === "bundle-plugin"
+            : args.pluginsOnly
               ? (options.results ?? [])
               : [],
       });
@@ -13085,96 +13085,51 @@ describe("httpApiV1 handlers", () => {
     });
   });
 
-  it("plugins search defaults to plugin package families", async () => {
-    const runQuery = vi.fn((_, args: Record<string, unknown>) => {
-      if (args.family === "code-plugin") {
-        return [
-          {
-            score: 10,
-            package: {
-              name: "weather-code",
-              displayName: "Weather Code",
-              family: "code-plugin",
-              channel: "community",
-              isOfficial: false,
-              createdAt: 10,
-              updatedAt: 100,
-            },
-          },
-        ];
-      }
-      if (args.family === "bundle-plugin") {
-        return [
-          {
-            score: 10,
-            package: {
-              name: "weather-bundle",
-              displayName: "Weather Bundle",
-              family: "bundle-plugin",
-              channel: "community",
-              isOfficial: false,
-              createdAt: 20,
-              updatedAt: 200,
-            },
-          },
-        ];
-      }
-      throw new Error(`unexpected family ${String(args.family)}`);
-    });
-
+  it("passes filter and limit to the combined plugin search and preserves its order", async () => {
+    const results = [
+      {
+        score: 10,
+        package: makeCatalogItem("weather-bundle", { family: "bundle-plugin", updatedAt: 200 }),
+      },
+      {
+        score: 10,
+        package: makeCatalogItem("weather-code", { family: "code-plugin", updatedAt: 100 }),
+      },
+    ];
+    const runQuery = vi
+      .fn()
+      .mockResolvedValue(
+        results.map((entry) => ({ ...entry, rankTier: 1, rankingOfficial: false })),
+      );
     const response = await __handlers.pluginsGetRouterV1Handler(
       makeCtx({ runQuery }),
       new Request("https://example.com/api/v1/plugins/search?q=weather&category=tools&limit=7"),
     );
-
     expect(response.status).toBe(200);
-    expect(
-      (await response.json()).results.map(
-        (entry: { package: { name: string } }) => entry.package.name,
-      ),
-    ).toEqual(["weather-bundle", "weather-code"]);
-    const families = runQuery.mock.calls.map(([, args]) => (args as { family?: string }).family);
-    expect(families).toEqual(["code-plugin", "bundle-plugin"]);
-    for (const [, args] of runQuery.mock.calls) {
-      expect(args).toEqual(
-        expect.objectContaining({
-          query: "weather",
-          category: "tools",
-          limit: 7,
-        }),
-      );
-    }
+    expect((await response.json()).results).toEqual(results);
+    expect(runQuery).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({ query: "weather", category: "tools", limit: 7, pluginsOnly: true }),
+    );
   });
 
   it.each(["clawhub-web", "openclaw-control-ui"] as const)(
     "records one marked %s plugin search from the exact combined visible response",
     async (source) => {
       const observationWrites: Record<string, unknown>[] = [];
-      const runQuery = vi.fn((_, args: Record<string, unknown>) => {
-        if (args.family === "code-plugin") {
-          return [
-            {
-              score: 10,
-              package: {
-                ...makeCatalogItem("weather-code", { family: "code-plugin", updatedAt: 100 }),
-                isOfficial: true,
-              },
-            },
-          ];
-        }
-        if (args.family === "bundle-plugin") {
-          return [
-            {
-              score: 8,
-              package: makeCatalogItem("weather-bundle", {
-                family: "bundle-plugin",
-                updatedAt: 80,
-              }),
-            },
-          ];
-        }
-        throw new Error(`unexpected family ${String(args.family)}`);
-      });
+      const runQuery = vi.fn().mockResolvedValue([
+        {
+          score: 10,
+          package: {
+            ...makeCatalogItem("weather-code", { family: "code-plugin", updatedAt: 100 }),
+            isOfficial: true,
+          },
+        },
+        {
+          score: 8,
+          package: makeCatalogItem("weather-bundle", { family: "bundle-plugin", updatedAt: 80 }),
+        },
+      ]);
       const ctx = makeCtx({
         runQuery,
         runMutation: (_mutation: unknown, args: Record<string, unknown>) => {
@@ -13343,10 +13298,10 @@ describe("httpApiV1 handlers", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(runQuery).toHaveBeenCalledTimes(2);
-    for (const [, args] of runQuery.mock.calls) {
-      expect(args).toEqual(expect.objectContaining({ createdAfter: 123 }));
-    }
+    expect(runQuery).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({ pluginsOnly: true, createdAfter: 123 }),
+    );
   });
 
   it("plugins search maps retired v1 category filters to controlled categories", async () => {
@@ -13382,66 +13337,13 @@ describe("httpApiV1 handlers", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(runQuery).toHaveBeenCalledTimes(2);
-    for (const [, args] of runQuery.mock.calls) {
-      expect(args).toEqual(
-        expect.objectContaining({
-          excludedScanStatuses: ["pending", "suspicious"],
-        }),
-      );
-    }
-  });
-
-  it("plugins search dedupes and sorts results from both plugin families", async () => {
-    const runQuery = vi.fn((_, args: Record<string, unknown>) => {
-      if (args.family === "code-plugin") {
-        return [
-          {
-            score: 10,
-            package: makeCatalogItem("shared-plugin", { family: "code-plugin", updatedAt: 100 }),
-          },
-          {
-            score: 50,
-            package: makeCatalogItem("plugin-code", { family: "code-plugin", updatedAt: 50 }),
-          },
-        ];
-      }
-      if (args.family === "bundle-plugin") {
-        return [
-          {
-            score: 70,
-            package: makeCatalogItem("plugin-bundle", { family: "bundle-plugin", updatedAt: 80 }),
-          },
-          {
-            score: 10,
-            package: makeCatalogItem("shared-plugin", {
-              family: "bundle-plugin",
-              updatedAt: 60,
-            }),
-          },
-        ];
-      }
-      throw new Error(`unexpected family ${String(args.family)}`);
-    });
-
-    const response = await __handlers.pluginsGetRouterV1Handler(
-      makeCtx({ runQuery }),
-      new Request("https://example.com/api/v1/plugins/search?q=plugin&limit=3"),
+    expect(runQuery).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      expect.objectContaining({
+        pluginsOnly: true,
+        excludedScanStatuses: ["pending", "suspicious"],
+      }),
     );
-
-    expect(response.status).toBe(200);
-    expect(
-      (await response.json()).results.map(
-        (entry: { score: number; package: { family: string; name: string } }) => ({
-          family: entry.package.family,
-          name: entry.package.name,
-        }),
-      ),
-    ).toEqual([
-      { family: "bundle-plugin", name: "plugin-bundle" },
-      { family: "code-plugin", name: "plugin-code" },
-      { family: "code-plugin", name: "shared-plugin" },
-    ]);
   });
 
   it("plugins search ignores client-only sort and cursor params", async () => {
@@ -13478,63 +13380,6 @@ describe("httpApiV1 handlers", () => {
       expect(await response.text()).toBe("Invalid plugin category");
       expect(runQuery).not.toHaveBeenCalled();
     }
-  });
-
-  it("plugins search keeps matching official and featured results first across families", async () => {
-    const runQuery = vi.fn((_, args: Record<string, unknown>) => {
-      if (args.family === "code-plugin") {
-        return [
-          {
-            score: 10,
-            rankTier: 1,
-            package: makeCatalogItem("name-plugin", { family: "code-plugin", updatedAt: 100 }),
-          },
-          {
-            score: 20,
-            rankTier: 3,
-            package: {
-              ...makeCatalogItem("featured-summary-plugin", {
-                family: "code-plugin",
-                updatedAt: 75,
-              }),
-              featuredAt: 75,
-            },
-          },
-        ];
-      }
-      if (args.family === "bundle-plugin") {
-        return [
-          {
-            score: 15,
-            rankTier: 2,
-            package: {
-              ...makeCatalogItem("official-topic-plugin", {
-                family: "bundle-plugin",
-                updatedAt: 50,
-              }),
-              channel: "official",
-              isOfficial: true,
-            },
-          },
-        ];
-      }
-      throw new Error(`unexpected family ${String(args.family)}`);
-    });
-
-    const response = await __handlers.pluginsGetRouterV1Handler(
-      makeCtx({ runQuery }),
-      new Request("https://example.com/api/v1/plugins/search?q=plugin&limit=3"),
-    );
-
-    expect(response.status).toBe(200);
-    const body = await response.json();
-    expect(body.results.map((entry: { package: { name: string } }) => entry.package.name)).toEqual([
-      "official-topic-plugin",
-      "featured-summary-plugin",
-      "name-plugin",
-    ]);
-    expect(body.results[0]).not.toHaveProperty("rankTier");
-    expect(body.results[0]).not.toHaveProperty("matchReason");
   });
 
   it("packages list forwards viewerUserId for authenticated private package browsing", async () => {

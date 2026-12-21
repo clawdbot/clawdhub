@@ -14334,10 +14334,19 @@ body:has(.browse-page-borderless-header) .navbar {
   gap: var(--space-3);
 }
 
-.search-results-section-header {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
+.search-correction {
+  margin: 0 0 var(--space-4);
+  color: var(--ink-soft);
+  font-size: var(--fs-sm);
+}
+
+.search-correction strong {
+  color: var(--ink);
+}
+
+.navbar-search-typeahead-panel .search-correction {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
 }
 
 .search-results-section-title {

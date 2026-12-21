@@ -12,6 +12,7 @@ import {
   BrowseTopicChips,
 } from "../../components/BrowseControls";
 import { PluginResultItems } from "../../components/PluginListItem";
+import { SearchCorrection, SearchResultSections } from "../../components/SearchResultSections";
 import { BrowseResultsSkeleton } from "../../components/skeletons/BrowseResultsSkeleton";
 import { Button } from "../../components/ui/button";
 import { analyticsSearchFilter } from "../../lib/analyticsEvents";
@@ -28,6 +29,7 @@ import {
   isRateLimitedPackageApiError,
   type PackageListItem,
 } from "../../lib/packageApi";
+import { findOfficialBrand } from "../../lib/searchPresentation";
 import { useAnalyticsSearchResults } from "../../lib/useAnalyticsSearchResults";
 import { useBrowseTopicSearch } from "../../lib/useBrowseTopicSearch";
 import { useLoadMoreObserver } from "../../lib/useLoadMoreObserver";
@@ -471,6 +473,10 @@ function PluginsIndex() {
   const visibleItems = useMemo(() => {
     return hasQuery ? sortPluginSearchItems(items, activeSort) : items;
   }, [activeSort, hasQuery, items]);
+  const searchResults = hasQuery
+    ? visibleItems.map((plugin) => ({ type: "plugin" as const, plugin }))
+    : [];
+  const brand = search.q && !isLoading ? findOfficialBrand(search.q, searchResults) : null;
   const handleCategoryChange = (slug: string | undefined) => {
     const category = slug && isPluginCategorySlug(slug) ? slug : undefined;
     void navigate({
@@ -716,6 +722,13 @@ function PluginsIndex() {
                 </Link>
               </Button>
             </div>
+          ) : hasQuery ? (
+            <>
+              <SearchCorrection label={brand?.typo ? brand.label : undefined} />
+              <SearchResultSections results={searchResults}>
+                {(rows) => <PluginResultItems items={rows.map((row) => row.plugin)} />}
+              </SearchResultSections>
+            </>
           ) : (
             <div className="browse-list-stack">
               <div className="results-list">

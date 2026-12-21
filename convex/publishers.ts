@@ -14,6 +14,7 @@ import {
   requireUser,
 } from "./lib/access";
 import { GITHUB_ORG_MEMBERSHIP_VERIFICATION_MAX_AGE_MS } from "./lib/githubOrgMemberships";
+import { officialBrandMatch } from "./lib/officialBrand";
 import { isOfficialPublisher, toPublicPublisherWithOfficial } from "./lib/officialPublishers";
 import { hasNoPublishedPackageVersions } from "./lib/packageReleaseVisibility";
 import {
@@ -3161,62 +3162,67 @@ export const listPublicPage = query({
     const queryText = args.query?.trim();
     const offset = args.paginationOpts.cursor ? Number(args.paginationOpts.cursor) : 0;
     const safeOffset = Number.isFinite(offset) && offset > 0 ? Math.trunc(offset) : 0;
-    const officialRows = args.official
-      ? (
-          await Promise.all(
-            (
-              await ctx.db
-                .query("officialPublishers")
-                .withIndex("by_created")
-                .order("desc")
-                .take(MAX_PUBLIC_PUBLISHER_LIST_LIMIT)
-            ).map((row) => ctx.db.get(row.publisherId)),
-          )
-        ).filter((publisher): publisher is Doc<"publishers"> =>
-          Boolean(publisher && !publisher.deletedAt && !publisher.deactivatedAt),
-        )
-      : undefined;
-    const browseRows = officialRows
-      ? officialRows.filter((publisher) => !kindFilter || publisher.kind === kindFilter)
+    const members =
+      queryText || args.official
+        ? await ctx.db
+            .query("officialPublishers")
+            .withIndex("by_created", (q) => q)
+            .take(MAX_OFFICIAL_PUBLISHER_COUNT)
+        : [];
+    const officialIds = new Set(members.map((row) => row.publisherId));
+    const browseRows = args.official
+      ? []
       : await getActivePublisherRowsByDownloads(ctx, kindFilter);
-    const activeRows = queryText
-      ? await collectActivePublisherRowsForListPage(ctx, {
-          kindFilter,
-          queryText,
-          browseRows,
-        })
-      : browseRows;
+    const known = new Set(browseRows.map((publisher) => publisher._id));
+    const officialRows = (
+      await Promise.all([...officialIds].filter((id) => !known.has(id)).map((id) => ctx.db.get(id)))
+    ).filter((publisher): publisher is Doc<"publishers"> =>
+      Boolean(publisher && isPublisherActive(publisher)),
+    );
+    browseRows.push(
+      ...officialRows.filter((publisher) => !kindFilter || publisher.kind === kindFilter),
+    );
+    const activeRows =
+      queryText && !args.official
+        ? await collectActivePublisherRowsForListPage(ctx, {
+            kindFilter,
+            queryText,
+            browseRows,
+          })
+        : browseRows;
     const includeEmptyPublishers = Boolean(queryText);
     const publisherSummaries = await getVisiblePublisherListSummaries(ctx, activeRows, {
       includeEmptyPublishers,
     });
-    const itemSummaries = publisherSummaries.filter(
-      (summary) =>
-        (!kindFilter || summary.item.kind === kindFilter) &&
-        matchesPublisherQuery(summary.item, queryText?.toLowerCase() ?? ""),
-    );
-    // Summaries don't carry badges. Rank before slicing, without hydrating every match.
-    const officialIds =
-      queryText && itemSummaries.length > 1
-        ? new Set(
-            (
-              await ctx.db
-                .query("officialPublishers")
-                .withIndex("by_created", (q) => q)
-                .take(MAX_OFFICIAL_PUBLISHER_COUNT)
-            ).map((row) => row.publisherId),
-          )
-        : null;
-    itemSummaries.sort((a, b) => {
-      if (officialIds) {
-        const priority =
-          Number(officialIds.has(b.publisher._id)) - Number(officialIds.has(a.publisher._id));
-        if (priority) return priority;
-      }
-      return comparePublisherListItems(a.item, b.item);
-    });
+    const needle = queryText?.toLowerCase() ?? "";
+    const itemSummaries = publisherSummaries
+      .flatMap((summary) => {
+        const { item, publisher } = summary;
+        if (kindFilter && item.kind !== kindFilter) return [];
+        const official = Boolean(queryText) && officialIds.has(publisher._id);
+        const handleMatch = official && officialBrandMatch(needle, item.handle);
+        const nameMatch = official && officialBrandMatch(needle, item.displayName);
+        if (!handleMatch && !nameMatch && !matchesPublisherQuery(item, needle)) return [];
+        const brandPriority =
+          handleMatch === "exact"
+            ? 4
+            : nameMatch === "exact"
+              ? 3
+              : handleMatch
+                ? 2
+                : nameMatch
+                  ? 1
+                  : 0;
+        return [{ ...summary, official, brandPriority }];
+      })
+      .sort(
+        (a, b) =>
+          Number(b.official) - Number(a.official) ||
+          b.brandPriority - a.brandPriority ||
+          comparePublisherListItems(a.item, b.item),
+      );
     const globalPublisherSummaries = kindFilter
-      ? officialRows
+      ? args.official
         ? await getVisiblePublisherListSummaries(ctx, officialRows)
         : await getVisiblePublisherListSummaries(ctx, await getActivePublisherRowsByDownloads(ctx))
       : publisherSummaries;

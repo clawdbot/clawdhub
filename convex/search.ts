@@ -32,6 +32,7 @@ import { recordCatalogSearchFacts } from "./lib/catalogSearchObservations";
 import { generateEmbedding, generateEmbeddings } from "./lib/embeddings";
 import { getExternalFeaturedSkills } from "./lib/featuredPolicy";
 import { toDayKey } from "./lib/leaderboards";
+import { officialBrandMatch, officialBrandPrefixes } from "./lib/officialBrand";
 import { toPublicPublisherWithOfficial } from "./lib/officialPublishers";
 import type { HydratableSkill, PublicPublisher } from "./lib/public";
 import { toPublicSkill } from "./lib/public";
@@ -649,8 +650,8 @@ const nativeSkillSearch = {
             0)
           : (vectorScoresBySkillId.get(entry.skill._id) ?? 0);
         const match = classifySkillMatch(query, queryTokens, entry.skill, vectorScore);
-        if (!match) return null;
         const candidateRelevance = classifyCanonicalSkillSearchMatch(query, {
+          official: isEffectivelyOfficialSkill(entry.skill, entry.owner),
           identities: [entry.skill.slug],
           name: entry.skill.displayName,
           slug: entry.skill.slug,
@@ -658,10 +659,10 @@ const nativeSkillSearch = {
           summary: entry.skill.summary ?? null,
           semanticScore: vectorScore,
         });
-        if (!candidateRelevance) return null;
+        if (!candidateRelevance || (!match && candidateRelevance.tier !== 0)) return null;
         return {
           ...entry,
-          ...match,
+          rankTier: match?.rankTier ?? 0,
           candidateRelevance,
           semanticScore: vectorScore,
           score: scoreSkillResult(
@@ -1354,6 +1355,7 @@ export const directPrefixSkillMatches = internalQuery({
     const selectEligible = makeDigestCandidateSelector(args.officialOnly, getOwnerInfo);
     const passesAllQueryTokens = (digest: Doc<"skillSearchDigest">) =>
       queryTokens.length === 0 ||
+      Boolean(officialBrandMatch(args.query, digest.slug, digest.displayName)) ||
       matchesExactTokens(queryTokens, [
         digest.displayName,
         digest.slug,
@@ -1374,6 +1376,7 @@ export const directPrefixSkillMatches = internalQuery({
     const matchesCuratedRecallFilters = (digest: Doc<"skillSearchDigest">) => {
       const skill = digestToHydratableSkill(digest);
       const relevance = classifyCanonicalSkillSearchMatch(args.query, {
+        official: Boolean(digest.badges?.official),
         identities: [digest.slug],
         name: digest.displayName,
         slug: digest.slug,
@@ -1525,6 +1528,7 @@ export const directPrefixSkillMatches = internalQuery({
       ftDisplayNameDigests,
       ftSlugDigests,
       exactTopicDigestPages,
+      brandDigestPages,
     ] = await Promise.all([
       loadCuratedDigests(),
       collectPrefixCandidates("slug", normalizedQuery, upperBound),
@@ -1581,6 +1585,16 @@ export const directPrefixSkillMatches = internalQuery({
           loadTopicDigests(recallTopic, false, MAX_DIRECT_SKILL_TOPIC_CANDIDATES),
         ),
       ),
+      Promise.all(
+        officialBrandPrefixes(args.query).map((prefix) =>
+          ctx.db
+            .query("skillSearchDigest")
+            .withSearchIndex("search_by_display_name", (q) =>
+              q.search("displayName", prefix).eq("softDeletedAt", undefined),
+            )
+            .take(MAX_EXACT_SLUG_MATCHES),
+        ),
+      ),
     ]);
     const queryExactTopicDigests = topicQuery
       ? (exactTopicDigestPages[exactRecallTopics.indexOf(topicQuery)] ?? [])
@@ -1601,6 +1615,13 @@ export const directPrefixSkillMatches = internalQuery({
       );
     const digests = [
       ...curatedDigests,
+      ...brandDigestPages
+        .flat()
+        .filter(
+          (digest) =>
+            officialBrandMatch(args.query, digest.slug, digest.displayName) &&
+            matchesDirectRecallFilters(digest),
+        ),
       ...slugDigests,
       ...displayNameDigests,
       ...slugFirstTokenDigests,

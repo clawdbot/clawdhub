@@ -432,6 +432,32 @@ describe("plugins route", () => {
     expect(validateSearch({ view })).not.toHaveProperty("view");
   });
 
+  it("groups plugin search by official status but leaves unfiltered browsing unchanged", async () => {
+    const route = await loadRoute();
+    searchMock = { q: "cluodport", sort: "downloads" };
+    loaderDataMock = {
+      items: [
+        makeCatalogItem(),
+        makeCatalogItem({ name: "cloud-port", displayName: "CloudPort", isOfficial: true }),
+      ],
+      nextCursor: null,
+      rateLimited: false,
+      retryAfterSeconds: null,
+    };
+    const Component = route.__config.component as ComponentType;
+    const view = render(<Component />);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((node) => node.textContent)).toEqual([
+      "Official",
+      "Community",
+    ]);
+    expect(screen.getByText(/Showing results for/).textContent).toContain("CloudPort");
+    searchMock = {};
+    view.rerender(<Component />);
+    expect(screen.queryByRole("heading", { name: "Official" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Community" })).toBeNull();
+    expect(screen.getByText("CloudPort")).toBeTruthy();
+  });
+
   it("forwards opaque cursors through catalog loading", async () => {
     fetchPluginCatalogMock.mockResolvedValue({ items: [], nextCursor: "cursor:next" });
     const { loadPluginsPageData } = await import("../routes/plugins/index");

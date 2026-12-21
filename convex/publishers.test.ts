@@ -2283,6 +2283,8 @@ describe("publishers membership controls", () => {
             if (table === "officialPublishers" && indexName === "by_publisher") {
               return { unique: vi.fn(async () => null) };
             }
+            if (table === "officialPublishers" && indexName === "by_created")
+              return { take: async () => [] };
             throw new Error(`unexpected ${table} index ${indexName}`);
           }),
         })),
@@ -2380,6 +2382,8 @@ describe("publishers membership controls", () => {
             if (table === "officialPublishers" && indexName === "by_publisher") {
               return { unique: vi.fn(async () => null) };
             }
+            if (table === "officialPublishers" && indexName === "by_created")
+              return { take: async () => [] };
             throw new Error(`unexpected ${table} index ${indexName}`);
           }),
         })),
@@ -2561,9 +2565,7 @@ describe("publishers membership controls", () => {
             buildQuery?.(q);
 
             if (table === "officialPublishers" && indexName === "by_created") {
-              return {
-                order: vi.fn(() => ({ take: vi.fn(async () => officialRows) })),
-              };
+              return { take: vi.fn(async () => officialRows) };
             }
             if (table === "officialPublishers" && indexName === "by_publisher") {
               return {
@@ -3153,6 +3155,8 @@ describe("publishers membership controls", () => {
               ownerPublisherQueries.push(String(fields.ownerPublisherId));
               return indexedRows([]);
             }
+            if (table === "officialPublishers" && indexName === "by_created")
+              return { take: async () => [] };
             throw new Error(`unexpected ${table} index ${indexName}`);
           }),
         })),

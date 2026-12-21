@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../../convex/_generated/api";
 import { PluginListItem, PluginResultItems } from "../components/PluginListItem";
 import { PublisherListItem } from "../components/PublisherListItem";
+import { SearchCorrection, SearchResultSections } from "../components/SearchResultSections";
 import { BrowseResultsSkeleton } from "../components/skeletons/BrowseResultsSkeleton";
 import { SkillListItem } from "../components/SkillListItem";
 import { SkillsShListItem } from "../components/SkillsShListItem";
@@ -15,6 +16,7 @@ import {
   takeManualCatalogSearch,
   type ManualCatalogSearch,
 } from "../lib/manualCatalogSearch";
+import { findOfficialBrand } from "../lib/searchPresentation";
 import type { CanonicalSkillSearchResult } from "../lib/skillsShCatalog";
 import { buildTemplateDetailHref } from "../lib/templateRoutes";
 import { useAnalyticsSearchResults } from "../lib/useAnalyticsSearchResults";
@@ -24,7 +26,7 @@ import {
   type UnifiedSearchInitialData,
   type UnifiedSearchType,
   type UnifiedCreatorResult,
-  type UnifiedPluginResult,
+  type UnifiedResult,
   type UnifiedSkillResult,
   type UnifiedTemplateResult,
 } from "../lib/useUnifiedSearch";
@@ -149,9 +151,7 @@ function UnifiedSearchPage() {
       creators: resultLimit,
     },
   });
-  const results: Array<
-    UnifiedSkillResult | UnifiedPluginResult | UnifiedTemplateResult | UnifiedCreatorResult
-  > =
+  const matches: UnifiedResult[] =
     activeType === "all"
       ? allResults
       : activeType === "skills"
@@ -161,6 +161,13 @@ function UnifiedSearchPage() {
           : activeType === "templates"
             ? templateResults
             : creatorResults;
+  const results = matches.filter(
+    (item) =>
+      item.type !== "template" ||
+      buildTemplateDetailHref(item.template.name, item.template.ownerHandle),
+  );
+  const brand = search.q && !isSearching ? findOfficialBrand(search.q, results) : null;
+  const correction = brand?.typo ? brand.label : undefined;
   const allCount = skillCount + pluginCount + templateCount + creatorCount;
   const allHasMore = skillHasMore || pluginHasMore || templateHasMore || creatorHasMore;
   // Search analytics describe skill and plugin catalog searches only.
@@ -249,7 +256,8 @@ function UnifiedSearchPage() {
       <h1 className="browse-title mb-4">
         {search.q ? (
           <>
-            Search results for <span className="text-[color:var(--accent)]">"{search.q}"</span>
+            Search results for{" "}
+            <span className="text-[color:var(--accent)]">"{correction ?? search.q}"</span>
           </>
         ) : (
           "Search"
@@ -280,6 +288,7 @@ function UnifiedSearchPage() {
         </div>
       </form>
 
+      <SearchCorrection label={correction} />
       <div className="search-tabs">
         <button
           className={`search-tab${activeType === "all" ? " is-active" : ""}`}
@@ -365,54 +374,23 @@ function UnifiedSearchPage() {
         />
       ) : (
         <>
-          {activeType === "all" ? (
-            <div className="search-results-sections">
-              {pluginResults.length > 0 ? (
-                <SearchResultSection title="Plugins">
-                  <PluginResultItems items={pluginResults.map((item) => item.plugin)} />
-                </SearchResultSection>
-              ) : null}
-              {skillResults.length > 0 ? (
-                <SearchResultSection title="Skills">
-                  {skillResults.map((item) => (
+          <SearchResultSections results={results}>
+            {(rows) => (
+              <>
+                <PluginResultItems
+                  items={rows.flatMap((item) => (item.type === "plugin" ? [item.plugin] : []))}
+                />
+                {rows.map((item) =>
+                  item.type === "skill" || item.type === "skills-sh" ? (
                     <SkillResultRow key={skillResultKey(item)} result={item} />
-                  ))}
-                </SearchResultSection>
-              ) : null}
-              {templateResults.length > 0 ? (
-                <SearchResultSection title="Templates">
-                  {templateResults.map((item) => (
-                    <TemplateResultRow key={`template-${item.template.name}`} result={item} />
-                  ))}
-                </SearchResultSection>
-              ) : null}
-              {creatorResults.length > 0 ? (
-                <SearchResultSection title="Creators" bare>
-                  <CreatorResultsList results={creatorResults} />
-                </SearchResultSection>
-              ) : null}
-            </div>
-          ) : activeType === "creators" ? (
-            <CreatorResultsList results={creatorResults} />
-          ) : activeType === "plugins" ? (
-            <div className="results-list">
-              <PluginResultItems
-                items={results.flatMap((item) => (item.type === "plugin" ? [item.plugin] : []))}
-              />
-            </div>
-          ) : (
-            <div className="results-list">
-              {results.map((item) =>
-                item.type === "skill" || item.type === "skills-sh" ? (
-                  <SkillResultRow key={skillResultKey(item)} result={item} />
-                ) : item.type === "plugin" ? (
-                  <PluginResultRow key={`plugin-${item.plugin.name}`} result={item} />
-                ) : item.type === "template" ? (
-                  <TemplateResultRow key={`template-${item.template.name}`} result={item} />
-                ) : null,
-              )}
-            </div>
-          )}
+                  ) : item.type === "template" ? (
+                    <TemplateResultRow key={item.template.name} result={item} />
+                  ) : null,
+                )}
+                <CreatorResultsList results={rows.filter((item) => item.type === "creator")} />
+              </>
+            )}
+          </SearchResultSections>
           {canLoadMore ? (
             <div className="search-load-more">
               <button
@@ -485,25 +463,6 @@ function SearchEmptyState({
   );
 }
 
-function SearchResultSection({
-  bare = false,
-  children,
-  title,
-}: {
-  bare?: boolean;
-  children: React.ReactNode;
-  title: string;
-}) {
-  return (
-    <section className="search-results-section" aria-label={title}>
-      <div className="search-results-section-header">
-        <h2 className="search-results-section-title">{title}</h2>
-      </div>
-      {bare ? children : <div className="results-list">{children}</div>}
-    </section>
-  );
-}
-
 function CreatorResultsList({ results }: { results: UnifiedCreatorResult[] }) {
   if (results.length === 0) return null;
 
@@ -529,10 +488,6 @@ function skillResultKey(result: UnifiedSkillResult) {
   return result.type === "skills-sh"
     ? `skills-sh-${result.result.externalId}`
     : `skill-${result.skill._id}`;
-}
-
-function PluginResultRow({ result }: { result: UnifiedPluginResult }) {
-  return <PluginListItem item={result.plugin} />;
 }
 
 function TemplateResultRow({ result }: { result: UnifiedTemplateResult }) {
