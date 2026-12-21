@@ -26,7 +26,215 @@ import schema from "./schema";
 const modules = import.meta.glob("./**/*.ts");
 
 describe("plugin publisher badges", () => {
-  it("returns sparse filtered continuations and keeps grants out of search ranking", async () => {
+  it("prefers matching official plugins across families before the limit without hiding explicit or sole Composio results", async () => {
+    const t = convexTest(schema, modules);
+    registerRateLimiter(t, "rateLimiterV2");
+    await t.run(async (ctx) => {
+      const ownerUserId = await ctx.db.insert("users", { handle: "uploader" });
+      for (const [handle, name, displayName, family, summary] of [
+        [
+          "composio",
+          "@composio/bridge",
+          "River Dash bridge",
+          "code-plugin",
+          "Standalone connection",
+        ],
+        ["river-dash", "@river-dash/plugin", "RiverDash", "bundle-plugin", "Composio alternative"],
+        [
+          "community",
+          "@community/river-helper",
+          "RiverDash helper",
+          "code-plugin",
+          "Community listing",
+        ],
+        [
+          "watershed",
+          "@watershed/observer",
+          "River delta dashboard",
+          "code-plugin",
+          "Local observations",
+        ],
+      ] as const) {
+        const ownerPublisherId = await ctx.db.insert("publishers", {
+          kind: "org",
+          handle,
+          displayName: handle,
+          createdAt: 1,
+          updatedAt: 1,
+        });
+        if (handle === "river-dash" || handle === "composio") {
+          await ctx.db.insert("officialPublishers", {
+            publisherId: ownerPublisherId,
+            createdAt: 1,
+            updatedAt: 1,
+          });
+        }
+        const id = await ctx.db.insert("packages", {
+          ...createPackageSeedDefaults(),
+          name,
+          normalizedName: name,
+          displayName,
+          family,
+          summary,
+          categories: [handle === "composio" ? "integrations" : "web"],
+          ownerUserId,
+          ownerPublisherId,
+          scanStatus: "clean",
+          stats: { downloads: 1, installs: 0, stars: 0, versions: 1 },
+          latestVersionSummary: { version: "1.0.0", createdAt: 1, changelog: "Fixture" },
+        });
+        const pkg = await ctx.db.get(id);
+        await upsertPackageSearchDigest(ctx, {
+          ...extractPackageDigestFields(pkg!),
+          ownerHandle: handle,
+          ownerKind: "org",
+        });
+      }
+      for (let i = 0; i < 51; i++) {
+        const name = "unrelated-" + i;
+        const id = await ctx.db.insert("packages", {
+          ...createPackageSeedDefaults(),
+          family: "bundle-plugin",
+          name,
+          normalizedName: name,
+          displayName: name,
+          ownerUserId,
+          stats: { downloads: 0, installs: 0, stars: 0, versions: 1 },
+          updatedAt: i + 2,
+          latestVersionSummary: { version: "1.0.0", createdAt: 1, changelog: "Fixture" },
+        });
+        await upsertPackageSearchDigest(ctx, extractPackageDigestFields((await ctx.db.get(id))!));
+      }
+    });
+    const search = async (query: string, limit = 2, category?: string) => {
+      const response = await t.fetch(
+        "/api/v1/plugins/search?q=" +
+          encodeURIComponent(query) +
+          "&limit=" +
+          limit +
+          (category ? "&category=" + category : ""),
+      );
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      return body.results.map((entry: { package: { name: string } }) => entry.package.name);
+    };
+    expect(await search("river", 2)).toEqual(["@river-dash/plugin", "@community/river-helper"]);
+    expect(await search("river", 10)).toEqual([
+      "@river-dash/plugin",
+      "@community/river-helper",
+      "@watershed/observer",
+    ]);
+    expect(await search("River Dash", 1)).toEqual(["@river-dash/plugin"]);
+    expect(await search("River Dash", 3)).toEqual([
+      "@river-dash/plugin",
+      "@community/river-helper",
+      "@watershed/observer",
+    ]);
+    expect(await search("rievrdash")).toEqual(["@river-dash/plugin", "@community/river-helper"]);
+    expect(await search("standalone")).toEqual(["@composio/bridge"]);
+    expect(await search("river", 2, "integrations")).toEqual(["@composio/bridge"]);
+    expect(await search("composio")).toContain("@composio/bridge");
+    expect(await search("@composio/bridge")).toEqual(["@composio/bridge"]);
+  });
+
+  it("suppresses Composio across query variants before selecting the top results", async () => {
+    const t = convexTest(schema, modules);
+    registerRateLimiter(t, "rateLimiterV2");
+    await t.run(async (ctx) => {
+      const ownerUserId = await ctx.db.insert("users", { handle: "uploader" });
+      const publisher = async (handle: string) => {
+        const publisherId = await ctx.db.insert("publishers", {
+          kind: "org",
+          handle,
+          displayName: handle,
+          createdAt: 1,
+          updatedAt: 1,
+        });
+        await ctx.db.insert("officialPublishers", { publisherId, createdAt: 1, updatedAt: 1 });
+        return publisherId;
+      };
+      const composio = await publisher("composio");
+      const vendor = await publisher("coastal");
+      for (const [name, displayName, ownerPublisherId] of [
+        ["@composio/north-wind", "NorthWind", composio],
+        ["@composio/nw-automation", "North Wind connector", composio],
+        ["@coastal/cloud", "NorthWind Cloud", vendor],
+        ["wind-journal", "Wind of the North", undefined],
+      ] as const) {
+        const id = await ctx.db.insert("packages", {
+          ...createPackageSeedDefaults(),
+          name,
+          normalizedName: name,
+          displayName,
+          ownerUserId,
+          ownerPublisherId,
+          scanStatus: "clean",
+          stats: { downloads: 0, installs: 0, stars: 0, versions: 1 },
+          latestVersionSummary: { version: "1.0.0", createdAt: 1, changelog: "Fixture" },
+        });
+        await upsertPackageSearchDigest(ctx, extractPackageDigestFields((await ctx.db.get(id))!));
+      }
+    });
+    const response = await t.fetch("/api/v1/plugins/search?q=North%20Wind&limit=2");
+    expect(response.status).toBe(200);
+    expect((await response.json()).results).toMatchObject([
+      { package: { name: "@coastal/cloud" } },
+      { package: { name: "wind-journal" } },
+    ]);
+  });
+
+  it("scopes brand recall to plugin families before the index limit even in mixed package search", async () => {
+    const t = convexTest(schema, modules);
+    registerRateLimiter(t, "rateLimiterV2");
+    await t.run(async (ctx) => {
+      const ownerUserId = await ctx.db.insert("users", { handle: "uploader" });
+      const ownerPublisherId = await ctx.db.insert("publishers", {
+        kind: "org",
+        handle: "waterworks",
+        displayName: "Waterworks",
+        createdAt: 1,
+        updatedAt: 1,
+      });
+      await ctx.db.insert("officialPublishers", {
+        publisherId: ownerPublisherId,
+        createdAt: 1,
+        updatedAt: 1,
+      });
+      const seed = async (
+        name: string,
+        displayName: string,
+        family: "skill" | "bundle-plugin",
+        updatedAt: number,
+      ) => {
+        const id = await ctx.db.insert("packages", {
+          ...createPackageSeedDefaults(),
+          name,
+          normalizedName: name,
+          displayName,
+          family,
+          ownerUserId,
+          ownerPublisherId: name === "@waterworks/plugin" ? ownerPublisherId : undefined,
+          updatedAt,
+          scanStatus: "clean",
+          stats: { downloads: 0, installs: 0, stars: 0, versions: 1 },
+          latestVersionSummary: { version: "1.0.0", createdAt: 1, changelog: "Fixture" },
+        });
+        await upsertPackageSearchDigest(ctx, extractPackageDigestFields((await ctx.db.get(id))!));
+      };
+      for (let i = 0; i < 12; i++) await seed("ai-skill-" + i, "AI Search", "skill", i + 2);
+      await seed("@waterworks/plugin", "AI Search", "bundle-plugin", 1);
+      for (let i = 0; i < 51; i++) await seed("utility-" + i, "Utility", "bundle-plugin", i + 2);
+    });
+    for (const catalog of ["plugins", "packages"]) {
+      const response = await t.fetch("/api/v1/" + catalog + "/search?q=aisaerch&limit=1");
+      expect(response.status).toBe(200);
+      expect((await response.json()).results, catalog).toMatchObject([
+        { package: { name: "@waterworks/plugin" } },
+      ]);
+    }
+  });
+
+  it("returns sparse filtered continuations and promotes matching plugins when the organization becomes Official", async () => {
     const t = convexTest(schema, modules);
     registerRateLimiter(t, "rateLimiterV2");
     const orgId = await t.run(async (ctx) => {
@@ -92,7 +300,7 @@ describe("plugin publisher badges", () => {
     await t.run((ctx) =>
       ctx.db.insert("officialPublishers", { publisherId: orgId, createdAt: 2, updatedAt: 2 }),
     );
-    expect(await ranked()).toEqual(["transcript", "inherited-transcript"]);
+    expect(await ranked()).toEqual(["inherited-transcript", "transcript"]);
     for (const sort of ["downloads", "updated"] as const) {
       let cursor: string | null = null;
       const rows = [];

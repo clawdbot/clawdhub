@@ -418,7 +418,7 @@ describe("manual plugin search attribution", () => {
     pluginResults = makePluginResults(1);
     const router = await openGlobalSearch();
     fireEvent.change(await screen.findByRole("combobox"), { target: { value: "notion" } });
-    fireEvent.click(await screen.findByText('See plugin results for "notion"'));
+    fireEvent.click(await screen.findByText("See all plugin results for “notion”"));
     const input = await screen.findByPlaceholderText(
       "Search skills, plugins, templates, and creators...",
     );

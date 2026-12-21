@@ -1,5 +1,6 @@
 import type { Doc } from "../_generated/dataModel";
 import { isEffectivelyOfficialSkill, isSkillHighlighted } from "./badges";
+import { officialBrandMatch } from "./officialBrand";
 import type { PublicPublisher, PublicSkill } from "./public";
 import { isCuratedSearchResult } from "./searchRanking";
 import { tokenize } from "./searchText";
@@ -7,6 +8,7 @@ import { getMirrorBrowseCategories } from "./skillsShMirrorPublic";
 
 export type CanonicalSkillSearchDocument = {
   identities: string[];
+  official?: boolean;
   name: string;
   slug: string;
   taxonomy: string[];
@@ -34,6 +36,8 @@ export function classifyCanonicalSkillSearchMatch(
   query: string,
   document: CanonicalSkillSearchDocument,
 ): CanonicalSkillSearchCandidate["relevance"] | null {
+  const brand = document.official && officialBrandMatch(query, document.slug, document.name);
+  if (brand) return { tier: 0, lexicalScore: brand === "exact" ? 125 : 115, semanticScore: 0 };
   const identityQuery = normalizeIdentity(query);
   if (document.identities.some((identity) => normalizeIdentity(identity) === identityQuery)) {
     return { tier: 0, lexicalScore: 120, semanticScore: 0 };
@@ -218,7 +222,9 @@ export function buildNativeCanonicalResult(
 ): (CanonicalSkillSearchResult & CanonicalSkillSearchCandidate) | null {
   const ownerHandle = entry.ownerHandle ?? entry.owner?.handle ?? null;
   const identity = ownerHandle ? `${ownerHandle}/${entry.skill.slug}` : entry.skill.slug;
+  const official = isEffectivelyOfficialSkill(entry.skill, entry.owner);
   const relevance = classifyCanonicalSkillSearchMatch(query, {
+    official,
     identities: [identity, entry.skill.slug],
     name: entry.skill.displayName,
     slug: entry.skill.slug,
@@ -227,7 +233,6 @@ export function buildNativeCanonicalResult(
     semanticScore: entry.semanticScore,
   });
   if (!relevance) return null;
-  const official = isEffectivelyOfficialSkill(entry.skill, entry.owner);
   const featured = isSkillHighlighted(entry.skill);
   const canonicalUrl = `/${encodeURIComponent(ownerHandle ?? String(entry.skill.ownerPublisherId ?? entry.skill.ownerUserId))}/skills/${encodeURIComponent(entry.skill.slug)}`;
   const publisher = entry.owner

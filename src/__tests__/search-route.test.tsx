@@ -160,6 +160,43 @@ describe("search route", () => {
     expect(screen.queryByText("Searching...")).toBeNull();
   });
 
+  it("shows plain Official and Community sections without dropping community matches", async () => {
+    searchMock = { q: "cluodport", type: "plugins" };
+    const pluginResults = [
+      {
+        type: "plugin",
+        plugin: {
+          name: "cloud-port-plus",
+          displayName: "CloudPort Plus",
+          isOfficial: false,
+          ownerOfficial: true,
+        },
+      },
+      {
+        type: "plugin",
+        plugin: { name: "@cloud-port/openclaw", displayName: "CloudPort", isOfficial: true },
+      },
+    ];
+    useUnifiedSearchMock.mockReturnValue({
+      ...createEmptySearchResult(),
+      results: pluginResults,
+      pluginResults,
+    });
+    const route = await loadRoute();
+    const Component = route.__config.component as ComponentType;
+    render(<Component />);
+    expect(
+      screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent),
+    ).toEqual(["Official", "Community"]);
+    expect(
+      within(screen.getByRole("region", { name: "Official" })).getByText("@cloud-port/openclaw"),
+    ).toBeTruthy();
+    expect(
+      within(screen.getByRole("region", { name: "Community" })).getByText("cloud-port-plus"),
+    ).toBeTruthy();
+    expect(screen.getByText(/Showing results for/).textContent).toContain("CloudPort");
+  });
+
   it("does not render count chips in active search tabs", async () => {
     useUnifiedSearchMock.mockReturnValue({
       ...createEmptySearchResult(),
@@ -274,6 +311,15 @@ describe("search route", () => {
       ...createEmptySearchResult(),
       results: [
         {
+          type: "creator",
+          creator: {
+            _id: "publishers:weather",
+            handle: "weather",
+            displayName: "Weather Creator",
+            official: true,
+          },
+        },
+        {
           type: "skill",
           skill: {
             _id: "skill-weather",
@@ -344,7 +390,7 @@ describe("search route", () => {
     rendered.rerender(<Component />);
     expect(
       screen.getAllByRole("region").map((section) => section.getAttribute("aria-label")),
-    ).toEqual(["Plugins", "Skills", "Creators"]);
+    ).toEqual(["Official", "Community"]);
     expect(Array.from(document.querySelectorAll(".search-tab"), (tab) => tab.textContent)).toEqual([
       "All",
       "Plugins",
@@ -537,7 +583,7 @@ describe("search route", () => {
     });
   });
 
-  it("renders creators as their own all-results section and active tab", async () => {
+  it("renders official creators across all results and the creators tab", async () => {
     searchMock = { q: "weather" };
     useUnifiedSearchMock.mockReturnValue({
       ...createEmptySearchResult(),
@@ -585,7 +631,8 @@ describe("search route", () => {
     const rendered = render(<Component />);
 
     expect(screen.getByRole("button", { name: "Creators" })).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Creators" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Official" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Community" })).toBeNull();
     expect(screen.getByText("Weather Creator @weather")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Creators" }));
@@ -601,7 +648,7 @@ describe("search route", () => {
     expect(screen.getByText("Weather Creator @weather")).toBeTruthy();
   });
 
-  it("renders Templates as their own all-results section and active tab", async () => {
+  it("keeps Template results in their publisher section and active tab", async () => {
     searchMock = { q: "briefing" };
     const template = {
       type: "template",
@@ -629,7 +676,7 @@ describe("search route", () => {
 
     const rendered = render(<Component />);
 
-    const section = screen.getByRole("region", { name: "Templates" });
+    const section = screen.getByRole("region", { name: "Community" });
     const rows = within(section).getAllByTestId("template-result");
     // A Template without a resolvable publisher has no detail page, so it is not listed.
     expect(rows.map((row) => row.textContent)).toEqual(["@maker/release-brief"]);
@@ -645,7 +692,7 @@ describe("search route", () => {
     searchMock = { q: "briefing", type: "templates" };
     rendered.rerender(<Component />);
 
-    expect(screen.queryByRole("region", { name: "Templates" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Official" })).toBeNull();
     expect(screen.getByTestId("template-result").textContent).toBe("@maker/release-brief");
     expect(screen.queryByText("brief-plugin")).toBeNull();
   });

@@ -485,6 +485,75 @@ describe("Header", () => {
     expect(scrollIntoViewMock).toHaveBeenLastCalledWith({ block: "nearest" });
   });
 
+  it("narrows official brand suggestions but keeps partial matches and a keyboard path to all results", () => {
+    const plugin = defaultUnifiedSearchResult.pluginResults[0]!.plugin;
+    const skill = defaultUnifiedSearchResult.skillResults[0]!;
+    const creator = defaultUnifiedSearchResult.creatorResults[0]!;
+    useUnifiedSearchMock.mockReturnValue({
+      ...createEmptySearchResult(),
+      skillResults: [
+        skill,
+        {
+          ...skill,
+          skill: { ...skill.skill, _id: "skill:cloud", displayName: "Cloudport" },
+          owner: { kind: "org", official: true },
+        },
+      ],
+      creatorResults: [
+        creator,
+        {
+          ...creator,
+          creator: {
+            ...creator.creator,
+            _id: "creator:cloud",
+            handle: "cloud-port",
+            displayName: "Cloud Port",
+          },
+        },
+      ],
+      pluginResults: [
+        {
+          type: "plugin",
+          plugin: { ...plugin, name: "community-addon", displayName: "CloudPort Plus" },
+        },
+        {
+          type: "plugin",
+          plugin: {
+            ...plugin,
+            name: "@cloud-port/tools",
+            displayName: "CloudPort",
+            isOfficial: true,
+            ownerOfficial: true,
+          },
+        },
+      ],
+    });
+    render(<Header />);
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "clou" } });
+    for (const label of ["CloudPort Plus", "Weather Skill", "Local Creator"]) {
+      expect(screen.getByText(label)).toBeTruthy();
+    }
+    for (const query of ["CLOUD PORT", "cluodport"]) {
+      fireEvent.change(input, { target: { value: query } });
+      for (const group of ["Plugins", "Skills", "Creators"]) {
+        const options = within(screen.getByRole("group", { name: group })).getAllByRole("option");
+        expect(options).toHaveLength(2);
+        expect(options[1].textContent).toBe(
+          `See all ${group.slice(0, -1).toLowerCase()} results for “CloudPort”`,
+        );
+      }
+      if (query === "CLOUD PORT") expect(screen.queryByText(/Showing results for/)).toBeNull();
+    }
+    expect(screen.getByText(/Showing results for/).textContent).toContain("CloudPort");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(navigateMock).toHaveBeenCalledWith({
+      to: "/search",
+      search: { q: "CloudPort", type: "plugins" },
+    });
+  });
+
   it("shows plugins before skills and creators in grouped typeahead sections", () => {
     navigateMock.mockReset();
 
@@ -532,7 +601,7 @@ describe("Header", () => {
     );
     expect(within(typeahead).queryByText("Publishers")).toBeNull();
     expect(within(typeahead).queryByText('See user results for "weather"')).toBeNull();
-    expect(within(typeahead).getByText('See creator results for "weather"')).toBeTruthy();
+    expect(within(typeahead).getByText("See all creator results for “weather”")).toBeTruthy();
 
     fireEvent.keyDown(input, { key: "ArrowDown" });
     fireEvent.keyDown(input, { key: "Enter" });
@@ -646,7 +715,7 @@ describe("Header", () => {
 
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "brief" } });
-    fireEvent.click(screen.getByRole("option", { name: 'See template results for "brief"' }));
+    fireEvent.click(screen.getByRole("option", { name: "See all template results for “brief”" }));
     expect(navigateMock).toHaveBeenLastCalledWith({
       to: "/search",
       search: { q: "brief", type: "templates" },
@@ -694,11 +763,11 @@ describe("Header", () => {
       const rows = screen.getAllByRole("option");
       expect(rows.map((row) => row.textContent)).toEqual([
         expect.stringContaining("Weather Plugin"),
-        'See plugin results for "weather"',
+        "See all plugin results for “weather”",
         expect.stringContaining("Weather Skill"),
-        'See skill results for "weather"',
+        "See all skill results for “weather”",
         expect.stringContaining("Local Creator"),
-        'See creator results for "weather"',
+        "See all creator results for “weather”",
       ]);
       expect(input.getAttribute("aria-activedescendant")).toBe(rows[0].id);
       for (const row of rows.slice(1)) {
@@ -767,9 +836,11 @@ describe("Header", () => {
 
       expect(screen.getByRole("option", { name: /Weather Plugin/ })).toBeTruthy();
       expect(
-        screen.getByRole("option", { name: 'See plugin results for "replacement"' }),
+        screen.getByRole("option", { name: "See all plugin results for “replacement”" }),
       ).toBeTruthy();
-      expect(screen.queryByRole("option", { name: 'See skill results for "weather"' })).toBeNull();
+      expect(
+        screen.queryByRole("option", { name: "See all skill results for “weather”" }),
+      ).toBeNull();
       expect(screen.queryByRole("button", { name: "Update results" })).toBeNull();
       expect(input.getAttribute("aria-activedescendant")).toBe(screen.getAllByRole("option")[0].id);
     },
@@ -951,7 +1022,7 @@ describe("Header", () => {
 
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "weather" } });
-    fireEvent.click(screen.getByRole("option", { name: /See creator results/i }));
+    fireEvent.click(screen.getByRole("option", { name: /See all creator results/i }));
 
     expect(navigateMock).toHaveBeenCalledWith({
       to: "/search",
@@ -1084,9 +1155,9 @@ describe("Header", () => {
       screen.getByText('No skills, plugins, templates, or creators found for "zzzz"'),
     ).toBeTruthy();
     expect(screen.queryByRole("tablist", { name: "Result type" })).toBeNull();
-    expect(screen.queryByText('See skill results for "zzzz"')).toBeNull();
-    expect(screen.queryByText('See plugin results for "zzzz"')).toBeNull();
-    expect(screen.queryByText('See creator results for "zzzz"')).toBeNull();
+    expect(screen.queryByText("See all skill results for “zzzz”")).toBeNull();
+    expect(screen.queryByText("See all plugin results for “zzzz”")).toBeNull();
+    expect(screen.queryByText("See all creator results for “zzzz”")).toBeNull();
   });
 
   it("shows Home above Skills in the mobile menu", () => {

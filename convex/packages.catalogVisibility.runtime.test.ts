@@ -19,7 +19,6 @@ import { createPackageSeedDefaults } from "../src/__tests__/helpers/packageSeed"
 import { api, internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { syncPackageSearchDigestForPackageId } from "./functions";
-import { compareCatalogSearchEntries } from "./lib/catalogPage";
 import { upsertPackageSearchDigest } from "./lib/packageSearchDigest";
 import { extractPackageDigestFields } from "./lib/packageSearchDigestProjection";
 import { hashToken } from "./lib/tokens";
@@ -221,19 +220,14 @@ describe("batched public discovery search", () => {
       ];
       const expected = [];
       for (const query of queries) {
-        const entries = (
-          await Promise.all(
-            (["code-plugin", "bundle-plugin"] as const).map((family) =>
-              t.query(internal.packages.searchForViewerInternal, { query, family, limit }),
-            ),
-          )
-        ).flat();
+        const entries = await t.query(internal.packages.searchForViewerInternal, {
+          query,
+          pluginsOnly: true,
+          limit,
+        });
         expected.push({
           query,
-          identities: entries
-            .sort(compareCatalogSearchEntries)
-            .slice(0, limit)
-            .map((entry) => `plugin:${entry.package.name}`),
+          identities: entries.map((entry) => `plugin:${entry.package.name}`),
         });
       }
       const actual = await t.query(internal.packages.searchPublicDiscoveryBatchInternal, {

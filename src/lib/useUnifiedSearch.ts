@@ -59,7 +59,7 @@ export type UnifiedCreatorResult = {
   creator: PublicPublisherListItem;
 };
 
-type UnifiedResult =
+export type UnifiedResult =
   | UnifiedSkillResult
   | UnifiedPluginResult
   | UnifiedTemplateResult

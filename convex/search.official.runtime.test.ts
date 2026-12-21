@@ -1,13 +1,15 @@
 /// <reference types="vite/client" />
 /* @vitest-environment edge-runtime */
 import { convexTest } from "convex-test";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import { EMBEDDING_DIMENSIONS } from "./lib/embeddings";
 import { syncSkillSearchDigestForSkill } from "./lib/skillSearchDigest";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
+
+afterEach(() => vi.unstubAllEnvs());
 
 async function fixture() {
   const t = convexTest(schema, modules);
@@ -92,6 +94,33 @@ function names(rows: Array<{ skill: { displayName: string } }>) {
 }
 
 describe("Official skill search", () => {
+  it.each([
+    ["New Relic", "new-relic", "nwerelic"],
+    ["AI Search", "ai-search", "aisaerch"],
+  ])(
+    "recalls %s across punctuation and typos without changing strict exact lookup",
+    async (displayName, slug, typo) => {
+      vi.stubEnv("OPENAI_API_KEY", "");
+      const { t } = await fixture();
+      await t.run(async (ctx) => {
+        const skills = await ctx.db.query("skills").collect();
+        for (const skill of skills) {
+          await ctx.db.patch(skill._id, {
+            slug,
+            displayName,
+            badges: undefined,
+          });
+          await syncSkillSearchDigestForSkill(ctx, await ctx.db.get(skill._id));
+        }
+      });
+      for (const query of [typo, displayName.replaceAll(" ", ""), slug]) {
+        const rows = await t.action(api.search.searchSkills, { query, limit: 1 });
+        expect(rows, query).toMatchObject([{ official: true, slug }]);
+      }
+      expect(await t.action(api.search.searchSkills, { query: typo, mode: "exact" })).toEqual([]);
+    },
+  );
+
   it("includes inherited and manual badges in native exact search", async () => {
     const { t } = await fixture();
     const rows = await t.action(api.search.searchNativeSkills, {
