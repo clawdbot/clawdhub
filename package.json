@@ -95,7 +95,7 @@
   },
   "dependencies": {
     "@auth/core": "0.41.3",
-    "@convex-dev/auth": "0.0.99",
+    "@convex-dev/auth": "0.0.100",
     "@convex-dev/migrations": "0.3.9",
     "@convex-dev/rate-limiter": "0.4.3",
     "@convex-dev/workpool": "0.4.15",
@@ -218,7 +218,7 @@
     "ws": "8.23.2"
   },
   "patchedDependencies": {
-    "@convex-dev/auth@0.0.99": "patches/@convex-dev%2Fauth@0.0.99.patch",
+    "@convex-dev/auth@0.0.100": "patches/@convex-dev%2Fauth@0.0.100.patch",
     "@convex-dev/workpool@0.4.12": "patches/@convex-dev%2Fworkpool@0.4.12.patch"
   }
 }
