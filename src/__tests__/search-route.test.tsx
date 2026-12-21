@@ -231,6 +231,52 @@ describe("search route", () => {
     });
   });
 
+  it.each(["skills", "all"] as const)(
+    "preserves canonical mixed skill order on %s",
+    async (type) => {
+      searchMock = { q: "calendar", type };
+      const skillResults = [
+        {
+          type: "skill",
+          skill: {
+            _id: "s1",
+            slug: "calendar",
+            displayName: "Calendar",
+            badges: { highlighted: { at: 1, byUserId: "u1" } },
+          },
+          ownerHandle: "tools",
+        },
+        {
+          type: "skill",
+          skill: {
+            _id: "s2",
+            slug: "office-tools",
+            displayName: "Office Tools",
+            summary: "Includes calendar",
+          },
+          owner: { kind: "org", official: true },
+          ownerHandle: "office",
+        },
+      ];
+      const pluginResults = [
+        { type: "plugin", plugin: { name: "calendar-plugin", isOfficial: true } },
+      ];
+      useUnifiedSearchMock.mockReturnValue({
+        ...createEmptySearchResult(),
+        results: [...pluginResults, ...skillResults],
+        pluginResults,
+        skillResults,
+        skillCount: 2,
+        pluginCount: 1,
+      });
+      const Component = (await loadRoute()).__config.component as ComponentType;
+      render(<Component />);
+      expect(
+        screen.getAllByText(/^(calendar|office-tools)$/).map((row) => row.textContent),
+      ).toEqual(["calendar", "office-tools"]);
+    },
+  );
+
   it("renders canonical external skill results in their backend order", async () => {
     searchMock = {
       q: "skills-sh:patrick-erichsen/skills/html",

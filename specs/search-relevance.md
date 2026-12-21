@@ -38,7 +38,7 @@ Only the website suggestion menu narrows a category to a single confident Offici
 - Matching Official and Featured candidates form one curated group ahead of community candidates. Within each group, preserve relevance ordering, then use ClawHub-observed rolling 60-day installs, rolling Bookmarks, and freshness.
 - Lifetime ClawHub downloads, lifetime OpenClaw installs, skills.sh lifetime installs, GitHub stars, scanner status, and cross-source percentile normalization have zero ordering weight. They may still be returned as clearly labeled metadata.
 - Native public-browse/installability checks and external `active && publicVisible && installable && observed-only && !tombstoned` checks run before ranking. Upstream scanner observations remain source metadata, not a ClawHub verdict.
-- The canonical result includes a ClawHub route, source link, publisher/official metadata, install reference, source identity, trust metadata, rolling metrics, and the native rendering payload when applicable. HTTP, CLI, and web consumers preserve the action order by default.
+- The canonical result includes a ClawHub route, source link, publisher/official metadata, install reference, source identity, trust metadata, rolling metrics, and the native rendering payload when applicable. HTTP, CLI, and web consumers preserve the action order by default. When Official and Community sections would reverse two skills, the Skills and All tabs keep a single ungrouped list instead.
 
 External install references use `skills-sh:<owner>/<repo>/<slug>` and their canonical ClawHub routes use `/skills-sh/<owner>/<repo>/<slug>`.
 

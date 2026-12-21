@@ -19,7 +19,17 @@ export function SearchResultSections<T extends UnifiedResult>({
   children: (rows: T[]) => ReactNode;
 }) {
   const sections: Record<"Official" | "Community", T[]> = { Official: [], Community: [] };
-  for (const row of results) sections[isOfficialResult(row) ? "Official" : "Community"].push(row);
+  let sawCommunitySkill = false;
+  for (const row of results) {
+    const official = isOfficialResult(row);
+    if (row.type === "skill" || row.type === "skills-sh") {
+      // A Featured skill can outrank an Official skill. Never reverse the canonical skill order.
+      if (official && sawCommunitySkill)
+        return <div className="results-list">{children(results)}</div>;
+      if (!official) sawCommunitySkill = true;
+    }
+    sections[official ? "Official" : "Community"].push(row);
+  }
   return (
     <div className="search-results-sections">
       {Object.entries(sections).map(([title, rows]) =>
