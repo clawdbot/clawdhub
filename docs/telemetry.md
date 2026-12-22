@@ -88,11 +88,17 @@ user, device, session, or conversation identifier is sent with it. Updates, othe
 paths, and requests from other clients carry no label. ClawHub ignores a missing or unrecognized
 label and serves the download as usual.
 
-For each labelled download, ClawHub keeps aggregate counts per label and per plugin. To avoid
-counting the same setup repeatedly, it applies the same deduplication as download counts: a
-SHA-256 hash of your user ID when the request is authenticated, or of your IP address when it is
-not, bucketed by UTC day. Those hashes are deleted after 14 days. The raw IP address is not stored,
-and the aggregate counts contain no hash or identifier.
+For each labelled download, ClawHub keeps aggregate counts per label and per plugin.
+To suppress duplicates, it derives a short-lived key from the signed-in account ID
+or, for an unauthenticated request, the verified IP address. New download keys are
+scoped to an artifact and UTC day. Source keys are separate and scoped to one
+label and UTC day, so several plugins can count once toward a label's daily total.
+
+These hashes are pseudonymous, not anonymous. The counting tables do not store raw
+IP addresses. The daily cleanup job prunes old keys on a 14-day UTC bucket schedule;
+aggregate counts contain no key. Older keys written before this change lacked this
+scoping and expire on the existing schedule. Operational rate limits are separate
+from these counts.
 
 Because deduplication is per UTC day, these are counts of daily activity rather than of distinct
 people. The same setup counts again on a later day, several setups behind one IP address count once
