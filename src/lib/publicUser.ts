@@ -69,6 +69,8 @@ export type PublicPublisherCatalogItem = {
   _id: string;
   kind: "skill" | "plugin" | "template";
   slug?: string | null;
+  /** Present on package rows projected after the public browse visibility check. */
+  publicCategoryListing?: true;
   displayName: string;
   summary: string | null;
   topics?: string[];

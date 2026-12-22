@@ -127,6 +127,7 @@ type PublisherCatalogItem = {
   _id: Id<"skills"> | Id<"packages">;
   kind: "skill" | "plugin" | "template";
   slug?: string;
+  publicCategoryListing?: true;
   displayName: string;
   summary: string | null;
   topics?: string[];
@@ -195,7 +196,12 @@ async function publicPublishedSkills(ctx: Pick<QueryCtx, "db">, skills: Doc<"ski
 }
 
 function isPublicPublisherCatalogPackage(pkg: Doc<"packages">) {
-  return !pkg.consolidatedInto && pkg.channel !== "private" && !hasNoPublishedPackageVersions(pkg);
+  return (
+    !pkg.consolidatedInto &&
+    pkg.channel !== "private" &&
+    !isPackageBlockedFromPublic(pkg.scanStatus) &&
+    !hasNoPublishedPackageVersions(pkg)
+  );
 }
 
 function withPublicCatalogPackages(rows: PublisherPublishedRows): PublisherPublishedRows {
@@ -487,7 +493,7 @@ async function getPublisherTemplateCounts(
     if (digest.ownerPublisherId !== publisher._id) continue;
     if (!digest.latestVersion && (digest.stats?.versions ?? 0) <= 0) continue;
     published += 1;
-    if (digest.channel !== "private") listed += 1;
+    if (digest.channel !== "private" && !isPackageBlockedFromPublic(digest.scanStatus)) listed += 1;
   }
   return { published, listed };
 }
@@ -681,14 +687,12 @@ function toPublisherPackageCatalogItem(
     kind: isTemplate ? "template" : "plugin",
     // Neither a display name nor a routed href is a canonical catalog identity.
     slug: pkg.name,
+    publicCategoryListing: true,
     categories: extractPackageDigestFields(pkg).categories,
     displayName: pkg.displayName,
     summary: pkg.summary ?? null,
     topics: pkg.topics,
-    icon:
-      pkg.channel === "private" || isPackageBlockedFromPublic(pkg.scanStatus)
-        ? null
-        : (pkg.icon ?? null),
+    icon: pkg.icon ?? null,
     href:
       (isTemplate ? buildTemplateDetailHref(pkg.name, publisher.handle) : null) ??
       buildPluginDetailHref(pkg.name, { ownerHandle: publisher.handle }),
@@ -3002,11 +3006,17 @@ export const listPublishedPage = query({
       .filter((q) =>
         q.and(
           q.eq(q.field("consolidatedInto"), undefined),
+          q.neq(q.field("channel"), "private"),
+          // The only persisted package scan status blocked by public browse is malicious.
+          // Keep the canonical predicate below as the final authority before projection.
+          q.neq(q.field("scanStatus"), "malicious"),
           wantsTemplates ? q.eq(q.field("family"), "claw") : q.neq(q.field("family"), "claw"),
         ),
       )
       .paginate({
         ...paginationOpts,
+        maximumRowsRead: Math.min(paginationOpts.maximumRowsRead ?? Infinity, 128),
+        maximumBytesRead: Math.min(paginationOpts.maximumBytesRead ?? Infinity, 2 * 1024 * 1024),
         cursor: cursorState.cursor,
         endCursor: decodeIndexedPublisherEndCursor(paginationOpts.endCursor),
       });

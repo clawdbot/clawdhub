@@ -248,6 +248,7 @@ describe("user profile route", () => {
           _id: "packages:lens",
           kind: args.kind,
           slug: "@studio/lens",
+          publicCategoryListing: true,
           displayName: args.kind === "plugin" ? "Research Lens" : "Research Notebook",
           categories: ["research"],
           href: "/studio/" + args.kind + "s/lens",
@@ -414,9 +415,19 @@ describe("user profile route", () => {
     paginatedQueryMock.mockReturnValue({
       results: [
         { ...other, _id: "packages:legacy", displayName: "Legacy row" },
+        // An older DTO can include a blocked package's name/categories without
+        // a server eligibility decision. It must not consume all three slots.
+        {
+          ...other,
+          _id: "packages:unverified",
+          slug: "unverified",
+          displayName: "Unverified listing",
+          categories: ["web", "research", "memory"],
+        },
         {
           ...other,
           _id: "packages:categorized",
+          publicCategoryListing: true,
           slug: "personal-tool",
           displayName: "Personal tool",
           href: "/maker/plugins/personal-tool",

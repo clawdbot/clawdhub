@@ -23,6 +23,9 @@ const MAX_CATEGORIES = 3;
 
 function itemCategories(item: PublicPublisherCatalogItem, slug: string): Category[] {
   if (item.kind === "skill") return getSkillCategoriesForSkill({ ...item, slug });
+  // Older/cached package rows can include names and categories for blocked listings.
+  // Don't spend a category slot on a row unless the public catalog reader admitted it.
+  if (!item.publicCategoryListing) return [];
   const categories = item.categories ?? [];
   if (item.kind === "template")
     return categories
