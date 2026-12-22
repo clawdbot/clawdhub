@@ -46,6 +46,15 @@ Publisher reports project existing artifact-level daily counters; they do not wr
 
 The signed-in Convex action and authenticated HTTP action sample the current UTC day on the server. They pass it to the same ownership-enforcing read query; no client supplies the clock. A fresh request uses the most recent closed days. A continuation keeps its original inclusive dates even across UTC midnight, and supplying different dates fails rather than starting a different report.
 
+The personal skill index `by_owner_user_publisher_active_slug` is staged so production
+can backfill it without blocking deployment. Until the index is ready, paginate the
+existing owner or owner-and-slug index with the same row and byte limits. Discard
+publisher-owned records on that page before projecting active legacy skills; never
+use a filtered first-row probe to scan through an owner's organization history.
+Empty pages can carry a continuation. Verify backfill completion before enabling
+the index and switching the reader in a follow-up; restart old owner-range cursors
+rather than interpreting them against a different ordering.
+
 ## Committed Template download events
 
 A newly counted package download for a public, undeleted Template schedules an

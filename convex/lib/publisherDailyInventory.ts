@@ -57,16 +57,27 @@ function inventoryRanges(ctx: QueryCtx, args: Inputs, slug: string | undefined) 
               q.eq("ownerPublisherId", publisherId).eq("slug", slug),
             ),
     );
-    if (args.publisher.kind === "user")
-      ranges.push(() =>
-        ctx.db.query("skills").withIndex("by_owner_user_publisher_active_slug", (q) => {
-          const owned = q
-            .eq("ownerUserId", args.user._id)
-            .eq("ownerPublisherId", undefined)
-            .eq("softDeletedAt", undefined);
-          return slug === undefined ? owned : owned.eq("slug", slug);
-        }),
-      );
+    if (args.publisher.kind === "user") {
+      // The composite index is staged. Probe a raw owner range so first() cannot
+      // scan arbitrarily many organization rows looking for a legacy skill.
+      ranges.push(() => {
+        const skills = ctx.db.query("skills");
+        const range =
+          slug === undefined
+            ? skills.withIndex("by_owner", (q) => q.eq("ownerUserId", args.user._id))
+            : skills.withIndex("by_owner_slug", (q) =>
+                q.eq("ownerUserId", args.user._id).eq("slug", slug),
+              );
+        return {
+          first: () => range.first(),
+          async paginate(opts) {
+            const page = await range.paginate(opts);
+            // Publisher-owned skills belong exclusively to the first range.
+            return { ...page, page: page.page.filter((row) => row.ownerPublisherId === undefined) };
+          },
+        };
+      });
+    }
   }
   if (args.kind !== "skill") {
     ranges.push(() =>

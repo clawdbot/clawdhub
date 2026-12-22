@@ -1040,12 +1040,10 @@ const skills = defineTable({
   .index("by_owner_slug", ["ownerUserId", "slug"])
   .index("by_owner_publisher_slug", ["ownerPublisherId", "slug"])
   .index("by_owner_active_updated", ["ownerUserId", "softDeletedAt", "updatedAt"])
-  .index("by_owner_user_publisher_active_slug", [
-    "ownerUserId",
-    "ownerPublisherId",
-    "softDeletedAt",
-    "slug",
-  ])
+  .index("by_owner_user_publisher_active_slug", {
+    fields: ["ownerUserId", "ownerPublisherId", "softDeletedAt", "slug"],
+    staged: true,
+  })
   .index("by_owner_publisher_active_updated", ["ownerPublisherId", "softDeletedAt", "updatedAt"])
   .index("by_owner_publisher_active_downloads", [
     "ownerPublisherId",

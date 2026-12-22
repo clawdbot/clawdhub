@@ -275,6 +275,52 @@ describe("publisher daily aggregate report", () => {
     );
   });
 
+  it("continues past organization and deleted rows to a legacy personal skill while the index builds", async () => {
+    const { t, actor, session } = await fixture();
+    await t.run(async (ctx) => {
+      const org = await ctx.db.insert("publishers", {
+        kind: "org",
+        handle: "group",
+        displayName: "Group",
+        createdAt: 1,
+        updatedAt: 1,
+      });
+      for (const slug of ["foreign", "deleted", "legacy"]) {
+        await ctx.db.insert("skills", {
+          ownerUserId: actor,
+          ownerPublisherId: slug === "foreign" ? org : undefined,
+          softDeletedAt: slug === "deleted" ? 2 : undefined,
+          slug,
+          displayName: slug,
+          tags: {},
+          createdAt: 1,
+          updatedAt: 1,
+          stats: { downloads: 0, stars: 0, versions: 1, comments: 0 },
+        });
+      }
+    });
+    const args = { handle: "fixture", ...dates, kind: "skill" as const, limit: 1 };
+    const first = await session.action(api.publisherStats.getDaily, args);
+    expect(first.items).toEqual([]);
+    if (!first.nextCursor) throw new Error("Expected continuation after the organization row");
+    const second = await session.action(api.publisherStats.getDaily, {
+      ...args,
+      cursor: first.nextCursor,
+    });
+    expect(second.items).toEqual([]);
+    if (!second.nextCursor) throw new Error("Expected continuation after the deleted row");
+    const last = await session.action(api.publisherStats.getDaily, {
+      ...args,
+      cursor: second.nextCursor,
+    });
+    expect(last.items.map((i) => i.artifact)).toEqual(["legacy"]);
+    const exact = await session.action(api.publisherStats.getDaily, {
+      ...args,
+      artifact: "legacy",
+    });
+    expect(exact.items).toEqual(last.items);
+  });
+
   it("pages active, currently owned artifacts without including mirrored skills or organization items in personal inventory", async () => {
     const { t, session, actor, publisher } = await fixture();
     await t.run(async (ctx) => {
