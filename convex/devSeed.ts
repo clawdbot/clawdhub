@@ -33,6 +33,7 @@ import type { SourceBackedSkillScanStatus } from "./lib/securityScanPolicy";
 import { parseClawdisMetadata } from "./lib/skills";
 import { buildEmbeddingText, parseFrontmatter } from "./lib/skills/skillMarkdown";
 import { canUseSkillsShLocalScanFixture } from "./lib/skillsShCatalogEnvironment";
+import { planSkillsShMirrorVersionObservation } from "./lib/skillsShMirrorCooldown";
 import { createInitialSkillStats, readCanonicalStat } from "./lib/skillStats";
 import { assertTestSeedAllowed } from "./lib/testSeed";
 import { generateToken, hashToken } from "./lib/tokens";
@@ -1286,6 +1287,7 @@ export const seedCanonicalSearchFixture = internalMutation({
       canonicalRepoUrl: "https://github.com/doany-skills/skills",
       githubPath: "reddit-automation",
       githubCommit: LOCAL_SKILLS_SH_COMMIT,
+      githubTreeSha: undefined,
       sourceContentHash: LOCAL_SKILLS_SH_CONTENT_HASH,
       scan: {
         kind: "local-fixture" as const,
@@ -1348,13 +1350,20 @@ export const seedCanonicalSearchFixture = internalMutation({
       updatedAt: now,
     };
 
+    const cooldown = planSkillsShMirrorVersionObservation({
+      existing: null,
+      observation: digest,
+      now,
+      cooldownDays: 0,
+    });
     let digestId: Id<"skillsShMirrorDigests">;
     if (existing) {
-      await ctx.db.patch(existing._id, digest);
+      await ctx.db.patch(existing._id, { ...digest, ...cooldown.state });
       digestId = existing._id;
     } else {
       digestId = await ctx.db.insert("skillsShMirrorDigests", {
         ...digest,
+        ...cooldown.state,
         createdAt: now,
       });
     }

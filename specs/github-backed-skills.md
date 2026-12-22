@@ -155,8 +155,8 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
 - A fresh observation stays hidden unless the digest retains a completed clean
   ClawScan receipt for that exact canonical GitHub repository, folder, commit,
   upstream observation hash, and GitHub folder digest. Public reads recheck that
-  receipt, freshness, active state, claim state, incident holds, both row flags,
-  and the catalog-wide release gate. Existing rows with only legacy flags stay
+  receipt, version cooldown, freshness, active state, claim state, incident
+  holds, both row flags, and the catalog-wide release gate. Existing rows with only legacy flags stay
   hidden. Reconciliation materializes these flags and sticky incident holds.
   Import and activation never admit scans, create native skills, attach
   publishers, or start claims.
@@ -184,6 +184,42 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
   Detail, install, and verification responses label that simulated evidence.
   Search and Trending withhold the ClawHub verdict for synthetic receipts.
   Permanent Test, staging, and production reject it regardless of row flags.
+- Production publishes a version only after a cooldown. The importer must
+  observe the same upstream hash and pinned GitHub folder on two UTC calendar
+  days at least seven days apart
+  (`convex/lib/skillsShMirrorCooldown.ts`). The purpose is to keep freshly
+  published upstream content, including a malicious update to an established
+  source, away from ClawHub search and install resolution until it has survived
+  upstream for a week. Preserve these rules:
+  - Age is measured from the importer's own first observation, because
+    skills.sh exposes no trustworthy first-seen date. The measure is whole UTC
+    days, not elapsed milliseconds, so scheduler jitter on the weekly sync
+    cannot turn a seven-day wait into fourteen.
+  - The GitHub tree object ID covers the full folder, including nested and
+    hidden files. When the tree ID is unavailable, the cooldown uses the
+    pinned commit. An unchanged tree can retain its cooldown across commits.
+    The scan receipt still has to match the new commit.
+  - A first sighting stores the row unpublished. If the content changes before
+    it qualifies, the wait restarts.
+  - Once a version has cooled, newer upstream content is held. The digest,
+    detail, and facets keep the prior version while the pending observation
+    ages. Publication still requires the prior version's own clean receipt,
+    and any new incident hold applies immediately. The pending upstream hash,
+    GitHub identity, and first observation track the waiting version. Once
+    it ages, the importer stores the new version and waits for its exact scan.
+  - The decision is made once, at ingestion, and stored in
+    `versionCooldownSatisfiedAt` and `versionGithubIdentity`. Publication flags are a pure function of the
+    stored row, so activation reconcile and audit cannot disagree about time.
+  - Rows written before the cooldown carry no version state. Those already
+    public retain their cooldown exception while their clean receipt and
+    other publication evidence qualify. Hidden rows and rows with older
+    upstream-only cooldown state can use the last observation of their exact
+    stored pin to start the wait.
+  - A row without a content hash has no version and is never held.
+  - Test and local use a zero-day cooldown so fixture and proof flows can
+    qualify in one run. Activation audit reports `cooldownPending` (source-eligible
+    rows still waiting) and `cooldownHeld` (published rows with newer content
+    waiting).
 - The digest stores normalized slug/display-name fields, a bounded content
   summary, and lean `searchText`. Exact, prefix, first-token, freshness, and
   full-text indexes feed canonical relevance-first search. Upstream popularity

@@ -8,6 +8,7 @@ import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { sha256Hex } from "./lib/hash";
 import { getCompletedRolling24HourWindow } from "./lib/skillHourlyStats";
+import { getSkillsShMirrorGithubVersion } from "./lib/skillsShMirrorCooldown";
 import { buildUnclaimedSkillsShInstallResolution } from "./lib/skillsShMirrorPublic";
 import schema from "./schema";
 
@@ -70,6 +71,12 @@ async function setup() {
       ...makePublicSkillsShDigest(),
       scan: undefined,
       githubCommit: commit,
+      versionFirstObservedAt: 1,
+      versionCooldownSatisfiedAt: 1,
+      versionGithubIdentity: getSkillsShMirrorGithubVersion({
+        ...makePublicSkillsShDigest(),
+        githubCommit: commit,
+      }),
       displayName: "Untrusted upstream title",
       searchSummary: "Untrusted upstream summary.",
       normalizedSlug: "html",

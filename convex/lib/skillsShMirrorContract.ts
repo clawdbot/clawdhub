@@ -52,6 +52,7 @@ export const skillsShMirrorRowValidator = v.object({
   canonicalRepoUrl: v.optional(v.string()),
   githubPath: v.optional(v.string()),
   githubCommit: v.optional(v.string()),
+  githubTreeSha: v.optional(v.string()),
   sourceContentHash: v.optional(v.string()),
   upstreamInstalls: v.number(),
   upstreamScanners: upstreamScannersValidator,

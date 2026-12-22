@@ -840,6 +840,10 @@ export const getAuditPageInternal = internalQuery({
       claimFailed: 0,
       claimPromoted: 0,
       claimRetrying: 0,
+      cooldownPending: 0,
+      cooldownHeld: 0,
+      securityHeld: 0,
+      missingSecurityHold: 0,
       eligiblePublished: 0,
       hiddenEligible: 0,
       unsafePublished: 0,
@@ -855,7 +859,13 @@ export const getAuditPageInternal = internalQuery({
       const publicationFlags = skillsShMirrorPublicationFlags(digest);
       const eligible = publicationFlags.publicVisible && publicationFlags.installable;
       const claimExcluded = sourceEligible && !eligible && digest.claimStatus !== undefined;
+      // With no claim in the way, the version cooldown is the only remaining
+      // reason a source-eligible row stays unpublished.
+      const cooldownPending = sourceEligible && !eligible && digest.claimStatus === undefined;
       const published = digest.publicVisible && digest.installable;
+      const securityHold = digest.securityHold ?? getSkillsShSecurityHold(digest);
+      if (securityHold) counts.securityHeld += 1;
+      if (securityHold && !digest.securityHold) counts.missingSecurityHold += 1;
       if (digest.active) counts.active += 1;
       if (sourceEligible) counts.sourceEligible += 1;
       if (eligible) counts.eligible += 1;
@@ -863,6 +873,8 @@ export const getAuditPageInternal = internalQuery({
       if (claimExcluded && digest.claimStatus === "failed") counts.claimFailed += 1;
       if (claimExcluded && digest.claimStatus === "promoted") counts.claimPromoted += 1;
       if (claimExcluded && digest.claimStatus === "pending") counts.claimRetrying += 1;
+      if (cooldownPending) counts.cooldownPending += 1;
+      if (eligible && digest.pendingContentHash !== undefined) counts.cooldownHeld += 1;
       if (eligible && published) counts.eligiblePublished += 1;
       if (eligible && !published) counts.hiddenEligible += 1;
       if (!eligible && (digest.publicVisible || digest.installable)) counts.unsafePublished += 1;
@@ -922,6 +934,10 @@ async function audit(
     claimFailed: 0,
     claimPromoted: 0,
     claimRetrying: 0,
+    cooldownPending: 0,
+    cooldownHeld: 0,
+    securityHeld: 0,
+    missingSecurityHold: 0,
     eligiblePublished: 0,
     hiddenEligible: 0,
     unsafePublished: 0,
@@ -1008,7 +1024,9 @@ export const verifyAndActivateInternal = internalAction({
       }
       if (
         corpusAudit.counts.sourceEligible !==
-        corpusAudit.counts.eligible + corpusAudit.counts.claimExcluded
+        corpusAudit.counts.eligible +
+          corpusAudit.counts.claimExcluded +
+          corpusAudit.counts.cooldownPending
       ) {
         throw new Error("skills.sh eligible corpus partition is inconsistent");
       }

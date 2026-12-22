@@ -5,6 +5,7 @@ import {
 } from "clawhub-schema/catalogMetadata";
 import type { Doc } from "../_generated/dataModel";
 import { canUseSkillsShLocalScanFixture } from "./skillsShCatalogEnvironment";
+import { isSkillsShMirrorVersionCooldownSatisfied } from "./skillsShMirrorCooldown";
 import { getSkillsShSecurityHold } from "./skillsShSecurityHold";
 
 // Mirror inferences can use non-ClawHub labels. Only advertise an actual canonical match.
@@ -40,6 +41,7 @@ export type SkillsShMirrorDigest = {
   canonicalRepoUrl?: string;
   githubPath?: string;
   githubCommit?: string;
+  githubTreeSha?: string;
   sourceContentHash?: string;
   scan?: Doc<"skillsShMirrorDigests">["scan"];
   securityHold?: "leaderboardcoup";
@@ -56,6 +58,12 @@ export type SkillsShMirrorDigest = {
   active: boolean;
   publicVisible: boolean;
   installable: boolean;
+  versionFirstObservedAt?: number;
+  versionCooldownSatisfiedAt?: number;
+  versionGithubIdentity?: string;
+  pendingContentHash?: string;
+  pendingGithubIdentity?: string;
+  pendingFirstObservedAt?: number;
   claimStatus?: "pending" | "failed" | "promoted";
   claimAttempt?: number;
   tombstonedAt?: number;
@@ -236,16 +244,23 @@ export function hasCleanSkillsShMirrorScan(digest: SkillsShMirrorDigest) {
   );
 }
 
-export function isPublicSkillsShMirrorDigest(digest: SkillsShMirrorDigest) {
+export function isSkillsShMirrorDigestEligible(digest: SkillsShMirrorDigest) {
   return (
     hasCleanSkillsShMirrorScan(digest) &&
     (digest.claimStatus === undefined ||
       (digest.claimStatus === "pending" && digest.claimAttempt === 1)) &&
     digest.active &&
-    digest.publicVisible &&
-    digest.installable &&
     digest.sourceFreshnessStatus === "observed-only" &&
     digest.tombstonedAt === undefined
+  );
+}
+
+export function isPublicSkillsShMirrorDigest(digest: SkillsShMirrorDigest) {
+  return (
+    isSkillsShMirrorDigestEligible(digest) &&
+    isSkillsShMirrorVersionCooldownSatisfied(digest) &&
+    digest.publicVisible &&
+    digest.installable
   );
 }
 
