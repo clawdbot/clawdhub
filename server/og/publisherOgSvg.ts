@@ -330,7 +330,7 @@ export function buildPublisherOgSvg(params: PublisherOgSvgParams) {
   const badgeY = estimateBadgeY(titleLastBaselineY, titleFontSize);
   const taglineY = titleLastBaselineY + 60;
   const detailY = taglineY + 77;
-  const downloadsStat = params.stats?.[0] ?? { label: "Downloads", value: "0" };
+  const downloadsStat = params.stats?.[0];
   const avatarCircle = hasOrganizations
     ? usesLongLayout
       ? { cx: 249, cy: 222, imageX: 87, imageY: 60 }
@@ -338,11 +338,23 @@ export function buildPublisherOgSvg(params: PublisherOgSvgParams) {
     : usesLongLayout
       ? { cx: 249, cy: 222, imageX: 87, imageY: 60 }
       : { cx: 276, cy: 315, imageX: 114, imageY: 153 };
-  const statsMarkup = usesLongLayout
-    ? `${statColumn("Creator", params.handleLabel, layout.detailX, detailY, layout.creatorWidth, { truncateWithDots: true })}
-    ${statColumn(downloadsStat.label, downloadsStat.value, layout.downloadsX, detailY + 112, layout.downloadsWidth)}`
-    : `${statColumn("Creator", params.handleLabel, layout.detailX, detailY, layout.creatorWidth, { truncateWithDots: true })}
-    ${statColumn(downloadsStat.label, downloadsStat.value, layout.downloadsX, detailY, layout.downloadsWidth)}`;
+  const creatorMarkup = statColumn(
+    "Creator",
+    params.handleLabel,
+    layout.detailX,
+    detailY,
+    layout.creatorWidth,
+    { truncateWithDots: true },
+  );
+  const downloadsMarkup = downloadsStat
+    ? statColumn(
+        downloadsStat.label,
+        downloadsStat.value,
+        layout.downloadsX,
+        detailY + (usesLongLayout ? 112 : 0),
+        layout.downloadsWidth,
+      )
+    : "";
   const orgLogosX = usesLongLayout ? 110 : 169;
   const avatarFrame =
     avatarShape === "circle"
@@ -410,7 +422,8 @@ export function buildPublisherOgSvg(params: PublisherOgSvgParams) {
       font-weight="${PUBLISHER_TEXT_WEIGHT}"
       font-family="${FONT_SANS}, sans-serif">on ClawHub</text>
 
-    ${statsMarkup}
+    ${creatorMarkup}
+    ${downloadsMarkup}
     ${orgLogoTiles(
       organizationLogos,
       organizationCount,

@@ -994,7 +994,7 @@ export function PublisherProfilePage({
                   groups={catalogGroups}
                   selectedGroup={selectedCatalogGroup}
                   onSelectedGroupChange={setSelectedCatalogGroup}
-                  totalCount={catalogSearch.trim() ? undefined : (catalogCount ?? undefined)}
+                  totalCount={catalogCount}
                   footer={
                     showCatalogLoadMore ? (
                       <div className="publisher-profile-load-more">
@@ -1090,10 +1090,9 @@ export function displaySectionsToCatalogGroups(
 
 export function buildPublisherGroupTabOptions(
   groups: PublisherCatalogGroup[],
-  options?: { totalCount?: number },
+  options?: { totalCount?: number | null },
 ) {
-  const loadedCount = groups.reduce((sum, group) => sum + group.items.length, 0);
-  const allCount = options?.totalCount ?? loadedCount;
+  const allCount = options?.totalCount ?? null;
   return [
     { value: "all", label: "All", count: formatCatalogTabCount(allCount) },
     ...groups.map((group) => ({
@@ -1174,7 +1173,7 @@ export function PublisherGroupedCatalog({
   selectedGroup: string;
   onSelectedGroupChange: (value: string) => void;
   footer?: ReactNode;
-  totalCount?: number;
+  totalCount?: number | null;
   showOfficialBadge?: boolean;
 }) {
   const activeGroup =

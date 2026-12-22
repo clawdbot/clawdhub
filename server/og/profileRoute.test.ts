@@ -111,41 +111,50 @@ describe("profile og route", () => {
     expect(resvgCtorMock).not.toHaveBeenCalled();
   });
 
-  it("renders explicit query params without fetching metadata", async () => {
-    getQueryMock.mockReturnValue({
-      handle: "nvidia",
-      title: "NVIDIA",
-      downloads: "1200",
-      kind: "org",
-      official: "0",
-      orgState: "0",
-      orgImages: "0",
-      avatar: "https://cdn.example.com/avatar.png",
-    });
-
-    const handler = (await import("../routes/og/profile.png")).default;
-    const response = (await handler({} as never)) as Response;
-
-    await expect(response.arrayBuffer()).resolves.toEqual(new Uint8Array([7, 8, 9]).buffer);
-    expect(response.headers.get("Content-Type")).toBe("image/png");
-    expect(fetchPublisherOgMetaMock).not.toHaveBeenCalled();
-    expect(fetchPublisherProfileImageDataUrlMock).toHaveBeenCalledWith(
-      "https://cdn.example.com/avatar.png",
-    );
-    expect(fetchImageDataUrlMock).not.toHaveBeenCalled();
-    expect(normalizeOgLogoDataUrlMock).not.toHaveBeenCalled();
-    expect(buildPublisherOgSvgMock).toHaveBeenCalledWith({
-      clawHubLogoDataUrl: "data:image/png;base64,TE9HTw==",
-      avatarDataUrl: "data:image/png;base64,QVZBVEFS",
-      avatarShape: "rounded",
-      official: false,
-      title: "NVIDIA",
-      handleLabel: "@nvidia",
-      organizationCount: 0,
-      organizationLogos: [],
-      stats: [{ value: "1.2k", label: "Downloads" }],
-    });
-  });
+  it.each([
+    { field: "downloads", verified: 90, expected: "90" },
+    { field: "installs", verified: 0, expected: "0" },
+    { field: "downloads", verified: null, expected: null },
+    { field: "installs", verified: "failed", expected: null },
+  ] as const)(
+    "ignores a stale $field URL when verified downloads are $verified",
+    async ({ field, verified, expected }) => {
+      process.env.VITE_CONVEX_URL = "https://convex.example";
+      getQueryMock.mockReturnValue({
+        handle: "plum-quarry",
+        title: "Plum Quarry",
+        [field]: "61090",
+        kind: "org",
+        official: "0",
+        orgState: "0",
+        orgImages: "0",
+        avatar: "https://cdn.example.com/avatar.png",
+      });
+      fetchPublisherOgMetaMock.mockResolvedValue(
+        verified === "failed"
+          ? null
+          : {
+              handle: "plum-quarry",
+              kind: "org",
+              affiliations: [],
+              stats: { downloads: verified },
+            },
+      );
+      const handler = (await import("../routes/og/profile.png")).default;
+      const response = (await handler({} as never)) as Response;
+      expect(response.headers.get("Content-Type")).toBe("image/png");
+      expect(fetchPublisherOgMetaMock).toHaveBeenCalledWith(
+        "plum-quarry",
+        "https://convex.example",
+      );
+      expect(buildPublisherOgSvgMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Plum Quarry",
+          stats: expected === null ? [] : [{ value: expected, label: "Downloads" }],
+        }),
+      );
+    },
+  );
 
   it("verifies trust indicators before rendering query-requested official state", async () => {
     process.env.VITE_CONVEX_URL = "https://convex.example";
