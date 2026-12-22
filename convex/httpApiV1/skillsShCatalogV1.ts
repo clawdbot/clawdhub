@@ -20,12 +20,15 @@ import {
 } from "../lib/skillsShCatalogFixtures";
 import {
   buildSkillsShMirrorCatalogDetail,
+  buildSkillsShCanonicalGitHubRepo,
+  isCurrentSkillsShNativeAlias,
   buildUnclaimedSkillsShInstallResolution,
   buildUnclaimedSkillsShVerifyResponse,
   SKILLS_SH_SCANNED_LABEL,
   type SkillsShMirrorDetail,
   type SkillsShMirrorDigest,
 } from "../lib/skillsShMirrorPublic";
+import { getSkillsShSecurityHold } from "../lib/skillsShSecurityHold";
 import {
   json,
   requireAdminOrResponse,
@@ -126,6 +129,7 @@ export function parseSkillsShCatalogReference(value: string) {
 }
 
 type SkillsShAliasTarget = {
+  clawhubScan: { checkedAt: number; simulated?: true };
   source: InstallResolverSource;
   skill: InstallResolverSkill & {
     githubScanStatus?: "clean" | "suspicious" | "malicious" | "pending" | "failed";
@@ -151,13 +155,19 @@ async function getSkillsShResolutionState(
   );
   // Promotion deliberately outlives external publication: a public, scan-complete
   // native repo/path remains the compatibility target for the original skills.sh ref.
-  const alias = digest?.githubPath
-    ? await runQueryRef<SkillsShAliasTarget | null>(
-        ctx,
-        internalRefs.githubSkillSources.getSkillsShAliasTargetInternal,
-        { repo: `${ref.owner}/${ref.repo}`, path: digest.githubPath },
-      )
-    : null;
+  if (!digest || digest.securityHold || getSkillsShSecurityHold(digest))
+    return { externalId, digest: null, alias: null };
+  const canonicalRepo = buildSkillsShCanonicalGitHubRepo(digest);
+  const alias =
+    digest.githubPath && canonicalRepo
+      ? await runQueryRef<SkillsShAliasTarget | null>(
+          ctx,
+          internalRefs.githubSkillSources.getSkillsShAliasTargetInternal,
+          { repo: canonicalRepo, path: digest.githubPath },
+        )
+      : null;
+  if (alias && !isCurrentSkillsShNativeAlias(digest, alias))
+    return { externalId, digest: null, alias: null };
   return { externalId, digest, alias };
 }
 
@@ -198,7 +208,11 @@ export async function resolveSkillsShInstall(
       sourceUrl:
         resolution.installKind === "github" ? resolution.github.sourceUrl : digest?.sourceUrl,
     },
-    trust: { clawhubScan: "scanned" as const, label: SKILLS_SH_SCANNED_LABEL },
+    trust: {
+      clawhubScan: "scanned" as const,
+      label: SKILLS_SH_SCANNED_LABEL,
+      ...(alias.clawhubScan.simulated ? { simulated: true as const } : {}),
+    },
     canonicalRef: alias.canonicalRef,
   };
 }
@@ -257,9 +271,10 @@ export async function resolveSkillsShVerify(
       rawStatus: alias.skill.githubScanStatus,
       verdict: alias.skill.githubScanStatus,
       source: "clawhub" as const,
-      checkedAt: null,
+      checkedAt: alias.clawhubScan.checkedAt,
       clawhubScan: "scanned" as const,
       label: SKILLS_SH_SCANNED_LABEL,
+      ...(alias.clawhubScan.simulated ? { simulated: true as const } : {}),
     },
     canonicalRef: alias.canonicalRef,
     signature: { status: "unsigned" as const },

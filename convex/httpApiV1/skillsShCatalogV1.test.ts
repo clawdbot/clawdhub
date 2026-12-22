@@ -1403,7 +1403,7 @@ describe("skills.sh public HTTP API", () => {
     });
   });
 
-  it("serves the exact unscanned GitHub install descriptor", async () => {
+  it("serves the exact scanned GitHub install descriptor", async () => {
     const runQuery = vi
       .fn()
       .mockResolvedValueOnce(makePublicSkillsShDigest())
@@ -1422,9 +1422,8 @@ describe("skills.sh public HTTP API", () => {
       slug: "skills-sh:patrick-erichsen/skills/html",
       installKind: "github",
       trust: {
-        state: "not-scanned-by-clawhub",
-        clawhubScan: "unscanned",
-        label: "Not scanned by ClawHub",
+        clawhubScan: "scanned",
+        label: "Scanned by ClawHub",
       },
       canonicalRef: null,
     });

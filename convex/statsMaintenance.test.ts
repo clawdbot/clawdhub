@@ -1,5 +1,9 @@
 /* @vitest-environment node */
 import { describe, expect, it, vi } from "vitest";
+import {
+  makePublicSkillsShDigest,
+  makeSkillsShMirrorScan,
+} from "../src/__tests__/helpers/skillsShDigest";
 
 // Mock the Convex function wrappers so that importing statsMaintenance.ts does
 // not attempt to load the Convex runtime (convex/server) in the Node test env.
@@ -370,22 +374,23 @@ describe("public package digest count maintenance", () => {
   });
 
   it("returns only eligible public skills.sh identities for action-level deduplication", async () => {
+    const makeDigest = (slug: string) => {
+      const digest = {
+        ...makePublicSkillsShDigest(),
+        owner: "owner",
+        repo: "repo",
+        slug,
+        externalId: `owner/repo/${slug}`,
+        sourceUrl: `https://skills.sh/owner/repo/${slug}`,
+        githubPath: `skills/${slug}`,
+      };
+      return { ...digest, scan: makeSkillsShMirrorScan(digest) };
+    };
     const paginate = vi.fn().mockResolvedValue({
       page: [
-        {
-          externalId: "owner/repo/public",
-          active: true,
-          publicVisible: true,
-          installable: true,
-          sourceFreshnessStatus: "observed-only",
-        },
-        {
-          externalId: "owner/repo/stale",
-          active: true,
-          publicVisible: true,
-          installable: true,
-          sourceFreshnessStatus: "stale",
-        },
+        makeDigest("public"),
+        { ...makeDigest("stale"), sourceFreshnessStatus: "stale" },
+        { ...makeDigest("unsigned"), scan: undefined },
       ],
       continueCursor: "next",
       isDone: true,

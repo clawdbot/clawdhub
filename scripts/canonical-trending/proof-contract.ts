@@ -37,15 +37,27 @@ export type ProofSampleRow = {
   metrics: ProofMetrics;
 };
 
-export function assertFirstPageContract(sample: ProofSampleRow[]) {
-  if (sample.length !== EXPECTED_FIRST_20_LANES.length) {
+export function assertFirstPageContract(sample: ProofSampleRow[], unscannedFixture = false) {
+  if (
+    unscannedFixture
+      ? sample.length < 12 || sample.length > 20
+      : sample.length !== EXPECTED_FIRST_20_LANES.length
+  ) {
     throw new Error(`Expected a 20-row Trending sample, received ${sample.length}`);
   }
   const publisherCounts = new Map<string, number>();
   const upstreamRanks: number[] = [];
   for (const [index, row] of sample.entries()) {
     if (row.rank !== index + 1) throw new Error(`Unexpected rank at sample offset ${index}`);
-    if (row.lane !== EXPECTED_FIRST_20_LANES[index]) {
+    const preferred = EXPECTED_FIRST_20_LANES[index];
+    const expected =
+      unscannedFixture && preferred === "skills-sh-trending" ? "clawhub-trending" : preferred;
+    const exhaustedRising =
+      unscannedFixture &&
+      index >= 12 &&
+      expected === "clawhub-rising" &&
+      row.lane === "clawhub-trending";
+    if (row.lane !== expected && !exhaustedRising) {
       throw new Error(`40/20/40 lane mismatch at rank ${row.rank}`);
     }
     const publisherCount = (publisherCounts.get(row.publisherKey) ?? 0) + 1;

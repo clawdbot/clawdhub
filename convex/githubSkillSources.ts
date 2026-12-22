@@ -22,6 +22,8 @@ import {
 } from "./lib/rolloutCapabilities";
 import { getPublicSkillVisibilityDelta } from "./lib/skillSafety";
 import { syncSkillSearchDigestForSkill } from "./lib/skillSearchDigest";
+import { getSkillsShFixtureEnvironmentPolicy } from "./lib/skillsShCatalogEnvironment";
+import { getSkillsShSecurityHold } from "./lib/skillsShSecurityHold";
 
 const GITHUB_SKILL_SCAN_CLEANUP_BATCH_SIZE = 25;
 const SKILLS_SH_ALIAS_SOURCE_SKILL_LIMIT = 500;
@@ -58,12 +60,17 @@ export const getSkillsShAliasTargetInternal = internalQuery({
   handler: async (ctx, args) => {
     const repo = args.repo.trim().toLowerCase();
     const path = args.path.trim().replace(/^\/+|\/+$/g, "");
-    if (!repo || !path) return null;
+    if (
+      !repo ||
+      !path ||
+      getSkillsShSecurityHold({ canonicalRepoUrl: `https://github.com/${repo}` })
+    )
+      return null;
     const source = await ctx.db
       .query("githubSkillSources")
       .withIndex("by_repo", (q) => q.eq("repo", repo))
       .unique();
-    if (!source) return null;
+    if (!source || source.authorizationStatus === "revoked") return null;
     const skills = await ctx.db
       .query("skills")
       .withIndex("by_github_source", (q) => q.eq("githubSourceId", source._id))
@@ -75,13 +82,33 @@ export const getSkillsShAliasTargetInternal = internalQuery({
         (skill.githubCurrentRepo ?? source.repo).toLowerCase() === repo &&
         skill.installKind === "github" &&
         skill.githubCurrentStatus === "present" &&
-        (skill.githubScanStatus === "clean" || skill.githubScanStatus === "suspicious") &&
+        skill.githubScanStatus === "clean" &&
         Boolean(skill.githubCurrentCommit) &&
         Boolean(skill.githubCurrentContentHash) &&
         Boolean(toPublicSkill(skill)),
     );
     if (matches.length !== 1) return null;
     const skill = matches[0]!;
+    const scans = await ctx.db
+      .query("githubSkillScans")
+      .withIndex("by_skill_and_content_hash", (q) =>
+        q.eq("skillId", skill._id).eq("contentHash", skill.githubCurrentContentHash!),
+      )
+      .take(2);
+    const scan = scans[0];
+    const simulated = scan?.runId?.startsWith("skills-sh-test-claim:") === true;
+    if (
+      scans.length !== 1 ||
+      !scan ||
+      scan.githubSourceId !== source._id ||
+      scan.path !== skill.githubPath ||
+      scan.commit !== skill.githubCurrentCommit ||
+      scan.status !== "clean" ||
+      !Number.isFinite(scan.completedAt) ||
+      (simulated ? !getSkillsShFixtureEnvironmentPolicy().allowed : !scan.skillScanRequestId)
+    ) {
+      return null;
+    }
     const publisher = await getOwnerPublisher(ctx, {
       ownerPublisherId: skill.ownerPublisherId,
       ownerUserId: skill.ownerUserId,
@@ -92,6 +119,10 @@ export const getSkillsShAliasTargetInternal = internalQuery({
     return {
       source,
       skill,
+      clawhubScan: {
+        checkedAt: scan.completedAt!,
+        ...(simulated ? { simulated: true as const } : {}),
+      },
       publisher: { handle, displayName: publisher.displayName ?? handle },
       canonicalRef: `@${handle}/${skill.slug}`,
       canonicalRoute: `/${encodeURIComponent(handle)}/skills/${encodeURIComponent(skill.slug)}`,

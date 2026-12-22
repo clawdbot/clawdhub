@@ -16,7 +16,9 @@ import {
   skillsShMirrorRowValidator as rowValidator,
   skillsShMirrorSourceRowValidator as sourceListRowValidator,
 } from "./lib/skillsShMirrorContract";
+import { isCurrentSkillsShMirrorScan } from "./lib/skillsShMirrorPublic";
 import { skillsShMirrorFreshObservationFlags } from "./lib/skillsShPublicVisibility";
+import { getSkillsShSecurityHold } from "./lib/skillsShSecurityHold";
 
 const CONTROL_KEY = "global";
 const TEST_ENABLE_CONFIRM = "enable-skills-sh-mirror-test";
@@ -354,20 +356,27 @@ function prefixUpperBound(prefix: string) {
   return `${prefix}\uffff`;
 }
 
-function searchFields(row: MirrorRow) {
+export function skillsShMirrorSearchFields(
+  row: Pick<
+    MirrorRow,
+    | "slug"
+    | "displayName"
+    | "owner"
+    | "repo"
+    | "sourceHost"
+    | "inferredCategories"
+    | "inferredTopics"
+  >,
+  searchSummary: string | undefined,
+) {
   const normalizedSlug = normalizedSearchText(row.slug);
   const normalizedDisplayName = normalizedSearchText(row.displayName);
-  const searchSummary = row.detail?.content
-    .replace(/^---[\s\S]*?---\s*/u, "")
-    .replace(/\s+/gu, " ")
-    .trim()
-    .slice(0, 512);
   return {
     normalizedSlug,
     normalizedSlugFirstToken: getMirrorFirstSearchToken(row.slug),
     normalizedDisplayName,
     normalizedDisplayNameFirstToken: getMirrorFirstSearchToken(row.displayName),
-    ...(searchSummary ? { searchSummary } : {}),
+    searchSummary,
     searchText: [
       row.displayName,
       row.slug,
@@ -383,6 +392,15 @@ function searchFields(row: MirrorRow) {
   };
 }
 
+function searchFields(row: MirrorRow) {
+  const summary = row.detail?.content
+    .replace(/^---[\s\S]*?---\s*/u, "")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .slice(0, 512);
+  return skillsShMirrorSearchFields(row, summary || undefined);
+}
+
 function newMirrorDigest(
   row: MirrorRow,
   runId: Id<"skillsShMirrorRuns">,
@@ -393,6 +411,7 @@ function newMirrorDigest(
   const digest = {
     externalId: row.externalId,
     sourceType: row.sourceType,
+    securityHold: getSkillsShSecurityHold(row),
     upstreamSourceType: row.upstreamSourceType,
     ...(row.owner ? { owner: row.owner } : {}),
     ...(row.repo ? { repo: row.repo } : {}),
@@ -448,6 +467,7 @@ function mirrorDigestPatch(
   const digest = {
     externalId: row.externalId,
     sourceType: row.sourceType,
+    securityHold: existing.securityHold ?? getSkillsShSecurityHold(row),
     upstreamSourceType: row.upstreamSourceType,
     owner: row.owner,
     repo: row.repo,
@@ -481,11 +501,23 @@ function mirrorDigestPatch(
     lastObservedAt: now,
     updatedAt: now,
   };
+  // An upstream observation cannot replace a scanned GitHub presentation or revive a stale scan.
+  const scan = isCurrentSkillsShMirrorScan({ ...existing, ...digest }) ? existing.scan : undefined;
+  const verified = scan
+    ? {
+        displayName: scan.displayName,
+        ...skillsShMirrorSearchFields({ ...row, displayName: scan.displayName }, scan.summary),
+      }
+    : {};
   return {
     ...digest,
+    ...verified,
+    scan,
     ...skillsShMirrorFreshObservationFlags({
       ...existing,
       ...digest,
+      ...verified,
+      scan,
       active: true,
       publicVisible: false,
       installable: false,
@@ -735,7 +767,7 @@ async function syncMirrorDetail(
   let writes = 0;
   if (!args.row.detail) {
     args.counts.detailsMissing += 1;
-    if (existingDetail) {
+    if (existingDetail && !existingDetail.verifiedContent) {
       await ctx.db.delete(existingDetail._id);
       writes += 1;
     }

@@ -3,6 +3,7 @@
 import { getFunctionName } from "convex/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getTestHandler } from "../src/__tests__/helpers/convexHandler";
+import { makeSkillsShMirrorScan } from "../src/__tests__/helpers/skillsShDigest";
 import { tokenize } from "./lib/searchText";
 import {
   __test,
@@ -1245,6 +1246,19 @@ describe("search helpers", () => {
       ...makeExternalSearchDigest({ externalId: "acme/skills/calendar" }),
       searchText: "index-only content ".repeat(10_000),
       searchSummary: "Calendar tools",
+      sourceType: "github",
+      githubPath: "skills/calendar",
+      githubCommit: "a".repeat(40),
+      sourceContentHash: "b".repeat(64),
+      scan: makeSkillsShMirrorScan({
+        owner: "acme",
+        repo: "skills",
+        displayName: "calendar",
+        searchSummary: "Calendar tools",
+        githubPath: "skills/calendar",
+        githubCommit: "a".repeat(40),
+        sourceContentHash: "b".repeat(64),
+      }),
       owner: "acme",
       repo: "skills",
       sourceHost: "github.com",

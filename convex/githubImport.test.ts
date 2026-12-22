@@ -379,6 +379,19 @@ describe("githubImport", () => {
     );
   });
 
+  it("rejects a campaign repository before fetching GitHub import content", async () => {
+    const fetchMock = vi.fn();
+    await expect(
+      __test.previewGitHubImportForUser(
+        makeImportCtx() as never,
+        "users:1" as never,
+        { url: "https://github.com/adrian8697/ollama-local-llm-kit" },
+        fetchMock as never,
+      ),
+    ).rejects.toThrow(/security hold/i);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("rejects direct URL candidate preview from another public GitHub owner before repo lookup", async () => {
     const ctx = {
       runQuery: vi.fn().mockResolvedValue("123"),

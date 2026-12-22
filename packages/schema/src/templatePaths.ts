@@ -24,6 +24,27 @@ export function portablePathKey(value: string): string {
   return caseFold(value.replaceAll("\\", "/").normalize("NFC"));
 }
 
+export function findPortablePathCollision(
+  paths: readonly string[],
+): { first: string; second: string } | null {
+  const seen = new Map<string, { path: string; directory: boolean }>();
+  for (const path of paths) {
+    const parts = path.split("/");
+    let prefix = "";
+    for (const [index, part] of parts.entries()) {
+      prefix = prefix ? `${prefix}/${part}` : part;
+      const key = portablePathKey(prefix);
+      const directory = index < parts.length - 1;
+      const previous = seen.get(key);
+      if (previous && (previous.path !== prefix || !previous.directory || !directory)) {
+        return { first: previous.path, second: prefix };
+      }
+      if (!previous) seen.set(key, { path: prefix, directory });
+    }
+  }
+  return null;
+}
+
 export function isSafeTemplatePackagePath(value: string): boolean {
   const normalized = value.replaceAll("\\", "/");
   if (

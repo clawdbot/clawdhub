@@ -1,16 +1,20 @@
 import type { Doc } from "../_generated/dataModel";
 import { verdictFromCodes } from "./moderationReasonCodes";
+import { getGitHubRepositorySecurityHold } from "./skillsShSecurityHold";
 
 type SkillVisibilityFields = Pick<
   Doc<"skills">,
   "softDeletedAt" | "moderationStatus" | "moderationFlags"
 > &
-  Partial<Pick<Doc<"skills">, "moderationVerdict">>;
+  Partial<Pick<Doc<"skills">, "moderationVerdict" | "installKind" | "githubCurrentRepo">>;
 
 export function isPublicSkillDoc<T extends SkillVisibilityFields>(
   skill: T | null | undefined,
 ): skill is T {
   if (!skill || skill.softDeletedAt) return false;
+  if (skill.installKind === "github" && getGitHubRepositorySecurityHold(skill.githubCurrentRepo)) {
+    return false;
+  }
   if (skill.moderationStatus && skill.moderationStatus !== "active") return false;
   if (skill.moderationVerdict === "malicious") return false;
   if (skill.moderationFlags?.includes("blocked.malware")) return false;

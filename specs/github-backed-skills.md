@@ -106,9 +106,21 @@ and audit history stay attached to the canonical identity.
 
 The skills.sh route and `skills-sh:` install reference resolve their canonical
 GitHub repository from the stored redirect target. They remain external until
-the matching GitHub-backed skill has an allowed ClawHub verdict, then resolve
-dynamically by canonical repository plus exact path. No hosted archive or
-duplicated alias/adoption row is created for GitHub-backed content.
+the matching GitHub-backed skill has a clean ClawHub verdict for its current
+pinned source, then resolve dynamically by canonical repository plus exact path.
+An incident hold blocks both external and promoted alias reads. Alias resolution
+requires one completed clean `githubSkillScans` row matching the native skill,
+source ID, path, commit, and current folder hash, with a linked worker request
+ID. The deterministic claim fixture can use its labeled synthetic evidence
+only under the existing local/permanent-Test fixture policy. It checks the current source
+repository and returns only the public canonical route and reference on redirects.
+No hosted archive or duplicated alias/adoption row is created for GitHub-backed content.
+
+The LeaderboardCoup source hold also applies to native GitHub import, Repo Sync,
+and current or historical native GitHub installation and download handoffs.
+Both the requested repository and GitHub's canonical repository are checked
+before source content is imported. A scan or `--force-install` cannot override
+the source hold.
 
 `skills` stores the public catalog row and install state:
 
@@ -133,11 +145,38 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
 
 - GitHub identities are exact `owner/repo/slug` values. Well-known identities
   are exact `sourceHost/slug` values and must not invent a repository owner.
-- Mirror ingestion always writes `publicVisible: false` and `installable: false`.
-  A separately accepted activation flow may opt an exact row into public search
-  and install surfaces; canonical search requires both flags and fails closed
-  when either is absent. Mirror ingestion never creates native skills,
-  publisher attachment, claims, scan plans, or scan jobs.
+- A fresh observation stays hidden unless the digest retains a completed clean
+  ClawScan receipt for that exact canonical GitHub repository, folder, commit,
+  upstream observation hash, and GitHub folder digest. Public reads recheck that
+  receipt, freshness, active state, claim state, incident holds, both row flags,
+  and the catalog-wide release gate. Existing rows with only legacy flags stay
+  hidden. Reconciliation materializes these flags and sticky incident holds.
+  Import and activation never admit scans, create native skills, attach
+  publishers, or start claims.
+- The operator-only `githubSkillSyncNode:admitSkillsShMirrorScanInternal` action
+  accepts `externalId`, an active admin's `actorUserId`, and optional `force`.
+  It verifies the public canonical repository and owner IDs around a pinned
+  archive fetch, computes the installed GitHub folder digest, validates portable
+  paths, and queues the same exact files through the ordinary ClawScan worker.
+  Manifest preflight enforces worker hydration bounds before storing blobs.
+  Each bounded chunk attaches to a durable request during upload. Finalization
+  recomputes the folder hash and verifies the displayed Markdown file before
+  it admits the worker job. Failed preparations expire through request pruning.
+  A repeated request reuses the active or completed clean scan. `force` refreshes
+  a clean scan or supersedes an interrupted preparation. Beginning a new scan hides the previous result. Mirror sync and
+  the controlled Test-only scanner admission controls remain independent.
+- The worker authenticates with its existing token and lease. Completion checks
+  linked request, job, digest, newest scan, and source identity in a single
+  mutation. A missing, incomplete, failed, suspicious, malicious, canceled, or
+  superseded result cannot release a row. The synthesized verdict must be clean,
+  its mapped status must agree, and SkillSpector evidence must be usable and
+  complete. Scanner request retention can remove stored file payloads and job
+  records after seven days. The digest receipt retains its exact identity,
+  source hashes, completed time, and request/job IDs.
+- The local/preview-only seed marks its synthetic receipt `local-fixture`.
+  Detail, install, and verification responses label that simulated evidence.
+  Search and Trending withhold the ClawHub verdict for synthetic receipts.
+  Permanent Test, staging, and production reject it regardless of row flags.
 - The digest stores normalized slug/display-name fields, a bounded content
   summary, and lean `searchText`. Exact, prefix, first-token, freshness, and
   full-text indexes feed canonical relevance-first search. Upstream popularity
@@ -145,9 +184,17 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
 - Gen Agent Trust Hub, Socket, and Snyk observations are stored independently
   with a bounded status plus optional source timestamp and source link. These
   are upstream claims only and must never be serialized as a ClawHub verdict.
-- Detail storage retains at most one preferred `SKILL.md` or `README.md`,
-  capped at 64 KiB. The complete upstream file tree is never persisted for an
-  unclaimed mirror row.
+- Upstream observations retain at most one preferred `SKILL.md` or `README.md`
+  capped at 64 KiB. Public Markdown comes exclusively from the selected pinned
+  `SKILL.md`, which is bound to the matching receipt by path, SHA-256, and request
+  ID. Its displayed preview is capped at 64 KiB. Public display name and summary
+  come from the same Git tree. Search and Featured use those approved fields.
+  Trending rehydrates the public card from the current approved digest so an
+  older ranking snapshot cannot expose a superseded tree's content.
+- `sourceContentHash` identifies the upstream skills.sh observation. It is
+  independent of `scan.githubContentHash`, the hash of all installed folder
+  files (including nested and hidden files), and must never substitute for the
+  latter in install, verification, or claim responses.
 - The mirror source is a bounded top window, not the whole upstream feed. Each
   sync captures at most the top 4,000 rows of the all-time view (ranked
   by installs) and of `view=trending`. skills.sh serves up to a 100k-row
@@ -410,22 +457,36 @@ detail links use the skill's promoted repository pointer, not a newer repository
 name still waiting on candidate promotion. Pinned historical archives resolve
 repository and path from retained promoted candidate history.
 
-Controlled unclaimed skills.sh catalog entries use the repository-qualified
-reference `skills-sh/<owner>/<repo>/<slug>`. The colon form
-`skills-sh:<owner>/<repo>/<slug>` is invalid and must be rejected by clients and
-HTTP handlers.
+The ClawHub CLI stages every fresh install and replacement in a private
+dot-prefixed directory on the target filesystem. OpenClaw excludes these
+directories from discovery. Only a completed extraction and its origin
+metadata can be renamed into the active location. If the lockfile write fails,
+the CLI removes the new installation and restores the previous one when present.
+The lockfile itself is replaced atomically. CLI commands that mutate installed
+skills acquire filesystem locks for both the workspace and the skills directory
+before reading local state, so concurrent commands cannot overwrite each
+other's lockfile changes or interfere with a directory swap or rollback.
 
-In Local and the permanent Test environment, an unclaimed catalog entry remains
-hidden and non-installable until a real low-priority ClawHub scan completes for
-the exact catalog identity, immutable GitHub owner ID, repository, path, commit,
-folder content hash, source content hash, and scan attempt. Clean and suspicious
-verdicts may publish only that exact attempt. Malicious, failed, canceled, or
-stale callbacks cannot publish it.
+For every GitHub install, the CLI compares the resolver's content hash against
+the complete extracted tree. This includes dotfiles, ignored files, and
+`node_modules`. Publication ignore rules apply only to publication and the
+legacy local fingerprint. The scanner and CLI omit the same macOS metadata
+files. Repo-root skills contain top-level files only, as in Repo Sync. Unsafe,
+duplicate and nonportable colliding paths fail closed. Update compares a
+previously recorded GitHub tree hash against all installed files except the
+CLI-generated origin metadata before treating the installation as current.
 
-The public Test route is `/skills-sh/<owner>/<repo>/<slug>`. Its install resolver
-returns the same commit-pinned GitHub descriptor used by native GitHub-backed
-skills. Catalog pause, kill, publication disable, and exact-attempt rollback
-must fail closed without disabling or mutating native scan work.
+The permanent mirror's `skills-sh:<owner>/<repo>/<slug>` CLI reference requires
+a scanned resolver response. An unclaimed scanned entry can resolve directly
+to an exact GitHub descriptor. A hosted archive requires a canonical native
+reference. An unscanned response fails before the CLI downloads any content.
+
+The separate controlled catalog is permanent-Test-only scanner validation data.
+It uses exact catalog identity, immutable GitHub owner ID, repository, path,
+commit, folder and observation hashes, and scan-attempt identity. Its existing
+Test publication rules may allow clean and suspicious outcomes for its isolated
+canary. It cannot authorize the permanent mirror or the public `skills-sh:`
+reference. The permanent mirror requires the clean receipt described above.
 
 Permanent-Test proof workers may claim explicit security job IDs only when the
 runtime is the permanent Test environment, GitHub Skill Sync is in `test` mode,

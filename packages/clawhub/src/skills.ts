@@ -1,11 +1,16 @@
-import { createHash } from "node:crypto";
-import { access, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { access, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { unzipSync } from "fflate";
 import mime from "mime";
 import { hashFileInventory } from "./fileInventory.js";
 import { forEachPublishFile } from "./publishFiles.js";
 import { type Lockfile, LockfileSchema, parseArk } from "./schema/index.js";
+import {
+  findPortablePathCollision,
+  isSafeTemplatePackagePath,
+  portablePathKey,
+} from "./schema/templatePaths.js";
 
 const DOT_DIR = ".clawhub";
 const LEGACY_DOT_DIR = ".clawdhub";
@@ -64,11 +69,22 @@ export async function extractGitHubZipPathToDir(
   targetDir: string,
   sourcePath: string,
 ) {
-  const entries = unzipSync(zipBytes);
+  const seen = new Set<string>();
+  const entries = unzipSync(zipBytes, {
+    filter: (file) => {
+      if (file.name.endsWith("/")) return false;
+      const path = sanitizeRelPath(file.name);
+      if (!path || path !== file.name || path !== path.trim() || /\p{Cc}/u.test(path)) {
+        throw new Error("GitHub zip contains an invalid path");
+      }
+      if (isMacJunkPath(path)) return false;
+      if (seen.has(path)) throw new Error(`GitHub zip contains duplicate path: ${path}`);
+      seen.add(path);
+      return true;
+    },
+  });
   const normalizedSourcePath = normalizeGitHubSourcePath(sourcePath);
-  let wroteFile = false;
-
-  await mkdir(targetDir, { recursive: true });
+  const selected: SkillFile[] = [];
   for (const [rawPath, data] of Object.entries(entries)) {
     const safeZipPath = sanitizeRelPath(rawPath);
     if (!safeZipPath) continue;
@@ -77,17 +93,58 @@ export async function extractGitHubZipPathToDir(
     const targetRelativePath = getGitHubSourceRelativePath(repoRelativePath, normalizedSourcePath);
     if (!targetRelativePath) continue;
     const safeTargetPath = sanitizeRelPath(targetRelativePath);
-    if (!safeTargetPath) continue;
+    if (!safeTargetPath || !isPortableInstallPath(safeTargetPath)) {
+      throw new Error(`GitHub zip contains an unsafe skill path: ${targetRelativePath}`);
+    }
 
-    const outPath = join(targetDir, safeTargetPath);
-    await mkdir(dirname(outPath), { recursive: true });
-    await writeFile(outPath, data);
-    wroteFile = true;
+    selected.push({ relPath: safeTargetPath, bytes: data });
   }
 
-  if (!wroteFile) {
+  if (selected.length === 0) {
     throw new Error(`GitHub zip did not contain ${sourcePath}`);
   }
+  const collision = findPortablePathCollision(selected.map((file) => file.relPath));
+  if (collision) {
+    throw new Error(
+      `GitHub zip contains colliding paths: ${collision.first} and ${collision.second}`,
+    );
+  }
+  await mkdir(targetDir, { recursive: true });
+  for (const file of selected) {
+    const outPath = join(targetDir, file.relPath);
+    await mkdir(dirname(outPath), { recursive: true });
+    await writeFile(outPath, file.bytes, { flag: "wx" });
+  }
+}
+
+// Publication ignore rules do not apply to a delivered GitHub tree. Only
+// ClawHub's own post-install origin metadata is excluded when checking updates.
+export async function listInstalledSkillFiles(
+  root: string,
+  options: { excludeOrigin?: boolean } = {},
+): Promise<SkillFile[]> {
+  const files: SkillFile[] = [];
+  async function walk(directory: string, prefix: string) {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const relPath = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) {
+        await walk(path, relPath);
+      } else if (entry.isFile()) {
+        if (
+          options.excludeOrigin &&
+          (relPath === `${DOT_DIR}/origin.json` || relPath === `${LEGACY_DOT_DIR}/origin.json`)
+        ) {
+          continue;
+        }
+        files.push({ relPath, bytes: new Uint8Array(await readFile(path)) });
+      } else {
+        throw new Error(`Unexpected file type in installed skill: ${relPath}`);
+      }
+    }
+  }
+  await walk(root, "");
+  return sortSkillFilesByPath(files);
 }
 
 export async function listSkillFiles(root: string, limits?: SkillFileLimits): Promise<SkillFile[]> {
@@ -159,7 +216,16 @@ export async function readLockfile(workdir: string): Promise<Lockfile> {
 export async function writeLockfile(workdir: string, lock: Lockfile) {
   const path = join(workdir, DOT_DIR, "lock.json");
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, `${JSON.stringify(lock, null, 2)}\n`, "utf8");
+  const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, `${JSON.stringify(lock, null, 2)}\n`, {
+      encoding: "utf8",
+      flag: "wx",
+    });
+    await rename(temporary, path);
+  } finally {
+    await rm(temporary, { force: true }).catch(() => {});
+  }
 }
 
 export async function readSkillOrigin(skillFolder: string): Promise<SkillOrigin | null> {
@@ -247,10 +313,26 @@ function stripGitHubZipRoot(path: string) {
 }
 
 function getGitHubSourceRelativePath(repoRelativePath: string, sourcePath: string) {
-  if (!sourcePath) return repoRelativePath;
+  // Repo Sync treats a root skill as the repository's top-level files.
+  if (!sourcePath) return repoRelativePath.includes("/") ? null : repoRelativePath;
   if (repoRelativePath === sourcePath) return null;
   if (!repoRelativePath.startsWith(`${sourcePath}/`)) return null;
   return repoRelativePath.slice(sourcePath.length + 1);
+}
+
+function isMacJunkPath(path: string) {
+  const segments = path.toLowerCase().split("/");
+  const name = segments.at(-1) ?? "";
+  return segments.includes("__macosx") || name === ".ds_store" || name.startsWith("._");
+}
+
+function isPortableInstallPath(path: string) {
+  const segments = path.split("/");
+  return (
+    isSafeTemplatePackagePath(path) &&
+    ![DOT_DIR, LEGACY_DOT_DIR, ".git"].includes(portablePathKey(segments[0]!)) &&
+    segments.every((part) => !/^(?:conin\$|conout\$|(?:com|lpt)[¹²³])(?:\.|$)/i.test(part))
+  );
 }
 
 export async function listManualSkills(skillsDir: string, lockedSlugs: Set<string>) {

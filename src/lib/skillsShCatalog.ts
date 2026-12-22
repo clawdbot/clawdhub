@@ -31,6 +31,7 @@ export type SkillsShCatalogDetail = SkillsShSearchResult & {
   githubCommit?: string;
   githubContentHash?: string;
   sourceContentHash?: string;
+  clawhubScan?: { status: "clean"; checkedAt: number; simulated?: true };
   upstreamChecks: SkillsShUpstreamCheck[];
   content: {
     kind: "skill-md" | "readme";
@@ -97,9 +98,13 @@ export function skillsShRepositoryLabel(result: SkillsShSearchResult) {
 }
 
 export function isSkillsShCatalogInstallable(
-  detail: Pick<SkillsShCatalogDetail, "githubCommit" | "githubContentHash" | "githubPath">,
+  detail: Pick<
+    SkillsShCatalogDetail,
+    "githubCommit" | "githubContentHash" | "githubPath" | "clawhubScan"
+  >,
 ) {
   return Boolean(
+    detail.clawhubScan?.status === "clean" &&
     detail.githubPath?.trim() &&
     /^[a-f0-9]{40}$/.test(detail.githubCommit?.trim().toLowerCase() ?? "") &&
     /^[a-f0-9]{64}$/.test(detail.githubContentHash?.trim().toLowerCase() ?? ""),

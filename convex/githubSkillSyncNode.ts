@@ -2,7 +2,11 @@
 
 import { v } from "convex/values";
 import { internalAction } from "./functions";
-import { syncGitHubSkillSourcesHandler, verifyGitHubSkillHandler } from "./githubSkillSync";
+import {
+  admitSkillsShMirrorScanHandler,
+  syncGitHubSkillSourcesHandler,
+  verifyGitHubSkillHandler,
+} from "./githubSkillSync";
 import { getGitHubSyncErrorMessage as getErrorMessage } from "./lib/githubSkillSync";
 import { Events, logErrorEvent } from "./lib/observabilityEvents";
 
@@ -28,4 +32,13 @@ export const verifyGitHubSkillInternal = internalAction({
     force: v.optional(v.boolean()),
   },
   handler: verifyGitHubSkillHandler,
+});
+
+export const admitSkillsShMirrorScanInternal = internalAction({
+  args: {
+    externalId: v.string(),
+    actorUserId: v.id("users"),
+    force: v.optional(v.boolean()),
+  },
+  handler: admitSkillsShMirrorScanHandler,
 });

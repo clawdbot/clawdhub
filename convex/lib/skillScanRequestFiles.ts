@@ -4,6 +4,8 @@ export const MAX_SKILL_SCAN_REQUEST_FILE_CHUNK_BYTES = 256 * 1024;
 export const MAX_SKILL_SCAN_REQUEST_FILES_PER_CHUNK = 100;
 export const MAX_SKILL_SCAN_REQUEST_FILE_CHUNKS = 100;
 export const MAX_SKILL_SCAN_REQUEST_MANIFEST_BYTES = 4 * 1024 * 1024;
+// Worker hydration returns one Convex array, capped at 8192 elements.
+export const MAX_SKILL_SCAN_REQUEST_HYDRATED_FILES = 8192;
 
 export function serializedSkillScanRequestFilesBytes(files: Doc<"skillScanRequests">["files"]) {
   return new TextEncoder().encode(JSON.stringify(files)).byteLength;

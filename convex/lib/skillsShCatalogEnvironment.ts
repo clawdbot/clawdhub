@@ -29,6 +29,21 @@ const TEST_SITE_URL = `https://${TEST_DEPLOYMENT}.convex.site`;
 const PRODUCTION_DEPLOYMENT = "wry-manatee-359";
 const PRODUCTION_CLOUD_URL = `https://${PRODUCTION_DEPLOYMENT}.convex.cloud`;
 const PRODUCTION_SITE_URL = `https://${PRODUCTION_DEPLOYMENT}.convex.site`;
+const PERMANENT_DEPLOYMENTS = [TEST_DEPLOYMENT, "cheery-civet-733", PRODUCTION_DEPLOYMENT];
+
+export function canUseSkillsShLocalScanFixture(env: SkillsShCatalogEnvironment = process.env) {
+  const environment = getClawHubRolloutCapabilities(env).environment;
+  return (
+    ["local", "preview"].includes(environment) &&
+    !["test", "staging", "production"].includes(env.CLAWHUB_ENV?.trim().toLowerCase() ?? "") &&
+    ![env.CONVEX_DEPLOYMENT, env.DEV_AUTH_CONVEX_DEPLOYMENT].some((value) =>
+      value?.trim().toLowerCase().startsWith("prod:"),
+    ) &&
+    ![env.CLAWHUB_DEPLOYMENT_NAME, env.CONVEX_CLOUD_URL, env.CONVEX_SITE_URL].some((value) =>
+      PERMANENT_DEPLOYMENTS.some((name) => value?.trim().toLowerCase().includes(name)),
+    )
+  );
+}
 
 function populatedRuntimeUrls(env: SkillsShCatalogEnvironment) {
   return [

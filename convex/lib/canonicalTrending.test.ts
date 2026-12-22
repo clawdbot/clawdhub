@@ -1,6 +1,7 @@
 /* @vitest-environment node */
 
 import { describe, expect, it } from "vitest";
+import { makeSkillsShMirrorScan } from "../../src/__tests__/helpers/skillsShDigest";
 import {
   blendCanonicalTrendingPools,
   buildExternalCanonicalTrendingCandidate,
@@ -480,7 +481,7 @@ describe("canonical Trending cards", () => {
   });
 
   it("preserves skills.sh rank while leaving unavailable 24-hour metrics null", () => {
-    const result = buildExternalCanonicalTrendingCandidate({
+    const digest = {
       externalId: "patrick/repo/external",
       owner: "patrick",
       repo: "repo",
@@ -500,9 +501,22 @@ describe("canonical Trending cards", () => {
       },
       firstObservedAt: 100,
       lastObservedAt: 250,
-    });
+    };
+    const scan = makeSkillsShMirrorScan({
+      ...digest,
+      githubPath: "skills/external",
+      githubCommit: "a".repeat(40),
+      sourceContentHash: "b".repeat(64),
+    })!;
+    const result = buildExternalCanonicalTrendingCandidate({ ...digest, scan });
 
     expect(result).toMatchObject({ upstreamRank: 7 });
+    expect(result?.card.trust.clawHubVerdict).toBe("clean");
+    const simulated = buildExternalCanonicalTrendingCandidate({
+      ...digest,
+      scan: { ...scan, kind: "local-fixture" },
+    });
+    expect(simulated?.card.trust.clawHubVerdict).toBeNull();
     expect(result?.card.metrics).toEqual({
       trending24hDownloads: null,
       trending24hInstalls: null,

@@ -815,6 +815,7 @@ jobs:
             .target.claimsCreated == 0 and
             .fixture.lifetimeInstalls == 9000000 and
             .fixture.rankingWeight == 0 and
+            .fixture.unscannedHidden == true and
             .contract.samplesPerSurface >= 3 and
             (.cases | length) == 4
           ' proof/claw-577/canonical-search-test-proof.json >/dev/null
@@ -988,53 +989,21 @@ jobs:
             '{"query":"skills-sh:patrick-erichsen/skills/html","limit":10}' \
             > claw583-search.json
           jq -e '
-            map(select(.id == "skills-sh:patrick-erichsen/skills/html")) as $matches |
-            ($matches | length) == 1 and
-            $matches[0].canonicalUrl == "/skills-sh/patrick-erichsen/skills/html" and
-            $matches[0].install.reference == "skills-sh:patrick-erichsen/skills/html"
+            map(select(.id == "skills-sh:patrick-erichsen/skills/html")) | length == 0
           ' claw583-search.json >/dev/null
 
-          curl --fail-with-body --silent --show-error \
-            "$TEST_CONVEX_SITE_URL/api/v1/skills-sh/patrick-erichsen/skills/html" \
-            > claw583-detail.json
-          jq -e '
-            .reference == "skills-sh:patrick-erichsen/skills/html" and
-            .githubPath == "skills/html" and
-            .githubCommit == "050daba89f6b6636470add5cb300aac46a412cf8" and
-            .sourceContentHash == "a47adb2c1ac33c088f664b5187971b63d2b958a7b9f01516d26005ca941a108f" and
-            (.content.markdown | length) > 0
-          ' claw583-detail.json >/dev/null
-
-          curl --fail-with-body --silent --show-error \
-            "$TEST_CONVEX_SITE_URL/api/v1/skills-sh/patrick-erichsen/skills/html/install" \
-            > claw583-install.json
-          jq -e '
-            .ok == true and
-            .slug == "skills-sh:patrick-erichsen/skills/html" and
-            .installKind == "github" and
-            .github.repo == "patrick-erichsen/skills" and
-            .github.path == "skills/html" and
-            .github.commit == "050daba89f6b6636470add5cb300aac46a412cf8" and
-            .github.contentHash == "a47adb2c1ac33c088f664b5187971b63d2b958a7b9f01516d26005ca941a108f" and
-            .provenance.source == "skills.sh" and
-            .provenance.reference == "skills-sh:patrick-erichsen/skills/html" and
-            .trust.clawhubScan == "unscanned" and
-            .trust.label == "Not scanned by ClawHub" and
-            .canonicalRef == null
-          ' claw583-install.json >/dev/null
-
-          curl --fail-with-body --silent --show-error \
-            "$TEST_CONVEX_SITE_URL/api/v1/skills/html/verify?reference=skills-sh%3Apatrick-erichsen%2Fskills%2Fhtml" \
-            > claw583-verify.json
-          jq -e '
-            .ok == false and
-            .decision == "fail" and
-            (.reasons | index("Not scanned by ClawHub")) != null and
-            .provenance.source == "skills.sh" and
-            .provenance.reference == "skills-sh:patrick-erichsen/skills/html" and
-            .security.clawhubScan == "unscanned" and
-            .security.label == "Not scanned by ClawHub"
-          ' claw583-verify.json >/dev/null
+          # Legacy row flags cannot publish a mirror without a matching clean scan receipt.
+          assert_missing() {
+            local path="$1" artifact="$2" status
+            status="$(curl --silent --show-error --output "$artifact.body" --write-out '%{http_code}' \
+              "$TEST_CONVEX_SITE_URL$path")"
+            jq -n --arg status "$status" --rawfile body "$artifact.body" \
+              '{status:$status,body:$body}' > "$artifact"
+            [[ "$status" == "404" ]]
+          }
+          assert_missing '/api/v1/skills-sh/patrick-erichsen/skills/html' claw583-detail.json
+          assert_missing '/api/v1/skills-sh/patrick-erichsen/skills/html/install' claw583-install.json
+          assert_missing '/api/v1/skills/html/verify?reference=skills-sh%3Apatrick-erichsen%2Fskills%2Fhtml' claw583-verify.json
 
           bunx playwright test --project=chromium e2e/skills-sh-external.pw.test.ts
 
@@ -1249,13 +1218,13 @@ jobs:
             .target.environment == "permanent Test" and
             .target.deploySha == env.DEPLOY_SHA and
             .materialization.snapshotId == ("claw-590-proof-" + env.DEPLOY_SHA) and
-            .materialization.totalItems >= 20 and
+            .materialization.totalItems >= 12 and
             .materialization.operations.documentsRead > 0 and
             .materialization.operations.documentsWritten > 0 and
             .materialization.operations.functionCalls > 0 and
-            .assertions.laneCounts["clawhub-trending"] == 8 and
-            .assertions.laneCounts["clawhub-rising"] == 4 and
-            .assertions.laneCounts["skills-sh-trending"] == 8 and
+            .assertions.laneCounts["clawhub-trending"] >= 10 and
+            .assertions.laneCounts["clawhub-rising"] >= 2 and
+            .assertions.laneCounts["skills-sh-trending"] == 0 and
             .assertions.maximumPublisherCount <= 2 and
             .assertions.stableSnapshot == true and
             .assertions.stableCursor == true and

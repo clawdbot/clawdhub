@@ -15,6 +15,7 @@ import {
   isSkillsShMirrorSourceEligible,
   skillsShMirrorPublicationFlags,
 } from "./lib/skillsShPublicVisibility";
+import { getSkillsShSecurityHold } from "./lib/skillsShSecurityHold";
 
 const CONTROL_KEY = "global";
 const MAX_BATCH_SIZE = 100;
@@ -196,7 +197,8 @@ export const reconcileEligibilityBatchInternal = internalMutation({
     let hiddenEligible = 0;
     let unsafePublished = 0;
     for (const digest of page.page) {
-      const expected = skillsShMirrorPublicationFlags(digest);
+      const securityHold = digest.securityHold ?? getSkillsShSecurityHold(digest);
+      const expected = { ...skillsShMirrorPublicationFlags(digest), securityHold };
       if (expected.publicVisible) eligible += 1;
       if (expected.publicVisible && (!digest.publicVisible || !digest.installable)) {
         hiddenEligible += 1;
@@ -206,7 +208,8 @@ export const reconcileEligibilityBatchInternal = internalMutation({
       }
       if (
         digest.publicVisible === expected.publicVisible &&
-        digest.installable === expected.installable
+        digest.installable === expected.installable &&
+        digest.securityHold === expected.securityHold
       ) {
         continue;
       }

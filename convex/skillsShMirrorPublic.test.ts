@@ -23,6 +23,15 @@ describe("skillsShMirrorPublic.getSkillsShMirrorByRoute", () => {
       })
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({
+        clawhubScan: { checkedAt: 1 },
+        source: { repo: "openclaw/openclaw" },
+        skill: {
+          githubPath: "skills/html",
+          githubCurrentCommit: "a".repeat(40),
+          githubCurrentContentHash: "b".repeat(64),
+          githubCurrentStatus: "present",
+          githubScanStatus: "clean",
+        },
         canonicalRoute: "/openclaw/skills/html",
         canonicalRef: "@openclaw/html",
       });

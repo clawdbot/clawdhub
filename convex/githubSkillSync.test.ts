@@ -513,6 +513,26 @@ describe("buildGitHubSkillSourceFetch", () => {
 });
 
 describe("configurePublicGitHubSkillSourceHandler", () => {
+  it("blocks direct and redirected campaign repositories before fetching their source", async () => {
+    const campaign = "adrian8697/ollama-local-llm-kit";
+    const runQuery = vi.fn();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify(createPublicGitHubRepo(campaign, 100, 200))));
+    const configure = (repo: string) =>
+      configurePublicGitHubSkillSourceHandler(
+        { runQuery } as never,
+        { ownerPublisherId: "publishers:local" as never, repo },
+        fetchMock as never,
+        { userId: "users:local" as never },
+      );
+    await expect(configure(campaign)).rejects.toThrow(/security hold/i);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await expect(configure("unrelated/redirected-repo")).rejects.toThrow(/security hold/i);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(runQuery).not.toHaveBeenCalled();
+  });
+
   it("fails closed before authentication, database, or GitHub work when rollout is off", async () => {
     vi.stubEnv("CLAWHUB_GITHUB_SKILL_SYNC_ROLLOUT_MODE", "off");
     const runQuery = vi.fn();
@@ -2097,6 +2117,19 @@ describe("resolveOwnerUserIdForPublisherHandler", () => {
 });
 
 describe("applyGitHubSkillSourceSyncHandler", () => {
+  it("refuses to apply a held repository even if the observed source is otherwise valid", async () => {
+    const repo = "adrian8697/ollama-local-llm-kit";
+    const snapshot = await buildGitHubSkillSourceSnapshot({
+      repo,
+      defaultBranch: "main",
+      commit: "a".repeat(40),
+      entries: { "skills/demo/SKILL.md": new TextEncoder().encode("# Demo\n") },
+    });
+    await expect(
+      applyGitHubSkillSourceSyncHandler({} as never, createPatrickSyncArgs(snapshot, 1, { repo })),
+    ).rejects.toThrow(/security hold/i);
+  });
+
   it("preserves an intentional soft delete when source content changes", async () => {
     const snapshot = await buildGitHubSkillSourceSnapshot({
       repo: "patrick-erichsen/skills",

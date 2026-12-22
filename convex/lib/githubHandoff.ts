@@ -1,3 +1,5 @@
+import { getGitHubRepositorySecurityHold } from "./skillsShSecurityHold";
+
 export type GitHubHandoffBlock = { status: 403 | 409 | 410 | 423; message: string };
 
 export type GitHubHandoffTarget = {
@@ -30,6 +32,9 @@ export function getGitHubHandoffBlock(target: GitHubHandoffTarget): GitHubHandof
       status: 409,
       message: "GitHub-backed skill source metadata is incomplete.",
     };
+  }
+  if (getGitHubRepositorySecurityHold(target.repo)) {
+    return { status: 403, message: "GitHub repository is under a ClawHub security hold." };
   }
   if (target.removedAt) {
     return {
@@ -82,6 +87,7 @@ export function isReadyGitHubHandoffTarget(
     target &&
     target.installKind === "github" &&
     target.repo &&
+    !getGitHubRepositorySecurityHold(target.repo) &&
     target.path &&
     target.commit &&
     target.contentHash &&

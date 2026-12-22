@@ -2,6 +2,7 @@
 /* @vitest-environment edge-runtime */
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { makeSkillsShMirrorScan } from "../src/__tests__/helpers/skillsShDigest";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { getCompletedRolling24HourWindow } from "./lib/skillHourlyStats";
@@ -1227,7 +1228,7 @@ function mirrorRun(
 function digest(
   overrides: Partial<Doc<"skillsShMirrorDigests">>,
 ): Omit<Doc<"skillsShMirrorDigests">, "_id" | "_creationTime"> {
-  return {
+  const result: Omit<Doc<"skillsShMirrorDigests">, "_id" | "_creationTime"> = {
     externalId: "patrick/skills/demo",
     sourceType: "github",
     upstreamSourceType: "github",
@@ -1269,4 +1270,5 @@ function digest(
     updatedAt: 1,
     ...overrides,
   };
+  return { ...result, scan: makeSkillsShMirrorScan(result), ...overrides };
 }

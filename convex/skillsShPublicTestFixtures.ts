@@ -92,10 +92,11 @@ export const prepareControlledExternalSkill = internalMutation({
     await Promise.all([
       ctx.db.patch(digest._id, {
         sourceContentHash: CONTENT_HASH,
+        scan: undefined,
         publicVisible: false,
         installable: false,
       }),
-      ctx.db.patch(detail._id, { sourceContentHash: CONTENT_HASH }),
+      ctx.db.patch(detail._id, { sourceContentHash: CONTENT_HASH, verifiedContent: undefined }),
     ]);
     return {
       ok: true as const,

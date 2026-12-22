@@ -3,6 +3,7 @@ import {
   isSecurityScanStatusCompletedNonBlocked,
   type SourceBackedSkillScanStatus,
 } from "./securityScanPolicy";
+import { getGitHubRepositorySecurityHold } from "./skillsShSecurityHold";
 
 export type GitHubSkillScanStatus = SourceBackedSkillScanStatus;
 
@@ -59,6 +60,7 @@ export type SkillInstallResolution =
         | "github_upstream_missing"
         | "github_upstream_unknown"
         | "github_verification_pending"
+        | "github_security_hold"
         | "github_scan_failed";
       message: string;
       status: 403 | 409 | 410 | 423;
@@ -108,6 +110,9 @@ export function buildSkillInstallResolution({
     return block(skill.slug, "github_scan_failed", 403);
   }
   const repo = skill.githubCurrentRepo ?? source?.repo;
+  if (getGitHubRepositorySecurityHold(repo) || getGitHubRepositorySecurityHold(source?.repo)) {
+    return block(skill.slug, "github_security_hold", 403);
+  }
   if (!repo || !skill.githubPath) {
     return block(skill.slug, "github_source_missing", 409);
   }
@@ -165,6 +170,7 @@ const INSTALL_BLOCK_MESSAGES: Record<
   github_verification_pending:
     "GitHub-backed skill security scan is in progress. Try again shortly, or rerun with --force-install to install the unverified upstream commit.",
   github_scan_failed: "GitHub-backed skill failed ClawHub security scanning.",
+  github_security_hold: "GitHub repository is under a ClawHub security hold.",
 };
 
 function buildGitHubTreeUrl(repo: string, commit: string, path: string) {

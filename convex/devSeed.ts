@@ -32,6 +32,7 @@ import {
 import type { SourceBackedSkillScanStatus } from "./lib/securityScanPolicy";
 import { parseClawdisMetadata } from "./lib/skills";
 import { buildEmbeddingText, parseFrontmatter } from "./lib/skills/skillMarkdown";
+import { canUseSkillsShLocalScanFixture } from "./lib/skillsShCatalogEnvironment";
 import { createInitialSkillStats, readCanonicalStat } from "./lib/skillStats";
 import { assertTestSeedAllowed } from "./lib/testSeed";
 import { generateToken, hashToken } from "./lib/tokens";
@@ -1141,6 +1142,9 @@ honestly discloses who you are. Keep a human in the loop to review and post ever
 export const seedCanonicalSearchFixture = internalMutation({
   args: {},
   handler: async (ctx) => {
+    if (!canUseSkillsShLocalScanFixture()) {
+      throw new Error("Synthetic skills.sh scan fixtures require a local or preview deployment");
+    }
     const now = Date.now();
     const existingControl = await ctx.db
       .query("skillsShCatalogControls")
@@ -1225,6 +1229,43 @@ export const seedCanonicalSearchFixture = internalMutation({
         completedAt: now,
         updatedAt: now,
       }));
+    const markdown = new TextEncoder().encode(LOCAL_SKILLS_SH_CONTENT);
+    const markdownSha256 = await sha256Hex(markdown);
+    const fixtureRunId = "local-fixture:skills-sh-route";
+    const fixtureScan = existing?.scan?.kind === "local-fixture" ? existing.scan : undefined;
+    let requestId = fixtureScan?.requestId;
+    let jobId = fixtureScan?.jobId;
+    if (!requestId || !jobId) {
+      const { userId } = await ensureLocalSeedOwner(ctx);
+      requestId = await ctx.db.insert("skillScanRequests", {
+        actorUserId: userId,
+        sourceKind: "upload",
+        update: false,
+        writtenBack: false,
+        status: "succeeded",
+        files: [],
+        runId: fixtureRunId,
+        completedAt: now,
+        expiresAt: now + 7 * 24 * 60 * 60 * 1_000,
+        createdAt: now,
+        updatedAt: now,
+      });
+      jobId = await ctx.db.insert("securityScanJobs", {
+        targetKind: "skillScanRequest",
+        skillScanRequestId: requestId,
+        status: "succeeded",
+        source: "manual",
+        priority: 0,
+        hasMaliciousSignal: false,
+        nextRunAt: now,
+        attempts: 0,
+        runId: fixtureRunId,
+        completedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await ctx.db.patch(requestId, { securityScanJobId: jobId });
+    }
     const digest = {
       externalId: LOCAL_SKILLS_SH_EXTERNAL_ID,
       sourceType: "github" as const,
@@ -1246,6 +1287,23 @@ export const seedCanonicalSearchFixture = internalMutation({
       githubPath: "reddit-automation",
       githubCommit: LOCAL_SKILLS_SH_COMMIT,
       sourceContentHash: LOCAL_SKILLS_SH_CONTENT_HASH,
+      scan: {
+        kind: "local-fixture" as const,
+        requestId,
+        jobId,
+        repo: "doany-skills/skills",
+        path: "reddit-automation",
+        commit: LOCAL_SKILLS_SH_COMMIT,
+        sourceContentHash: LOCAL_SKILLS_SH_CONTENT_HASH,
+        githubContentHash: LOCAL_SKILLS_SH_CONTENT_HASH,
+        markdownPath: "reddit-automation/SKILL.md",
+        markdownSha256,
+        displayName: "Reddit Automation",
+        summary:
+          "Find relevant Reddit conversations and draft genuinely useful, disclosed replies.",
+        status: "clean" as const,
+        completedAt: now,
+      },
       upstreamInstalls: 202_996,
       upstreamScanners: {
         genAgentTrustHub: {
@@ -1269,6 +1327,20 @@ export const seedCanonicalSearchFixture = internalMutation({
       sourceSnapshotId: LOCAL_SKILLS_SH_SNAPSHOT_ID,
       lastObservedRunId: runId,
       active: true,
+      tombstonedAt: undefined,
+      staleQuarantineReason: undefined,
+      securityHold: undefined,
+      claimStatus: undefined,
+      claimSkillId: undefined,
+      claimPublisherId: undefined,
+      claimGithubSourceId: undefined,
+      claimGithubPath: undefined,
+      claimGithubCommit: undefined,
+      claimGithubContentHash: undefined,
+      claimAttempt: undefined,
+      claimStartedAt: undefined,
+      claimFailedAt: undefined,
+      claimedAt: undefined,
       publicVisible: true,
       installable: true,
       firstObservedAt: existing?.firstObservedAt ?? now,
@@ -1297,6 +1369,14 @@ export const seedCanonicalSearchFixture = internalMutation({
       contentKind: "skill-md" as const,
       path: "SKILL.md",
       content: LOCAL_SKILLS_SH_CONTENT,
+      verifiedContent: {
+        requestId,
+        path: "reddit-automation/SKILL.md",
+        sha256: markdownSha256,
+        markdown: LOCAL_SKILLS_SH_CONTENT,
+        bytes: markdown.byteLength,
+        truncated: false,
+      },
       contentBytes: new TextEncoder().encode(LOCAL_SKILLS_SH_CONTENT).byteLength,
       sourceBytes: new TextEncoder().encode(LOCAL_SKILLS_SH_CONTENT).byteLength,
       sourceFileCount: 1,

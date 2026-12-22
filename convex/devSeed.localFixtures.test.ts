@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { getTestHandler } from "../src/__tests__/helpers/convexHandler";
 import { chainEq } from "../src/__tests__/helpers/convexQuery";
 import { createPackageSeedDefaults } from "../src/__tests__/helpers/packageSeed";
@@ -224,11 +224,26 @@ function makePublicCorpusPluginBatch() {
 }
 
 describe("devSeed local fixtures", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   it("idempotently seeds an installable skills.sh route for local browser proof", async () => {
+    vi.stubEnv("CLAWHUB_ENV", "local");
     const { db, tables } = createDb();
 
     await seedCanonicalSearchFixtureHandler(createMutationCtx(db) as never, {});
+    await db.patch(tables.skillsShMirrorDigests![0]!._id, {
+      active: false,
+      tombstonedAt: 123,
+      claimStatus: "failed",
+      claimAttempt: 2,
+      staleQuarantineReason: "fixture-test",
+      publicVisible: false,
+      installable: false,
+    });
     await seedCanonicalSearchFixtureHandler(createMutationCtx(db) as never, {});
+    expect(tables.skillsShMirrorDigests![0]!.tombstonedAt).toBeUndefined();
+    expect(tables.skillsShMirrorDigests![0]!.claimStatus).toBeUndefined();
+    expect(tables.skillsShMirrorDigests![0]!.staleQuarantineReason).toBeUndefined();
 
     expect(tables.skillsShMirrorRuns).toHaveLength(1);
     expect(tables.skillsShMirrorDigests).toHaveLength(1);

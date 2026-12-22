@@ -50,6 +50,8 @@ export function isSkillsShMirrorDigestEligible(digest: SkillsShMirrorDigest) {
 export function isSkillsShMirrorSourceEligible(digest: SkillsShMirrorDigest) {
   return isSkillsShMirrorDigestEligible({
     ...digest,
+    claimStatus: undefined,
+    claimAttempt: undefined,
     active: true,
     publicVisible: true,
     installable: true,

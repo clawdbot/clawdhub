@@ -1,6 +1,7 @@
 /* @vitest-environment node */
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { makeSkillsShMirrorScan } from "../../src/__tests__/helpers/skillsShDigest";
 import {
   buildSkillsShMirrorCatalogDetail,
   buildSkillsShCanonicalGitHubRepo,
@@ -8,8 +9,7 @@ import {
   buildUnclaimedSkillsShInstallResolution,
   buildUnclaimedSkillsShVerifyResponse,
   getMirrorBrowseCategories,
-  SKILLS_SH_UNSCANNED_LABEL,
-  SKILLS_SH_UNSCANNED_STATE,
+  SKILLS_SH_SCANNED_LABEL,
   type SkillsShMirrorDetail,
   type SkillsShMirrorDigest,
 } from "./skillsShMirrorPublic";
@@ -43,6 +43,8 @@ const digest: SkillsShMirrorDigest = {
   lastObservedAt: 123,
 };
 
+digest.scan = makeSkillsShMirrorScan(digest, "b".repeat(64));
+
 const detail: SkillsShMirrorDetail = {
   externalId: digest.externalId,
   contentKind: "skill-md",
@@ -53,8 +55,18 @@ const detail: SkillsShMirrorDetail = {
   sourceFileCount: 1,
   truncated: false,
   sourceContentHash: digest.sourceContentHash,
+  verifiedContent: {
+    requestId: digest.scan!.requestId,
+    path: digest.scan!.markdownPath,
+    sha256: digest.scan!.markdownSha256,
+    markdown: "# HTML",
+    bytes: 6,
+    truncated: false,
+  },
   updatedAt: 123,
 };
+
+afterEach(() => vi.unstubAllEnvs());
 
 describe("skills.sh mirror public contract", () => {
   it("only groups mirrors with stored canonical taxonomy", () => {
@@ -78,7 +90,7 @@ describe("skills.sh mirror public contract", () => {
     );
   });
 
-  it("builds an immutable unscanned GitHub install resolution", () => {
+  it("builds an immutable scanned GitHub install resolution", () => {
     expect(buildUnclaimedSkillsShInstallResolution(digest)).toEqual({
       ok: true,
       slug: "skills-sh:patrick-erichsen/skills/html",
@@ -87,7 +99,7 @@ describe("skills.sh mirror public contract", () => {
         repo: "patrick-erichsen/skills",
         path: "skills/html",
         commit: digest.githubCommit,
-        contentHash: digest.sourceContentHash,
+        contentHash: digest.scan!.githubContentHash,
         sourceUrl:
           "https://github.com/patrick-erichsen/skills/tree/050daba89f6b6636470add5cb300aac46a412cf8/skills/html",
       },
@@ -96,12 +108,26 @@ describe("skills.sh mirror public contract", () => {
         reference: "skills-sh:patrick-erichsen/skills/html",
       },
       trust: {
-        state: SKILLS_SH_UNSCANNED_STATE,
-        clawhubScan: "unscanned",
-        label: SKILLS_SH_UNSCANNED_LABEL,
+        clawhubScan: "scanned",
+        label: SKILLS_SH_SCANNED_LABEL,
       },
       canonicalRef: null,
     });
+  });
+
+  it("labels local simulation and rejects it on permanent deployments even with conflicting preview markers", () => {
+    const simulated = { ...digest, scan: { ...digest.scan!, kind: "local-fixture" as const } };
+    vi.stubEnv("CLAWHUB_ENV", "local");
+    expect(buildUnclaimedSkillsShInstallResolution(simulated)?.trust).toMatchObject({
+      simulated: true,
+    });
+    expect(
+      buildSkillsShMirrorCatalogDetail({ digest: simulated, detail })?.clawhubScan,
+    ).toMatchObject({ simulated: true });
+    vi.stubEnv("CLAWHUB_PREVIEW", "1");
+    vi.stubEnv("CLAWHUB_DEPLOYMENT_NAME", "wry-manatee-359");
+    expect(buildUnclaimedSkillsShInstallResolution(simulated)).toBeNull();
+    expect(buildSkillsShMirrorCatalogDetail({ digest: simulated, detail })).toBeNull();
   });
 
   it("uses the canonical GitHub repository after an upstream redirect", () => {
@@ -111,12 +137,14 @@ describe("skills.sh mirror public contract", () => {
     };
 
     expect(buildSkillsShCanonicalGitHubRepo(redirected)).toBe("openclaw/openclaw");
+    expect(buildUnclaimedSkillsShInstallResolution(redirected)).toBeNull();
+    redirected.scan = makeSkillsShMirrorScan(redirected, "b".repeat(64));
     expect(buildUnclaimedSkillsShInstallResolution(redirected)).toMatchObject({
       github: { repo: "openclaw/openclaw" },
     });
     expect(buildSkillsShMirrorCatalogDetail({ digest: redirected, detail })).toMatchObject({
       canonicalGitHubRepo: "openclaw/openclaw",
-      githubContentHash: digest.sourceContentHash,
+      githubContentHash: digest.scan!.githubContentHash,
     });
   });
 
@@ -129,7 +157,7 @@ describe("skills.sh mirror public contract", () => {
     ).toBeNull();
   });
 
-  it("renders only content whose stored hash matches the digest", () => {
+  it("renders only verified GitHub content bound to the exact scan", () => {
     expect(buildSkillsShMirrorCatalogDetail({ digest, detail })).toMatchObject({
       summary: "Choose and build HTML artifacts.",
       content: { path: "skills/html/SKILL.md", markdown: "# HTML" },
@@ -137,28 +165,58 @@ describe("skills.sh mirror public contract", () => {
     expect(
       buildSkillsShMirrorCatalogDetail({
         digest,
-        detail: { ...detail, sourceContentHash: "0".repeat(64) },
+        detail: {
+          ...detail,
+          verifiedContent: { ...detail.verifiedContent!, sha256: "0".repeat(64) },
+        },
       }),
     ).toMatchObject({ content: null });
   });
 
-  it("fails verification explicitly for unscanned sources", () => {
+  it("passes verification for a clean exact source", () => {
     expect(
       buildUnclaimedSkillsShVerifyResponse({ digest, origin: "https://clawhub.ai/" }),
     ).toMatchObject({
-      ok: false,
-      decision: "fail",
-      reasons: [SKILLS_SH_UNSCANNED_LABEL],
+      ok: true,
+      decision: "pass",
+      reasons: [],
       provenance: {
         source: "skills.sh",
         reference: "skills-sh:patrick-erichsen/skills/html",
       },
       security: {
-        passed: false,
-        clawhubScan: "unscanned",
-        label: SKILLS_SH_UNSCANNED_LABEL,
+        passed: true,
+        clawhubScan: "scanned",
+        label: SKILLS_SH_SCANNED_LABEL,
       },
     });
+  });
+
+  it("denies legacy flags and stale, unfinished, or adverse scan receipts", () => {
+    for (const candidate of [
+      { ...digest, scan: undefined },
+      { ...digest, githubCommit: "a".repeat(40) },
+      { ...digest, githubPath: "skills/other" },
+      { ...digest, sourceContentHash: "e".repeat(64) },
+      { ...digest, displayName: "Unscanned replacement" },
+      { ...digest, searchSummary: "Unscanned replacement" },
+      ...(["pending", "suspicious", "malicious", "failed"] as const).map((status) => ({
+        ...digest,
+        scan: { ...digest.scan!, status },
+      })),
+    ]) {
+      expect(buildUnclaimedSkillsShInstallResolution(candidate)).toBeNull();
+      expect(
+        buildUnclaimedSkillsShVerifyResponse({ digest: candidate, origin: "https://clawhub.ai" }),
+      ).toBeNull();
+      expect(buildSkillsShMirrorCatalogDetail({ digest: candidate, detail })).toBeNull();
+    }
+    expect(
+      buildSkillsShMirrorCatalogDetail({
+        digest,
+        detail: { ...detail, content: "Untrusted upstream body", verifiedContent: undefined },
+      })?.content,
+    ).toBeNull();
   });
 
   it("refuses rows that are not activated, fresh, or complete", () => {

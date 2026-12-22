@@ -1,7 +1,9 @@
 /* @vitest-environment node */
 
 import { describe, expect, it } from "vitest";
+import { getGitHubHandoffBlock, isReadyGitHubHandoffTarget } from "./githubHandoff";
 import { buildSkillInstallResolution } from "./installResolver";
+import { isPublicSkillDoc } from "./skillSafety";
 
 const baseSkill = {
   slug: "aiq-deploy",
@@ -22,6 +24,34 @@ const source = {
 };
 
 describe("buildSkillInstallResolution", () => {
+  it("blocks known campaign repositories across native visibility, install and download handoffs", () => {
+    const repo = "Adrian8697/ollama-local-llm-kit";
+    const skill = { ...baseSkill, githubCurrentRepo: repo };
+    expect(isPublicSkillDoc(skill)).toBe(false);
+    for (const forceInstall of [false, true]) {
+      expect(
+        buildSkillInstallResolution({
+          origin: "https://clawhub.ai",
+          skill,
+          source: { repo },
+          forceInstall,
+        }),
+      ).toMatchObject({ ok: false, reason: "github_security_hold", status: 403 });
+    }
+    const target = {
+      installKind: "github" as const,
+      repo,
+      path: skill.githubPath,
+      commit: skill.githubCurrentCommit,
+      contentHash: skill.githubCurrentContentHash,
+      currentStatus: skill.githubCurrentStatus,
+      scanStatus: skill.githubScanStatus,
+      removedAt: null,
+    };
+    expect(getGitHubHandoffBlock(target)?.status).toBe(403);
+    expect(isReadyGitHubHandoffTarget(target)).toBe(false);
+  });
+
   it("returns an archive descriptor for hosted direct uploads", () => {
     const resolution = buildSkillInstallResolution({
       origin: "https://clawhub.ai",

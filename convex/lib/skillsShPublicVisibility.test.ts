@@ -1,6 +1,7 @@
 /* @vitest-environment node */
 
 import { describe, expect, it } from "vitest";
+import { makeSkillsShMirrorScan } from "../../src/__tests__/helpers/skillsShDigest";
 import type { Doc } from "../_generated/dataModel";
 import {
   ACTIVATE_SKILLS_SH_PUBLIC_PRODUCTION_CONFIRM,
@@ -22,7 +23,7 @@ function testEnv(environment: "test" | "production") {
 function digest(
   overrides: Partial<Doc<"skillsShMirrorDigests">> = {},
 ): Doc<"skillsShMirrorDigests"> {
-  return {
+  const result: Doc<"skillsShMirrorDigests"> = {
     _id: "digest-id" as Doc<"skillsShMirrorDigests">["_id"],
     _creationTime: 1,
     externalId: "patrick-erichsen/skills/html",
@@ -61,6 +62,7 @@ function digest(
     updatedAt: 1,
     ...overrides,
   };
+  return { ...result, scan: makeSkillsShMirrorScan(result), ...overrides };
 }
 
 describe("skills.sh public visibility policy", () => {

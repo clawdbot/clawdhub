@@ -63,6 +63,7 @@ vi.mock("../ui.js", () => ({
 const extractZipToDirMock = vi.spyOn(skillStore, "extractZipToDir");
 const extractGitHubZipPathToDirMock = vi.spyOn(skillStore, "extractGitHubZipPathToDir");
 const hashSkillFilesMock = vi.spyOn(skillStore, "hashSkillFiles");
+const listInstalledSkillFilesMock = vi.spyOn(skillStore, "listInstalledSkillFiles");
 const listManualSkillsMock = vi.spyOn(skillStore, "listManualSkills");
 const listTextFilesMock = vi.spyOn(skillStore, "listSkillFiles");
 const readLockfileMock = vi.spyOn(skillStore, "readLockfile");
@@ -120,6 +121,7 @@ beforeEach(() => {
   extractZipToDirMock.mockResolvedValue(undefined);
   extractGitHubZipPathToDirMock.mockResolvedValue(undefined);
   hashSkillFilesMock.mockReturnValue({ fingerprint: "hash", files: [] });
+  listInstalledSkillFilesMock.mockResolvedValue([]);
   listManualSkillsMock.mockResolvedValue([]);
   listTextFilesMock.mockResolvedValue([]);
   readLockfileMock.mockResolvedValue({ version: 1, skills: {} });
@@ -136,6 +138,7 @@ afterAll(() => {
   extractZipToDirMock.mockRestore();
   extractGitHubZipPathToDirMock.mockRestore();
   hashSkillFilesMock.mockRestore();
+  listInstalledSkillFilesMock.mockRestore();
   listManualSkillsMock.mockRestore();
   listTextFilesMock.mockRestore();
   readLockfileMock.mockRestore();
@@ -626,8 +629,8 @@ describe("cmdUpdate", () => {
           reference: sourceRef,
         },
         trust: {
-          clawhubScan: "unscanned",
-          label: "Not scanned by ClawHub",
+          clawhubScan: "scanned",
+          label: "Scanned by ClawHub",
         },
         canonicalRef: null,
       })
@@ -672,7 +675,7 @@ describe("cmdUpdate", () => {
     expect(mockFetchBinary).toHaveBeenCalledWith("https://clawhub.ai", {
       url: `https://codeload.github.com/patrick-erichsen/skills/zip/${nextCommit}`,
     });
-    expect(writeSkillOrigin).toHaveBeenCalledWith("/work/skills/html", {
+    expect(writeSkillOrigin).toHaveBeenCalledWith("/work/skills/.html.tmp-123", {
       version: 1,
       registry: "https://clawhub.ai",
       slug: "html",
@@ -681,8 +684,8 @@ describe("cmdUpdate", () => {
       sourceRepository: "patrick-erichsen/skills",
       sourcePath: "skills/html",
       sourceUrl: `https://github.com/patrick-erichsen/skills/tree/${nextCommit}/skills/html`,
-      clawhubScan: "unscanned",
-      trustLabel: "Not scanned by ClawHub",
+      clawhubScan: "scanned",
+      trustLabel: "Scanned by ClawHub",
       artifactIdentity: githubArtifactIdentity(
         "patrick-erichsen/skills",
         "skills/html",
@@ -704,8 +707,8 @@ describe("cmdUpdate", () => {
           sourceRepository: "patrick-erichsen/skills",
           sourcePath: "skills/html",
           sourceUrl: `https://github.com/patrick-erichsen/skills/tree/${nextCommit}/skills/html`,
-          clawhubScan: "unscanned",
-          trustLabel: "Not scanned by ClawHub",
+          clawhubScan: "scanned",
+          trustLabel: "Scanned by ClawHub",
         },
       },
     });
@@ -721,8 +724,8 @@ describe("cmdUpdate", () => {
           sourceKind: "skills-sh",
           sourceRepository: "patrick-erichsen/skills",
           sourcePath: "skills/html",
-          clawhubScan: "unscanned",
-          trustLabel: "Not scanned by ClawHub",
+          clawhubScan: "scanned",
+          trustLabel: "Scanned by ClawHub",
           version: nextCommit,
         }),
       }),
@@ -806,7 +809,7 @@ describe("cmdUpdate", () => {
     expect(mockFetchBinary).toHaveBeenCalledWith("https://clawhub.ai", {
       url: `https://codeload.github.com/patrick-erichsen/skills/zip/${nextCommit}`,
     });
-    expect(writeSkillOrigin).toHaveBeenCalledWith("/work/skills/html", {
+    expect(writeSkillOrigin).toHaveBeenCalledWith("/work/skills/.html.tmp-123", {
       version: 1,
       registry: "https://clawhub.ai",
       slug: "html",
@@ -951,7 +954,7 @@ describe("cmdUpdate", () => {
       "skills/html",
     );
     expect(writeSkillOrigin).toHaveBeenCalledWith(
-      "/work/skills/html",
+      "/work/skills/.html.tmp-123",
       expect.objectContaining({
         sourceRepository: "openclaw/skills",
         canonicalRef: "@openclaw/html",
@@ -1084,7 +1087,7 @@ describe("cmdUpdate", () => {
           repo: "NVIDIA/skills",
           path: "skills/aiq-deploy",
           commit,
-          contentHash: "hash-aiq-deploy",
+          contentHash: buildGitHubFolderContentHash([]),
           sourceUrl: `https://github.com/NVIDIA/skills/tree/${commit}/skills/aiq-deploy`,
         },
       });
@@ -1167,7 +1170,7 @@ describe("cmdUpdate", () => {
       expect.objectContaining({ slug: "demo", version: "2.0.0", ownerHandle: "openclaw" }),
     );
     expect(writeSkillOrigin).toHaveBeenCalledWith(
-      "/work/skills/demo",
+      "/work/skills/.demo.tmp-123",
       expect.objectContaining({ slug: "demo", ownerHandle: "openclaw" }),
     );
     expect(writeLockfile).toHaveBeenCalledWith("/work", {
@@ -1208,7 +1211,7 @@ describe("cmdUpdate", () => {
       expect.objectContaining({ slug: "demo", ownerHandle: "alice", version: "2.0.0" }),
     );
     expect(writeSkillOrigin).toHaveBeenCalledWith(
-      "/work/skills/@alice/demo",
+      "/work/skills/@alice/.demo.tmp-123",
       expect.objectContaining({ slug: "demo", ownerHandle: "alice" }),
     );
     expect(writeLockfile).toHaveBeenCalledWith("/work", {
@@ -1253,7 +1256,7 @@ describe("cmdUpdate", () => {
           repo: "owner/repo",
           path: "skills/demo",
           commit: firstCommit,
-          contentHash: "first",
+          contentHash: buildGitHubFolderContentHash([]),
           sourceUrl: `https://github.com/owner/repo/tree/${firstCommit}/skills/demo`,
         },
       })
@@ -1270,7 +1273,7 @@ describe("cmdUpdate", () => {
           repo: "owner/repo",
           path: "skills/demo",
           commit: secondCommit,
-          contentHash: "second",
+          contentHash: buildGitHubFolderContentHash([]),
           sourceUrl: `https://github.com/owner/repo/tree/${secondCommit}/skills/demo`,
         },
       });
@@ -1298,7 +1301,7 @@ describe("cmdUpdate", () => {
       );
     }
     expect(writeSkillOrigin).toHaveBeenLastCalledWith(
-      "/work/skills/demo",
+      "/work/skills/.demo.tmp-123",
       expect.objectContaining({ ownerHandle: "openclaw" }),
     );
     expect(writeLockfile).toHaveBeenLastCalledWith("/work", {
@@ -1328,7 +1331,7 @@ describe("cmdUpdate", () => {
           repo: "NVIDIA/skills",
           path: "skills/aiq-deploy",
           commit,
-          contentHash: "hash-aiq-deploy",
+          contentHash: buildGitHubFolderContentHash([]),
           sourceUrl: `https://github.com/NVIDIA/skills/tree/${commit}/skills/aiq-deploy`,
         },
       });
@@ -1374,7 +1377,7 @@ describe("cmdUpdate", () => {
           repo: "NVIDIA/skills",
           path: "skills/aiq-deploy",
           commit,
-          contentHash: "hash-aiq-deploy",
+          contentHash: buildGitHubFolderContentHash([]),
           sourceUrl: `https://github.com/NVIDIA/skills/tree/${commit}/skills/aiq-deploy`,
         },
       });
@@ -1397,7 +1400,7 @@ describe("cmdUpdate", () => {
     });
     expect(extractGitHubZipPathToDir).toHaveBeenCalledWith(
       new Uint8Array([1, 2, 3]),
-      "/work/skills/aiq-deploy",
+      "/work/skills/.aiq-deploy.tmp-123",
       "skills/aiq-deploy",
     );
     expect(mockSpinner.succeed).toHaveBeenCalledWith(
@@ -1422,7 +1425,7 @@ describe("cmdUpdate", () => {
           repo: "NVIDIA/skills",
           path: "skills/aiq-deploy",
           commit,
-          contentHash: "hash-aiq-deploy",
+          contentHash: buildGitHubFolderContentHash([]),
           sourceUrl: `https://github.com/NVIDIA/skills/tree/${commit}/skills/aiq-deploy`,
         },
       });
@@ -1444,6 +1447,10 @@ describe("cmdUpdate", () => {
       .mockResolvedValue([{ relPath: "SKILL.md", bytes: new Uint8Array([1]) }]);
     vi.mocked(hashSkillFiles)
       .mockReturnValueOnce({ fingerprint: "dirty-fingerprint", files: [] })
+      .mockReturnValueOnce({
+        fingerprint: "dirty-fingerprint",
+        files: [{ path: "SKILL.md", size: 1, sha256: "d".repeat(64) }],
+      })
       .mockReturnValue({ fingerprint: "clean-fingerprint", files: [] });
     vi.mocked(stat).mockResolvedValue({} as unknown as Awaited<ReturnType<typeof stat>>);
 
@@ -1533,7 +1540,7 @@ describe("cmdUpdate", () => {
       "https://clawhub.ai",
       expect.objectContaining({ slug: "demo", version: "2.0.0" }),
     );
-    expect(writeSkillOrigin).toHaveBeenCalledWith("/work/skills/demo", {
+    expect(writeSkillOrigin).toHaveBeenCalledWith("/work/skills/.demo.tmp-123", {
       version: 1,
       registry: "https://clawhub.ai",
       slug: "demo",
@@ -1927,8 +1934,8 @@ describe("cmdInstall", () => {
           reference: sourceRef,
         },
         trust: {
-          clawhubScan: "unscanned",
-          label: "Not scanned by ClawHub",
+          clawhubScan: "scanned",
+          label: "Scanned by ClawHub",
         },
         canonicalRef: null,
       })
@@ -1957,10 +1964,10 @@ describe("cmdInstall", () => {
     });
     expect(extractGitHubZipPathToDir).toHaveBeenCalledWith(
       new Uint8Array([1, 2, 3]),
-      "/work/skills/html",
+      "/work/skills/.html.tmp-123",
       "skills/html",
     );
-    expect(writeSkillOrigin).toHaveBeenCalledWith("/work/skills/html", {
+    expect(writeSkillOrigin).toHaveBeenCalledWith("/work/skills/.html.tmp-123", {
       version: 1,
       registry: "https://clawhub.ai",
       slug: "html",
@@ -1969,8 +1976,8 @@ describe("cmdInstall", () => {
       sourceRepository: "patrick-erichsen/skills",
       sourcePath: "skills/html",
       sourceUrl: `https://github.com/patrick-erichsen/skills/tree/${commit}/skills/html`,
-      clawhubScan: "unscanned",
-      trustLabel: "Not scanned by ClawHub",
+      clawhubScan: "scanned",
+      trustLabel: "Scanned by ClawHub",
       artifactIdentity: githubArtifactIdentity(
         "patrick-erichsen/skills",
         "skills/html",
@@ -1992,8 +1999,8 @@ describe("cmdInstall", () => {
           sourceRepository: "patrick-erichsen/skills",
           sourcePath: "skills/html",
           sourceUrl: `https://github.com/patrick-erichsen/skills/tree/${commit}/skills/html`,
-          clawhubScan: "unscanned",
-          trustLabel: "Not scanned by ClawHub",
+          clawhubScan: "scanned",
+          trustLabel: "Scanned by ClawHub",
         },
       },
     });
@@ -2010,15 +2017,15 @@ describe("cmdInstall", () => {
           sourceRepository: "patrick-erichsen/skills",
           sourcePath: "skills/html",
           sourceUrl: `https://github.com/patrick-erichsen/skills/tree/${commit}/skills/html`,
-          clawhubScan: "unscanned",
-          trustLabel: "Not scanned by ClawHub",
+          clawhubScan: "scanned",
+          trustLabel: "Scanned by ClawHub",
           version: commit,
         },
       }),
       expect.anything(),
     );
     expect(mockSpinner.succeed).toHaveBeenCalledWith(
-      expect.stringContaining("(Not scanned by ClawHub)"),
+      expect.stringContaining("(Scanned by ClawHub)"),
     );
   });
 
@@ -2058,7 +2065,7 @@ describe("cmdInstall", () => {
       version: "2.0.0",
       token: "tkn",
     });
-    expect(writeSkillOrigin).toHaveBeenCalledWith("/work/skills/html", {
+    expect(writeSkillOrigin).toHaveBeenCalledWith("/work/skills/.html.tmp-123", {
       version: 1,
       registry: "https://clawhub.ai",
       slug: "html",
@@ -2160,7 +2167,7 @@ describe("cmdInstall", () => {
     expect(mockFetchBinary).toHaveBeenCalledWith("https://clawhub.ai", {
       url: `https://codeload.github.com/patrick-erichsen/skills/zip/${commit}`,
     });
-    expect(writeSkillOrigin).toHaveBeenCalledWith("/work/skills/html", {
+    expect(writeSkillOrigin).toHaveBeenCalledWith("/work/skills/.html.tmp-123", {
       version: 1,
       registry: "https://clawhub.ai",
       slug: "html",
@@ -2286,8 +2293,8 @@ describe("cmdInstall", () => {
         reference: sourceRef,
       },
       trust: {
-        clawhubScan: "unscanned",
-        label: "Not scanned by ClawHub",
+        clawhubScan: "scanned",
+        label: "Scanned by ClawHub",
       },
       canonicalRef: null,
     });
@@ -2299,7 +2306,7 @@ describe("cmdInstall", () => {
     });
 
     await expect(cmdInstall(makeOpts(), sourceRef)).rejects.toThrow(
-      "Downloaded skills.sh folder hash does not match the approved ClawHub resolver",
+      "Downloaded GitHub folder hash does not match the approved ClawHub resolver",
     );
     expect(writeSkillOrigin).not.toHaveBeenCalled();
     expect(writeLockfile).not.toHaveBeenCalled();
@@ -2340,7 +2347,7 @@ describe("cmdInstall", () => {
     });
 
     await expect(cmdInstall(makeOpts(), sourceRef)).rejects.toThrow(
-      "Downloaded skills.sh folder hash does not match the approved ClawHub resolver",
+      "Downloaded GitHub folder hash does not match the approved ClawHub resolver",
     );
     expect(writeSkillOrigin).not.toHaveBeenCalled();
     expect(writeLockfile).not.toHaveBeenCalled();
@@ -2431,7 +2438,7 @@ describe("cmdInstall", () => {
           repo: "NVIDIA/skills",
           path: "skills/aiq-deploy",
           commit,
-          contentHash: "hash-aiq-deploy",
+          contentHash: buildGitHubFolderContentHash([]),
           sourceUrl: `https://github.com/NVIDIA/skills/tree/${commit}/skills/aiq-deploy`,
         },
       });
@@ -2465,14 +2472,20 @@ describe("cmdInstall", () => {
     });
     expect(extractGitHubZipPathToDir).toHaveBeenCalledWith(
       new Uint8Array([1, 2, 3]),
-      "/work/skills/aiq-deploy",
+      "/work/skills/.aiq-deploy.tmp-123",
       "skills/aiq-deploy",
     );
-    expect(writeSkillOrigin).toHaveBeenCalledWith("/work/skills/aiq-deploy", {
+    expect(writeSkillOrigin).toHaveBeenCalledWith("/work/skills/.aiq-deploy.tmp-123", {
       version: 1,
       registry: "https://clawhub.ai",
       slug: "aiq-deploy",
       installedVersion: commit,
+      artifactIdentity: githubArtifactIdentity(
+        "NVIDIA/skills",
+        "skills/aiq-deploy",
+        commit,
+        buildGitHubFolderContentHash([]),
+      ),
       installedAt: expect.any(Number),
       fingerprint: "hash",
     });
@@ -2505,7 +2518,7 @@ describe("cmdInstall", () => {
           repo: "NVIDIA/skills",
           path: "skills/aiq-deploy",
           commit,
-          contentHash: "hash-aiq-deploy",
+          contentHash: buildGitHubFolderContentHash([]),
           sourceUrl: `https://github.com/NVIDIA/skills/tree/${commit}/skills/aiq-deploy`,
         },
       });
@@ -2556,7 +2569,7 @@ describe("cmdInstall", () => {
       }),
     );
     expect(writeSkillOrigin).toHaveBeenCalledWith(
-      "/work/skills/@openclaw/demo",
+      "/work/skills/@openclaw/.demo.tmp-123",
       expect.objectContaining({
         slug: "demo",
         ownerHandle: "openclaw",
@@ -2616,12 +2629,12 @@ describe("cmdInstall", () => {
 
     expect(writeSkillOrigin).toHaveBeenNthCalledWith(
       1,
-      "/work/skills/@alice/demo",
+      "/work/skills/@alice/.demo.tmp-123",
       expect.objectContaining({ ownerHandle: "alice", slug: "demo" }),
     );
     expect(writeSkillOrigin).toHaveBeenNthCalledWith(
       2,
-      "/work/skills/@bob/demo",
+      "/work/skills/@bob/.demo.tmp-123",
       expect.objectContaining({ ownerHandle: "bob", slug: "demo" }),
     );
     expect(lock.skills).toEqual({
@@ -2656,7 +2669,7 @@ describe("cmdInstall", () => {
       }),
     );
     expect(writeSkillOrigin).toHaveBeenCalledWith(
-      "/work/skills/@source/old-demo",
+      "/work/skills/@source/.old-demo.tmp-123",
       expect.objectContaining({ slug: "old-demo", ownerHandle: "source" }),
     );
     expect(mockApiRequest).toHaveBeenCalledWith(
@@ -2702,7 +2715,7 @@ describe("cmdInstall", () => {
       }),
     );
     expect(writeSkillOrigin).toHaveBeenCalledWith(
-      "/work/skills/old-demo",
+      "/work/skills/.old-demo.tmp-123",
       expect.objectContaining({ slug: "demo", ownerHandle: "target" }),
     );
   });
@@ -2993,6 +3006,11 @@ describe("cmdUninstall", () => {
     await expect(cmdUninstall(makeOpts(), "demo/..", { yes: true }, false)).rejects.toThrow(
       /invalid slug/i,
     );
+    for (const ref of [".", ".clawhub-skills.lock", "skills-sh:owner/repo/.clawhub-skills.lock"]) {
+      await expect(cmdUninstall(makeOpts(), ref, { yes: true }, false)).rejects.toThrow(
+        /invalid slug/i,
+      );
+    }
   });
 
   it("fails when skill is not installed", async () => {

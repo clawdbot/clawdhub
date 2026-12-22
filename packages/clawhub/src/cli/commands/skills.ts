@@ -23,6 +23,7 @@ import {
   extractGitHubZipPathToDir,
   extractZipToDir,
   hashSkillFiles,
+  listInstalledSkillFiles,
   listManualSkills,
   listSkillFiles,
   readLockfile,
@@ -106,7 +107,7 @@ function normalizeSkillSlugOrFail(raw: string) {
   const slug = raw.trim();
   if (!slug) fail("Slug required");
   // Safety: never allow path traversal or nested paths to become filesystem operations.
-  if (slug.includes("/") || slug.includes("\\") || slug.includes("..")) {
+  if (!isSafeSkillSlug(slug)) {
     fail(`Invalid slug: ${slug}`);
   }
   return slug;
@@ -123,7 +124,12 @@ function parseSkillRefOrFail(raw: string): SkillRef {
   const ref = raw.trim();
   if (!ref) fail("Slug required");
   const skillsSh = parseSkillsShCliReference(ref);
-  if (skillsSh) return { slug: skillsSh.slug, sourceRef: skillsSh.sourceRef, skillsSh };
+  if (skillsSh)
+    return {
+      slug: normalizeSkillSlugOrFail(skillsSh.slug),
+      sourceRef: skillsSh.sourceRef,
+      skillsSh,
+    };
   const slashIndex = ref.indexOf("/");
   if (slashIndex < 0) {
     return { slug: normalizeSkillSlugOrFail(ref) };
@@ -143,12 +149,23 @@ function parseSkillRefOrFail(raw: string): SkillRef {
 
 function parseStoredSkillRefOrFail(raw: string): SkillRef {
   const skillsSh = parseStoredSkillsShReference(raw);
-  if (skillsSh) return { slug: skillsSh.slug, sourceRef: skillsSh.sourceRef, skillsSh };
+  if (skillsSh)
+    return {
+      slug: normalizeSkillSlugOrFail(skillsSh.slug),
+      sourceRef: skillsSh.sourceRef,
+      skillsSh,
+    };
   return parseSkillRefOrFail(raw);
 }
 
 function isSafeSkillSlug(slug: string) {
-  return Boolean(slug) && !slug.includes("/") && !slug.includes("\\") && !slug.includes("..");
+  return (
+    Boolean(slug) &&
+    !slug.startsWith(".") &&
+    !slug.includes("/") &&
+    !slug.includes("\\") &&
+    !slug.includes("..")
+  );
 }
 
 function skillIdentity(ref: SkillRef) {
@@ -163,7 +180,8 @@ function skillTarget(dir: string, ref: SkillRef) {
 
 function isSafeSkillIdentity(value: string) {
   try {
-    if (parseStoredSkillsShReference(value)) return true;
+    const skillsSh = parseStoredSkillsShReference(value);
+    if (skillsSh) return isSafeSkillSlug(skillsSh.slug);
   } catch {
     return false;
   }
@@ -459,34 +477,34 @@ export async function cmdInstall(
         state.canonicalRef,
       );
       spinner.text = `Downloading ${trimmed} ${formatInstallResolutionVersion(resolvedInstall)}`;
-      await installSkillWithOptionalStaging(target, targetExists, (installTarget) =>
-        installSkillsShResolution(
-          registry,
-          resolvedInstall,
-          state.canonicalRef,
-          installTarget,
-          token,
-        ),
+      await installSkillWithStaging(
+        target,
+        targetExists,
+        async (installTarget) => {
+          await installSkillsShResolution(
+            registry,
+            resolvedInstall,
+            state.canonicalRef,
+            installTarget,
+            token,
+          );
+          const installedAt = Date.now();
+          await writeInstalledSkillOrigin(installTarget, {
+            version: 1,
+            registry,
+            slug: trimmed,
+            ...state,
+            artifactIdentity,
+            installedVersion: resolvedVersion,
+            installedAt,
+          });
+          replaceLockEntry(lock, lockKey, requested.sourceRef!, {
+            ...withPinnedMetadata(resolvedVersion, installedAt, existingEntry),
+            ...state,
+          });
+        },
+        () => writeLockfile(opts.workdir, lock),
       );
-      const installedFiles = await listSkillFiles(target);
-      const installedFingerprint =
-        installedFiles.length > 0 ? hashSkillFiles(installedFiles).fingerprint : undefined;
-      const installedAt = Date.now();
-      await writeSkillOrigin(target, {
-        version: 1,
-        registry,
-        slug: trimmed,
-        ...state,
-        artifactIdentity,
-        installedVersion: resolvedVersion,
-        installedAt,
-        fingerprint: installedFingerprint,
-      });
-      replaceLockEntry(lock, lockKey, requested.sourceRef, {
-        ...withPinnedMetadata(resolvedVersion, installedAt, existingEntry),
-        ...state,
-      });
-      await writeLockfile(opts.workdir, lock);
       await reportInstalledSkillsTelemetryIfEnabled({
         token,
         registry,
@@ -569,48 +587,48 @@ export async function cmdInstall(
       );
     }
 
-    if (githubInstall) {
-      spinner.text = `Downloading ${trimmed} ${formatGitHubVersion(githubInstall.github.commit)}`;
-      await installSkillWithOptionalStaging(target, targetExists, (installTarget) =>
-        installGitHubSkill(registry, githubInstall, installTarget),
-      );
-      resolvedVersion = githubInstall.github.commit;
-    } else {
-      const archiveVersion = resolvedVersion;
-      if (!archiveVersion) fail("Could not resolve latest version");
-      spinner.text = `Downloading ${trimmed} v${archiveVersion}`;
-      await installSkillWithOptionalStaging(target, targetExists, async (installTarget) => {
-        const zip = await downloadZip(registry, {
+    const installVersion = githubInstall?.github.commit ?? resolvedVersion;
+    if (!installVersion) fail("Could not resolve latest version");
+    resolvedVersion = installVersion;
+    spinner.text = githubInstall
+      ? `Downloading ${trimmed} ${formatGitHubVersion(installVersion)}`
+      : `Downloading ${trimmed} v${installVersion}`;
+    await installSkillWithStaging(
+      target,
+      targetExists,
+      async (installTarget) => {
+        if (githubInstall) {
+          await installGitHubSkill(registry, githubInstall, installTarget);
+        } else {
+          const zip = await downloadZip(registry, {
+            slug: remoteSlug,
+            ...(resolvedOwnerHandle ? { ownerHandle: resolvedOwnerHandle } : {}),
+            version: installVersion,
+            token,
+          });
+          await extractZipToDir(zip, installTarget);
+        }
+        const installedAt = Date.now();
+        await writeInstalledSkillOrigin(installTarget, {
+          version: 1,
+          registry,
           slug: remoteSlug,
           ...(resolvedOwnerHandle ? { ownerHandle: resolvedOwnerHandle } : {}),
-          version: archiveVersion,
-          token,
+          installedVersion: installVersion,
+          ...(githubInstall
+            ? { artifactIdentity: getInstallResolutionArtifactIdentity(githubInstall, undefined) }
+            : {}),
+          installedAt,
         });
-        await extractZipToDir(zip, installTarget);
-      });
-    }
-    const installedFiles = await listSkillFiles(target);
-    const installedFingerprint =
-      installedFiles.length > 0 ? hashSkillFiles(installedFiles).fingerprint : undefined;
-
-    const installedAt = Date.now();
-    await writeSkillOrigin(target, {
-      version: 1,
-      registry,
-      slug: remoteSlug,
-      ...(resolvedOwnerHandle ? { ownerHandle: resolvedOwnerHandle } : {}),
-      installedVersion: resolvedVersion!,
-      installedAt,
-      fingerprint: installedFingerprint,
-    });
-
-    lock.skills[lockKey] = withOwnerMetadata(
-      resolvedVersion!,
-      installedAt,
-      resolvedOwnerHandle,
-      existingEntry,
+        lock.skills[lockKey] = withOwnerMetadata(
+          installVersion,
+          installedAt,
+          resolvedOwnerHandle,
+          existingEntry,
+        );
+      },
+      () => writeLockfile(opts.workdir, lock),
     );
-    await writeLockfile(opts.workdir, lock);
     await reportInstalledSkillsTelemetryIfEnabled({
       token,
       registry,
@@ -724,16 +742,24 @@ export async function cmdUpdate(
         const originFingerprint = sameSkillsShSource(existingOrigin?.sourceRef, entryRef.sourceRef)
           ? existingOrigin?.fingerprint
           : undefined;
-        const hasLocalChanges = Boolean(
-          exists &&
-          localFingerprint &&
-          (!originFingerprint || originFingerprint !== localFingerprint),
-        );
+        const githubTreeChanged = exists
+          ? await getGitHubTreeChanges(
+              target,
+              existingOrigin,
+              latestInstall.installKind === "github" ? latestInstall : undefined,
+            )
+          : undefined;
+        const hasLocalChanges =
+          githubTreeChanged ??
+          Boolean(
+            exists &&
+            localFingerprint &&
+            (!originFingerprint || originFingerprint !== localFingerprint),
+          );
         const matched =
           sameSkillsShSource(existingOrigin?.sourceRef, entryRef.sourceRef) &&
-          originFingerprint &&
-          localFingerprint &&
-          originFingerprint === localFingerprint
+          (githubTreeChanged === false ||
+            (originFingerprint && localFingerprint && originFingerprint === localFingerprint))
             ? existingOrigin?.installedVersion
             : null;
 
@@ -798,34 +824,34 @@ export async function cmdUpdate(
         }
 
         spinner.text = `Updating ${entry} -> ${formatInstallResolutionVersion(latestInstall)}`;
-        await installSkillWithOptionalStaging(target, exists, (installTarget) =>
-          installSkillsShResolution(
-            registry,
-            latestInstall,
-            state.canonicalRef,
-            installTarget,
-            token,
-          ),
+        await installSkillWithStaging(
+          target,
+          exists,
+          async (installTarget) => {
+            await installSkillsShResolution(
+              registry,
+              latestInstall,
+              state.canonicalRef,
+              installTarget,
+              token,
+            );
+            const installedAt = existingOrigin?.installedAt ?? Date.now();
+            await writeInstalledSkillOrigin(installTarget, {
+              version: 1,
+              registry: existingOrigin?.registry ?? registry,
+              slug: entryRef.slug,
+              ...state,
+              artifactIdentity: targetArtifactIdentity,
+              installedVersion: targetVersion,
+              installedAt,
+            });
+            replaceLockEntry(lock, entry, entryRef.sourceRef!, {
+              ...withPinnedMetadata(targetVersion, installedAt, lock.skills[entry]),
+              ...state,
+            });
+          },
+          () => writeLockfile(opts.workdir, lock),
         );
-        const installedFiles = await listSkillFiles(target);
-        const installedFingerprint =
-          installedFiles.length > 0 ? hashSkillFiles(installedFiles).fingerprint : undefined;
-        const installedAt = existingOrigin?.installedAt ?? Date.now();
-        await writeSkillOrigin(target, {
-          version: 1,
-          registry: existingOrigin?.registry ?? registry,
-          slug: entryRef.slug,
-          ...state,
-          artifactIdentity: targetArtifactIdentity,
-          installedVersion: targetVersion,
-          installedAt,
-          fingerprint: installedFingerprint,
-        });
-        replaceLockEntry(lock, entry, entryRef.sourceRef, {
-          ...withPinnedMetadata(targetVersion, installedAt, lock.skills[entry]),
-          ...state,
-        });
-        await writeLockfile(opts.workdir, lock);
         await reportInstalledSkillsTelemetryIfEnabled({
           token,
           registry,
@@ -894,20 +920,24 @@ export async function cmdUpdate(
         }
       }
 
-      const recordUpdatedSkill = async (targetVersion: string) => {
-        const installedFiles = await listSkillFiles(target);
-        const installedFingerprint =
-          installedFiles.length > 0 ? hashSkillFiles(installedFiles).fingerprint : undefined;
-
+      const recordUpdatedSkill = async (
+        installTarget: string,
+        targetVersion: string,
+        githubResolution?: GitHubInstallResolution,
+      ) => {
         const installedAt = existingOrigin?.installedAt ?? Date.now();
-        await writeSkillOrigin(target, {
+        await writeInstalledSkillOrigin(installTarget, {
           version: 1,
           registry: existingOrigin?.registry ?? registry,
           slug: remoteSlug,
           ...(resolvedOwnerHandle ? { ownerHandle: resolvedOwnerHandle } : {}),
           installedVersion: targetVersion,
+          ...(githubResolution
+            ? {
+                artifactIdentity: getInstallResolutionArtifactIdentity(githubResolution, undefined),
+              }
+            : {}),
           installedAt,
-          fingerprint: installedFingerprint,
         });
 
         lock.skills[entry] = withOwnerMetadata(
@@ -916,7 +946,6 @@ export async function cmdUpdate(
           resolvedOwnerHandle,
           lock.skills[entry],
         );
-        await writeLockfile(opts.workdir, lock);
       };
 
       let latestInstall: ApiV1SkillInstallResolveResponse | null = null;
@@ -938,16 +967,20 @@ export async function cmdUpdate(
           const targetVersion = latestInstall.github.commit;
           const originFingerprint =
             existingOrigin?.slug === remoteSlug ? existingOrigin.fingerprint : undefined;
-          const hasLocalChanges = Boolean(
-            exists &&
-            localFingerprint &&
-            (!originFingerprint || originFingerprint !== localFingerprint),
-          );
+          const githubTreeChanged = exists
+            ? await getGitHubTreeChanges(target, existingOrigin, latestInstall)
+            : undefined;
+          const hasLocalChanges =
+            githubTreeChanged ??
+            Boolean(
+              exists &&
+              localFingerprint &&
+              (!originFingerprint || originFingerprint !== localFingerprint),
+            );
           const matched =
             existingOrigin?.slug === remoteSlug &&
-            originFingerprint &&
-            localFingerprint &&
-            originFingerprint === localFingerprint
+            (githubTreeChanged === false ||
+              (originFingerprint && localFingerprint && originFingerprint === localFingerprint))
               ? existingOrigin.installedVersion
               : null;
 
@@ -955,7 +988,14 @@ export async function cmdUpdate(
             if (!(await confirmOverwrite(formatGitHubVersion(targetVersion)))) continue;
           }
 
-          if (matched === targetVersion && !options.force && !hasLocalChanges) {
+          if (
+            matched === targetVersion &&
+            (!existingOrigin?.artifactIdentity ||
+              existingOrigin.artifactIdentity ===
+                getInstallResolutionArtifactIdentity(latestInstall, undefined)) &&
+            !options.force &&
+            !hasLocalChanges
+          ) {
             if (lock.skills[entry]?.version !== targetVersion) {
               lock.skills[entry] = withPinnedMetadata(
                 targetVersion,
@@ -974,10 +1014,15 @@ export async function cmdUpdate(
             spinner.start(`Updating ${entry} -> ${formatGitHubVersion(targetVersion)}`);
           }
           const githubResolution = latestInstall;
-          await installSkillWithOptionalStaging(target, exists, (installTarget) =>
-            installGitHubSkill(registry, githubResolution, installTarget),
+          await installSkillWithStaging(
+            target,
+            exists,
+            async (installTarget) => {
+              await installGitHubSkill(registry, githubResolution, installTarget);
+              await recordUpdatedSkill(installTarget, targetVersion, githubResolution);
+            },
+            () => writeLockfile(opts.workdir, lock),
           );
-          await recordUpdatedSkill(targetVersion);
           spinner.succeed(`${entry}: updated -> ${formatGitHubVersion(targetVersion)}`);
           continue;
         }
@@ -1065,16 +1110,21 @@ export async function cmdUpdate(
       } else {
         spinner.start(`Updating ${entry} -> ${targetVersion}`);
       }
-      await installSkillWithOptionalStaging(target, exists, async (installTarget) => {
-        const zip = await downloadZip(registry, {
-          slug: remoteSlug,
-          ...(resolvedOwnerHandle ? { ownerHandle: resolvedOwnerHandle } : {}),
-          version: targetVersion,
-          token,
-        });
-        await extractZipToDir(zip, installTarget);
-      });
-      await recordUpdatedSkill(targetVersion);
+      await installSkillWithStaging(
+        target,
+        exists,
+        async (installTarget) => {
+          const zip = await downloadZip(registry, {
+            slug: remoteSlug,
+            ...(resolvedOwnerHandle ? { ownerHandle: resolvedOwnerHandle } : {}),
+            version: targetVersion,
+            token,
+          });
+          await extractZipToDir(zip, installTarget);
+          await recordUpdatedSkill(installTarget, targetVersion);
+        },
+        () => writeLockfile(opts.workdir, lock),
+      );
       spinner.succeed(
         `${styleText("Updated", "brand")} ${styleText(entry, "strong")} -> ${styleText(
           `v${targetVersion}`,
@@ -1491,15 +1541,13 @@ async function resolveSkillsShCatalogInstall(registry: string, ref: SkillRef, to
   );
   if (!resolution.ok) fail(resolution.message);
   const metadata = readSkillsShResolverMetadata(resolution, ref.sourceRef);
-  if (metadata.clawhubScan === "unscanned") {
-    if (resolution.installKind !== "github") {
-      fail("unscanned skills.sh catalog entries must resolve to an exact GitHub install");
-    }
-  } else {
-    if (!metadata.canonicalRef) {
-      fail("adopted skills.sh aliases must return their canonical native reference");
-    }
+  if (metadata.clawhubScan !== "scanned") {
+    fail("skills.sh catalog installs require a clean ClawHub scan");
+  }
+  if (metadata.canonicalRef) {
     validateCanonicalSkillsShAliasRef(metadata.canonicalRef);
+  } else if (resolution.installKind !== "github") {
+    fail("adopted skills.sh aliases must return their canonical native reference");
   }
   return {
     resolution,
@@ -1638,9 +1686,7 @@ async function installSkillsShResolution(
   token: string | undefined,
 ) {
   if (resolution.installKind === "github") {
-    await installGitHubSkill(registry, resolution, target, {
-      expectedContentHash: resolution.github.contentHash,
-    });
+    await installGitHubSkill(registry, resolution, target);
     return;
   }
   if (!canonicalRef) fail("adopted skills.sh alias did not return a canonical native reference");
@@ -1658,19 +1704,46 @@ async function installGitHubSkill(
   registry: string,
   resolution: GitHubInstallResolution,
   target: string,
-  options: { expectedContentHash?: string } = {},
 ) {
   const zip = await fetchBinary(registry, {
     url: gitHubZipUrl(resolution.github.repo, resolution.github.commit),
   });
   await extractGitHubZipPathToDir(zip, target, resolution.github.path);
-  if (options.expectedContentHash) {
-    const installed = hashSkillFiles(await listSkillFiles(target));
-    const actualContentHash = buildGitHubFolderContentHash(installed.files);
-    if (actualContentHash !== options.expectedContentHash.toLowerCase()) {
-      await rm(target, { recursive: true, force: true });
-      fail("Downloaded skills.sh folder hash does not match the approved ClawHub resolver");
+  const installed = hashSkillFiles(await listInstalledSkillFiles(target));
+  const actualContentHash = buildGitHubFolderContentHash(installed.files);
+  if (actualContentHash !== resolution.github.contentHash.toLowerCase()) {
+    fail("Downloaded GitHub folder hash does not match the approved ClawHub resolver");
+  }
+}
+
+async function getGitHubTreeChanges(
+  target: string,
+  origin: Awaited<ReturnType<typeof readSkillOrigin>>,
+  resolution?: GitHubInstallResolution,
+) {
+  let expectedHash: string | undefined;
+  try {
+    const identity = origin?.artifactIdentity
+      ? (JSON.parse(origin.artifactIdentity) as Record<string, unknown>)
+      : null;
+    if (identity?.installKind === "github" && typeof identity.contentHash === "string") {
+      expectedHash = identity.contentHash;
     }
+  } catch {
+    // Legacy or malformed origin metadata cannot establish an older tree hash.
+  }
+  if (resolution && !expectedHash && origin?.installedVersion === resolution.github.commit) {
+    expectedHash = resolution.github.contentHash;
+  }
+  if (!expectedHash) return undefined;
+  try {
+    const installed = hashSkillFiles(
+      await listInstalledSkillFiles(target, { excludeOrigin: true }),
+    );
+    return buildGitHubFolderContentHash(installed.files) !== expectedHash.toLowerCase();
+  } catch {
+    // An unreadable file or a symlink requires the existing overwrite confirmation.
+    return true;
   }
 }
 
@@ -1712,16 +1785,23 @@ function assertSkillsShTargetOwnership(args: {
   }
 }
 
-async function installSkillWithOptionalStaging(
+async function writeInstalledSkillOrigin(
+  target: string,
+  origin: Omit<Parameters<typeof writeSkillOrigin>[1], "fingerprint">,
+) {
+  const files = await listSkillFiles(target);
+  const fingerprint = files.length > 0 ? hashSkillFiles(files).fingerprint : undefined;
+  await writeSkillOrigin(target, { ...origin, fingerprint });
+}
+
+async function installSkillWithStaging(
   target: string,
   targetExists: boolean,
   install: (target: string) => Promise<void>,
+  commit: () => Promise<void>,
 ) {
-  if (!targetExists) {
-    await install(target);
-    return;
-  }
-
+  // OpenClaw excludes dot-prefixed directories from skill discovery. Stage on
+  // the target filesystem so the verified directory can always be renamed.
   const parent = dirname(target);
   await mkdir(parent, { recursive: true });
   const stage = await mkdtemp(join(parent, `.${basename(target)}.tmp-`));
@@ -1731,14 +1811,26 @@ async function installSkillWithOptionalStaging(
 
   try {
     await install(stage);
-    await rename(target, backup);
-    backupCreated = true;
+    if (targetExists) {
+      await rename(target, backup);
+      backupCreated = true;
+    }
     await rename(stage, target);
     stageMoved = true;
+    await commit();
   } catch (error) {
-    if (backupCreated && !stageMoved) {
-      await rm(target, { recursive: true, force: true }).catch(() => {});
-      await rename(backup, target).catch(() => {});
+    try {
+      if (stageMoved) {
+        await rename(target, stage);
+        stageMoved = false;
+      }
+      if (backupCreated) await rename(backup, target);
+    } catch (restoreError) {
+      throw new AggregateError(
+        [error, restoreError],
+        `Could not roll back skill install at ${target}; previous skill backup: ${backup}`,
+        { cause: restoreError },
+      );
     }
     throw error;
   } finally {
@@ -1747,7 +1839,7 @@ async function installSkillWithOptionalStaging(
     }
   }
 
-  await rm(backup, { recursive: true, force: true }).catch(() => {});
+  if (backupCreated) await rm(backup, { recursive: true, force: true }).catch(() => {});
 }
 
 function gitHubZipUrl(repo: string, commit: string) {

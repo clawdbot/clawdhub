@@ -9,6 +9,10 @@ import {
 } from "./githubSkillSync";
 import { syncSkillSearchDigestForSkill } from "./lib/skillSearchDigest";
 import { assertSkillsShFixtureEnvironmentAllowed } from "./lib/skillsShCatalogEnvironment";
+import {
+  buildSkillsShCanonicalGitHubRepo,
+  hasCleanSkillsShMirrorScan,
+} from "./lib/skillsShMirrorPublic";
 import { skillsShMirrorPublicationFlags } from "./lib/skillsShPublicVisibility";
 
 const FIRST_CLAIM_CONFIRM = {
@@ -151,8 +155,10 @@ export async function beginSkillsShClaimHandler(ctx: MutationCtx, args: BeginSki
     digest.externalId !== externalId ||
     digest.githubPath !== path ||
     digest.githubCommit?.toLowerCase() !== commit ||
-    digest.sourceContentHash?.toLowerCase() !== contentHash ||
+    !hasCleanSkillsShMirrorScan(digest) ||
+    digest.scan?.githubContentHash !== contentHash ||
     !source ||
+    source.repo.toLowerCase() !== buildSkillsShCanonicalGitHubRepo(digest) ||
     source.ownerPublisherId !== args.ownerPublisherId
   ) {
     throw new ConvexError("Exact skills.sh claim source no longer matches");

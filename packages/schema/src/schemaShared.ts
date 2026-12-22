@@ -165,7 +165,7 @@ export const ApiV1SkillInstallResolveResponseSchema = type({
     ok: "false",
     slug: "string",
     reason:
-      '"archive_version_missing"|"github_source_missing"|"github_upstream_removed"|"github_upstream_missing"|"github_upstream_unknown"|"github_verification_pending"|"github_scan_failed"',
+      '"archive_version_missing"|"github_source_missing"|"github_upstream_removed"|"github_upstream_missing"|"github_upstream_unknown"|"github_verification_pending"|"github_scan_failed"|"github_security_hold"',
     message: "string",
     status: "number",
   });

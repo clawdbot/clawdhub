@@ -348,7 +348,7 @@ describe("skills.sh external mirror", () => {
     });
   });
 
-  it("publishes every exact Test import without scheduling a ClawHub scan", async () => {
+  it("keeps exact Test imports hidden without scheduling a ClawHub scan", async () => {
     useTestEnvironment();
     const t = convexTest(schema, modules);
     await configure(t);
@@ -368,8 +368,8 @@ describe("skills.sh external mirror", () => {
       }),
     ).resolves.toMatchObject({
       active: true,
-      publicVisible: true,
-      installable: true,
+      publicVisible: false,
+      installable: false,
       githubPath: exactGithubRow.githubPath,
       githubCommit: exactGithubRow.githubCommit,
       sourceContentHash: exactGithubRow.sourceContentHash,

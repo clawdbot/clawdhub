@@ -1,5 +1,7 @@
+import { mkdir, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
+import { lock } from "proper-lockfile";
 import { resolveClawdbotDefaultWorkspace } from "./clawdbotConfig.js";
 import { pathExists } from "./fs.js";
 import { DEFAULT_REGISTRY, DEFAULT_SITE } from "./registry.js";
@@ -59,4 +61,28 @@ export function createGlobalOptsAction(resolveOptions: () => Promise<GlobalOpts>
       const opts = await resolveOptions();
       await action(opts, ...args);
     };
+}
+
+// Serialize both shared lockfile writes and skill tree swaps, including when
+// separate workdirs point at the same skills directory. Consistent acquisition
+// order avoids deadlocks if the directories overlap across commands.
+export async function withSkillWorkspaceLock<T>(opts: GlobalOpts, action: () => Promise<T>) {
+  const directories = [opts.workdir, opts.dir];
+  await Promise.all(directories.map((path) => mkdir(path, { recursive: true })));
+  const roots = [...new Set(await Promise.all(directories.map((path) => realpath(path))))].sort();
+  const releases: Array<() => Promise<void>> = [];
+  try {
+    for (const root of roots) {
+      releases.push(
+        await lock(root, {
+          lockfilePath: join(root, ".clawhub-skills.lock"),
+          stale: 120_000,
+          retries: { retries: 8, minTimeout: 100, maxTimeout: 1_000 },
+        }),
+      );
+    }
+    return await action();
+  } finally {
+    await Promise.all(releases.map((release) => release()));
+  }
 }

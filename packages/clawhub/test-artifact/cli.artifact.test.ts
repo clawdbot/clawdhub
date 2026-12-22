@@ -171,6 +171,7 @@ const publisherStatsFixture = {
 async function startLocalRegistry(
   catalogItems?: unknown[],
   statsResponse: unknown = publisherStatsFixture,
+  beforeDownload?: () => Promise<void>,
 ) {
   const requests: RecordedRequest[] = [];
   const skillZip = zipSync({
@@ -282,6 +283,7 @@ async function startLocalRegistry(
     }
 
     if (request.method === "GET" && url.pathname === "/api/v1/download") {
+      await beforeDownload?.();
       expect(url.searchParams.get("slug")).toBe("demo");
       expect(url.searchParams.get("version")).toBe("1.0.0");
       response.writeHead(200, { "Content-Type": "application/zip" });
@@ -359,6 +361,51 @@ async function runPublisherStats(registry: string, args: string[], savedRegistry
 }
 
 describe("built CLI artifact", () => {
+  it("serializes concurrent install and pin commands in the same workspace", async () => {
+    const workdir = await makeTmpDir("clawhub-artifact-concurrent-install-");
+    let signalDownload!: () => void;
+    let releaseDownload!: () => void;
+    const downloadStarted = new Promise<void>((resolveStarted) => {
+      signalDownload = resolveStarted;
+    });
+    const finishDownload = new Promise<void>((resolveFinished) => {
+      releaseDownload = resolveFinished;
+    });
+    const { registry } = await startLocalRegistry(undefined, publisherStatsFixture, async () => {
+      signalDownload();
+      await finishDownload;
+    });
+    const args = [binPath, "--workdir", workdir, "--registry", registry, "--no-input"];
+    const installing = runNodeAsync([...args, "install", "demo"]);
+    await Promise.race([
+      downloadStarted,
+      installing.then((result) => {
+        throw new Error(`Install exited before download: ${result.stderr}`);
+      }),
+    ]);
+    const pinning = runNodeAsync([...args, "pin", "demo", "--reason", "concurrent pin"]);
+    try {
+      // Give the second real CLI process time to contend while install is still pending.
+      const state = await Promise.race([
+        pinning.then(() => "finished"),
+        new Promise<string>((resolveTimeout) => setTimeout(() => resolveTimeout("waiting"), 750)),
+      ]);
+      expect(state).toBe("waiting");
+    } finally {
+      releaseDownload();
+    }
+    const [installed, pinned] = await Promise.all([installing, pinning]);
+    expect(installed.status, installed.stderr).toBe(0);
+    expect(pinned.status, pinned.stderr).toBe(0);
+    const lockfile = JSON.parse(await readFile(join(workdir, ".clawhub", "lock.json"), "utf8"));
+    expect(lockfile.skills.demo).toMatchObject({
+      version: "1.0.0",
+      pinned: true,
+      pinReason: "concurrent pin",
+    });
+    expect(await readdir(join(workdir, "skills"))).toEqual(["demo"]);
+  });
+
   it("loads the packed CLI and shared schemas without a sibling workspace package", async () => {
     const packedRoot = await makeTmpDir("clawhub-artifact-shared-schema-");
     const pack = spawnSync(

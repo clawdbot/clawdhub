@@ -313,7 +313,10 @@ export type ExternalSkillSearchDigest = Pick<
   | "repo"
   | "upstreamInstalls"
   | "upstreamScanners"
-> & { featured?: boolean };
+> & {
+  featured?: boolean;
+  scan?: Pick<NonNullable<Doc<"skillsShMirrorDigests">["scan"]>, "kind" | "status">;
+};
 
 export function buildExternalCanonicalResult(
   digest: ExternalSkillSearchDigest,
@@ -369,7 +372,8 @@ export function buildExternalCanonicalResult(
     trust: {
       visibility: "public",
       installability: "installable",
-      clawHubVerdict: null,
+      clawHubVerdict:
+        digest.scan?.kind === "clawscan" && digest.scan.status === "clean" ? "clean" : null,
       upstreamScanners: digest.upstreamScanners,
       sourceFreshness: "observed-only",
     },

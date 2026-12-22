@@ -1336,10 +1336,12 @@ export const getPageInternal = internalQuery({
             .query("skillsShMirrorDigests")
             .withIndex("by_external_id", (q) => q.eq("externalId", sourceRef.externalId))
             .unique();
-          return digest &&
-            isPublicSkillsShMirrorDigest(digest) &&
-            liveListingIsEnglish(row.card, digest.displayName, digest.searchSummary)
-            ? { categories: getMirrorBrowseCategories(digest) ?? [] }
+          if (!digest || !isPublicSkillsShMirrorDigest(digest)) return null;
+          // A reused snapshot can outlive a revoked tree. Rebuild all external text and trust
+          // from the currently scanned digest while retaining the snapshot's ranked position.
+          const candidate = buildExternalCanonicalTrendingCandidate(digest);
+          return candidate
+            ? { card: candidate.card, categories: getMirrorBrowseCategories(digest) ?? [] }
             : null;
         }),
       );
