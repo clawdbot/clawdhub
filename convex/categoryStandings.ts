@@ -7,15 +7,23 @@ import {
 import { type Infer, v } from "convex/values";
 import { api, internal } from "./_generated/api";
 import type { QueryCtx } from "./_generated/server";
-import { query } from "./_generated/server";
+import { httpAction, query } from "./_generated/server";
 import {
   compareCatalogItemsForSort,
   finalizeCatalogSource,
   initCatalogSource,
   mergeCatalogSources,
 } from "./lib/catalogPage";
+import { anonymousCatalogCacheHeaders, json, text } from "./lib/httpHeaders";
 import type { PublicPackageListItem } from "./lib/packageCatalogRead";
 import { listCuratedPluginCategoryPage } from "./lib/pluginDiscoveryQueries";
+import { PUBLISHER_HANDLE_PATTERN } from "./lib/publishers";
+import {
+  getSkillBySlugForPublisher,
+  resolvePublisherByOwnerHandle,
+} from "./lib/skills/slugResolution";
+import { isPublicSkillDoc } from "./lib/skillSafety";
+import type { PublicSkillEntry } from "./skills";
 import { readBoundedTemplateCategoryPage } from "./templateCatalogPage";
 
 // The uncategorized plugin filter is NOT curated. Browse merges the two download-ordered
@@ -43,6 +51,33 @@ async function readOtherPlugins(ctx: QueryCtx) {
   return { items, complete };
 }
 
+// A digest can synthesize a handle from identity data, or still point to an old owner.
+// Return only an address that resolves back to this public skill, never that fallback.
+function publicSkillRefReader(ctx: QueryCtx) {
+  const owners = new Map<string, ReturnType<typeof resolvePublisherByOwnerHandle>>();
+  return async ({ skill, owner }: PublicSkillEntry) => {
+    const handle = owner?.handle;
+    if (
+      !handle ||
+      !PUBLISHER_HANDLE_PATTERN.test(handle) ||
+      handle === skill.ownerUserId ||
+      handle === skill.ownerPublisherId
+    )
+      return null;
+    let pending = owners.get(handle);
+    if (!pending) {
+      pending = resolvePublisherByOwnerHandle(ctx, handle);
+      owners.set(handle, pending);
+    }
+    const { publisher } = await pending;
+    if (!publisher) return null;
+    const live = await getSkillBySlugForPublisher(ctx, skill.slug, publisher, {
+      onHistoryConflict: "omit",
+    });
+    return live?._id === skill._id && isPublicSkillDoc(live) ? `@${handle}/${skill.slug}` : null;
+  };
+}
+
 const standing = v.object({
   asOf: v.number(),
   items: v.array(v.object({ key: v.string(), position: v.number() })),
@@ -55,13 +90,15 @@ export const getPublicCategoryStanding = query({
   args: {
     kind: v.union(v.literal("plugin"), v.literal("skill"), v.literal("template")),
     category: v.string(),
+    keyFormat: v.optional(v.literal("catalog-ref")),
   },
   returns: standing,
-  handler: async (ctx, { kind, category }): Promise<Infer<typeof standing>> => {
-    const result = (keys: string[], complete: boolean) => ({
+  handler: async (ctx, { kind, category, keyFormat }): Promise<Infer<typeof standing>> => {
+    const result = (keys: (string | null)[], complete: boolean) => ({
       asOf: Date.now(),
-      complete,
-      items: keys.map((key, i) => ({ key, position: i + 1 })),
+      complete: complete && !keys.includes(null),
+      // A listing without a public ref still occupies its observed browse position.
+      items: keys.flatMap((key, i) => (key === null ? [] : [{ key, position: i + 1 }])),
     });
     if (kind === "plugin" && category === "other") {
       const { items, complete } = await readOtherPlugins(ctx);
@@ -92,7 +129,9 @@ export const getPublicCategoryStanding = query({
         resolveStoredSkillCategories(skill).includes(category),
       );
       return result(
-        visible.map(({ skill }) => skill._id),
+        keyFormat === "catalog-ref"
+          ? await Promise.all(visible.map(publicSkillRefReader(ctx)))
+          : visible.map(({ skill }) => skill._id),
         !page.hasMore,
       );
     }
@@ -106,4 +145,36 @@ export const getPublicCategoryStanding = query({
     }
     return result([], false);
   },
+});
+
+export const getPositionsHttp = httpAction(async (ctx, request): Promise<Response> => {
+  const params = new URL(request.url).searchParams;
+  const kind = params.get("kind");
+  if (kind !== "skill" && kind !== "plugin" && kind !== "template")
+    return text("Invalid kind: expected skill, plugin, or template", 400);
+  const category = params.get("category");
+  if (
+    !category ||
+    !(kind === "skill"
+      ? isSkillCategorySlug(category)
+      : kind === "plugin"
+        ? isPluginCategorySlug(category)
+        : isTemplateCategorySlug(category))
+  )
+    return text("Invalid category for this kind", 400);
+  const { items, complete, asOf } = await ctx.runQuery(
+    api.categoryStandings.getPublicCategoryStanding,
+    { kind, category, keyFormat: "catalog-ref" },
+  );
+  return json(
+    {
+      kind,
+      category,
+      asOf,
+      complete,
+      items: items.map(({ key, position }) => ({ ref: key, position })),
+    },
+    200,
+    anonymousCatalogCacheHeaders(request, {}),
+  );
 });

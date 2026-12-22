@@ -2411,6 +2411,100 @@
         }
       }
     },
+    "/api/v1/packages/-/category-positions": {
+      "get": {
+        "summary": "List verified public category browse positions",
+        "description": "Default anonymous browse ordinals, not metric ranks. Partial results may be empty or have gaps; never infer omitted positions or a total.",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "skill",
+                "plugin",
+                "template"
+              ]
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bounded verified positions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "kind",
+                    "category",
+                    "asOf",
+                    "complete",
+                    "items"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "skill",
+                        "plugin",
+                        "template"
+                      ]
+                    },
+                    "category": {
+                      "type": "string"
+                    },
+                    "asOf": {
+                      "type": "integer",
+                      "description": "Observation time (Unix milliseconds)"
+                    },
+                    "complete": {
+                      "type": "boolean"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "ref",
+                          "position"
+                        ],
+                        "properties": {
+                          "ref": {
+                            "type": "string",
+                            "description": "Owner-qualified skill ref or canonical package name"
+                          },
+                          "position": {
+                            "type": "integer",
+                            "minimum": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid kind or category"
+          },
+          "429": {
+            "description": "Rate limit exceeded"
+          }
+        }
+      }
+    },
     "/api/v1/packages": {
       "get": {
         "summary": "List unified catalog packages",

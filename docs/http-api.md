@@ -50,6 +50,12 @@ A release can have multiple formats. Check the entry's `type` before fetching it
 `url`. Discovery is not a trust or installation decision. Downloads still enforce
 current access and moderation policy.
 
+### Category browse positions
+
+`GET /api/v1/packages/-/category-positions?kind=skill&category=automation` returns the verified positions in one category’s default anonymous browse order. Both parameters are required: use `skill`, `plugin`, or `template` and a supported browse category slug for that kind. Invalid combinations return `400`.
+
+The response contains `kind`, `category`, `asOf` (Unix milliseconds), `complete`, and ordered `items` with a public `ref` and one-based `position`. Skill refs use `@handle/slug`; plugin and template refs are canonical package names. Positions are browse ordinals, not download ranks. The response returns at most 20 skills or templates, or 25 plugins. Determining those positions may require checking additional candidates. If a bounded read cannot certify the order or a public ref, the result can be empty or have gaps, with `complete: false`. An omitted listing has no reported position. Do not use the length of a partial result as the category total.
+
 ### Hosted plugin feed
 
 `GET /v1/feeds/plugins` returns an anonymous, cacheable snapshot of official plugins.

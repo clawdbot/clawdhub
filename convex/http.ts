@@ -66,6 +66,9 @@ const listPluginOverviewV1Http = lazyHttpAction(
 const listPluginCategoriesV1Http = lazyHttpAction(
   async () => (await import("./httpApiV1/pluginDiscoveryV1")).categories,
 );
+const categoryPositionsHttp = lazyHttpAction(
+  async () => (await import("./categoryStandings")).getPositionsHttp,
+);
 const skillCategoriesHttp = lazyHttpAction(async () => (await import("./skillCategoriesHttp")).get);
 const listSkillsV1Http = lazyHttpAction(
   async () => (await import("./httpApiV1/skillDiscoveryV1")).list,
@@ -260,6 +263,7 @@ for (const [path, method, handler] of [
   [{ path: ApiRoutes.trending }, "GET", trendingV1Http],
   [{ pathPrefix: `${ApiRoutes.skillScans}/` }, "GET", skillScanGetRouterV1Http],
   [{ path: ApiRoutes.packages }, "GET", listPackagesV1Http],
+  [{ path: ApiRoutes.categoryPositions }, "GET", categoryPositionsHttp],
   [{ path: ApiRoutes.plugins }, "GET", listPluginsV1Http],
   [{ path: ApiRoutes.pluginOverview }, "GET", listPluginOverviewV1Http],
   [{ path: ApiRoutes.pluginCategories }, "GET", listPluginCategoriesV1Http],

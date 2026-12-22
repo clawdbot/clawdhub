@@ -142,6 +142,20 @@ clawhub explore --owner @openclaw --limit 10
 clawhub explore --owner @openclaw --limit 10 --cursor '<nextCursor>' --json
 ```
 
+### `category-positions <kind> <category>`
+
+Shows positions in the default public browse order for one category. Choose `skill`, `plugin`, or `template` and a category slug for that kind:
+
+```sh
+clawhub category-positions skill automation
+clawhub category-positions plugin developer-tools --json
+clawhub category-positions template engineering
+```
+
+The command makes an anonymous `GET /api/v1/packages/-/category-positions` request, even when you are logged in. It prints the observation time, coverage, and each reported position beside its public reference. These are browse positions, not download ranks. Partial coverage can leave gaps or return no positions at all: an omitted listing has no reported position, and the number of returned items is not a category total.
+
+`--json` prints the response unchanged: `kind`, `category`, `asOf` (Unix milliseconds), `complete`, and `items` containing `ref` and `position`.
+
 ### `inspect @owner/slug`
 
 - Fetches skill metadata and version files without installing.
