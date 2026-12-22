@@ -197,7 +197,7 @@
     "tsrs": "0.18.0-ts7.1.0-dev.20260929",
     "typescript": "6.0.3",
     "undici": "7.30.5",
-    "vite": "8.4.3",
+    "vite": "8.4.4",
     "vitest": "5.1.2",
     "workpool-previous": "npm:@convex-dev/workpool@0.4.12"
   },
