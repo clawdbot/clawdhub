@@ -1,5 +1,6 @@
 import type { ClawHubRolloutEnvironment } from "clawhub-schema";
 import { getClawHubRolloutCapabilities } from "clawhub-schema/rolloutCapabilities";
+import { isSkillsShMirrorVersionCooldownSatisfied } from "./skillsShMirrorCooldown";
 import type { SkillsShMirrorDigest } from "./skillsShMirrorPublic";
 import { buildUnclaimedSkillsShInstallResolution } from "./skillsShMirrorPublic";
 
@@ -60,7 +61,12 @@ export function skillsShMirrorPublicationFlags(digest: SkillsShMirrorDigest) {
   const claimAllowsPublication =
     digest.claimStatus === undefined ||
     (digest.claimStatus === "pending" && digest.claimAttempt === 1);
-  const eligible = claimAllowsPublication && isSkillsShMirrorDigestEligible(digest);
+  // The cooldown reads the stored flags to recognize rows published before it
+  // existed, so callers must pass the digest's real publication state.
+  const eligible =
+    claimAllowsPublication &&
+    isSkillsShMirrorDigestEligible(digest) &&
+    isSkillsShMirrorVersionCooldownSatisfied(digest);
   return {
     publicVisible: eligible,
     installable: eligible,

@@ -16,6 +16,11 @@ import {
   skillsShMirrorRowValidator as rowValidator,
   skillsShMirrorSourceRowValidator as sourceListRowValidator,
 } from "./lib/skillsShMirrorContract";
+import {
+  getSkillsShMirrorCooldownDays,
+  planSkillsShMirrorVersionObservation,
+  type SkillsShMirrorCooldownState,
+} from "./lib/skillsShMirrorCooldown";
 import { skillsShMirrorFreshObservationFlags } from "./lib/skillsShPublicVisibility";
 
 const CONTROL_KEY = "global";
@@ -383,12 +388,29 @@ function searchFields(row: MirrorRow) {
   };
 }
 
+// Inserts omit absent optional fields; patches pass undefined to clear them.
+function definedCooldownState(state: SkillsShMirrorCooldownState) {
+  return {
+    versionFirstObservedAt: state.versionFirstObservedAt,
+    ...(state.versionCooldownSatisfiedAt !== undefined
+      ? { versionCooldownSatisfiedAt: state.versionCooldownSatisfiedAt }
+      : {}),
+    ...(state.pendingContentHash !== undefined
+      ? { pendingContentHash: state.pendingContentHash }
+      : {}),
+    ...(state.pendingFirstObservedAt !== undefined
+      ? { pendingFirstObservedAt: state.pendingFirstObservedAt }
+      : {}),
+  };
+}
+
 function newMirrorDigest(
   row: MirrorRow,
   runId: Id<"skillsShMirrorRuns">,
   sourceSnapshotId: string,
   fingerprint: string,
   now: number,
+  cooldown: SkillsShMirrorCooldownState,
 ) {
   const digest = {
     externalId: row.externalId,
@@ -425,6 +447,7 @@ function newMirrorDigest(
     lastObservedAt: now,
     createdAt: now,
     updatedAt: now,
+    ...definedCooldownState(cooldown),
   };
   return {
     ...digest,
@@ -444,6 +467,7 @@ function mirrorDigestPatch(
   sourceSnapshotId: string,
   fingerprint: string,
   now: number,
+  cooldown: SkillsShMirrorCooldownState,
 ) {
   const digest = {
     externalId: row.externalId,
@@ -480,6 +504,7 @@ function mirrorDigestPatch(
     tombstonedAt: undefined,
     lastObservedAt: now,
     updatedAt: now,
+    ...cooldown,
   };
   return {
     ...digest,
@@ -490,6 +515,49 @@ function mirrorDigestPatch(
       publicVisible: false,
       installable: false,
     }),
+  };
+}
+
+// The published version stays exactly as stored while newer upstream content
+// waits out the cooldown. Only observation bookkeeping and the install counter
+// move, so the row survives reconciliation and keeps its current ranking data.
+function heldMirrorDigestPatch(
+  row: MirrorRow,
+  existing: Doc<"skillsShMirrorDigests">,
+  runId: Id<"skillsShMirrorRuns">,
+  sourceSnapshotId: string,
+  fingerprint: string,
+  now: number,
+  cooldown: SkillsShMirrorCooldownState,
+) {
+  const digest = {
+    upstreamSourceType: row.upstreamSourceType,
+    upstreamInstalls: row.upstreamInstalls,
+    sourceFreshnessStatus: "observed-only" as const,
+    staleQuarantineReason: undefined,
+    observationFingerprint: fingerprint,
+    sourceSnapshotId,
+    lastObservedRunId: runId,
+    tombstonedAt: undefined,
+    lastObservedAt: now,
+    updatedAt: now,
+    ...cooldown,
+  };
+  return {
+    ...digest,
+    ...skillsShMirrorFreshObservationFlags({
+      ...existing,
+      ...digest,
+      active: true,
+    }),
+  };
+}
+
+function heldFacetRow(row: MirrorRow, existing: Doc<"skillsShMirrorDigests">): MirrorRow {
+  return {
+    ...row,
+    inferredCategories: existing.inferredCategories ?? [],
+    inferredTopics: existing.inferredTopics ?? [],
   };
 }
 
@@ -717,6 +785,37 @@ function runCounts(counts: Doc<"skillsShMirrorRuns">["counts"]) {
   };
 }
 
+// A held row keeps the published version's detail, so the newer upstream
+// content is never stored. The detail still follows the observing run.
+async function touchHeldMirrorDetail(
+  ctx: MutationCtx,
+  args: {
+    externalId: string;
+    runId: Id<"skillsShMirrorRuns">;
+    sourceSnapshotId: string;
+    now: number;
+    counts: ReturnType<typeof runCounts>;
+  },
+) {
+  const existingDetail = await ctx.db
+    .query("skillsShMirrorDetails")
+    .withIndex("by_external_id", (q) => q.eq("externalId", args.externalId))
+    .unique();
+  if (!existingDetail) {
+    args.counts.detailsMissing += 1;
+    return { reads: 1, writes: 0 };
+  }
+  args.counts.detailsUnchanged += 1;
+  if (existingDetail.truncated) args.counts.detailsTruncated += 1;
+  if (existingDetail.lastObservedRunId === args.runId) return { reads: 1, writes: 0 };
+  await ctx.db.patch(existingDetail._id, {
+    sourceSnapshotId: args.sourceSnapshotId,
+    lastObservedRunId: args.runId,
+    updatedAt: args.now,
+  });
+  return { reads: 1, writes: 1 };
+}
+
 async function syncMirrorDetail(
   ctx: MutationCtx,
   args: {
@@ -788,6 +887,7 @@ async function upsertHydratedMirrorRow(
     page: number;
     offset: number;
     now: number;
+    cooldownDays: number;
     counts: ReturnType<typeof runCounts>;
   },
 ) {
@@ -847,11 +947,24 @@ async function upsertHydratedMirrorRow(
     return { hydrated: false, reads, writes: writes + 2 };
   }
 
+  const cooldown = planSkillsShMirrorVersionObservation({
+    existing,
+    contentHash: args.row.sourceContentHash,
+    now: args.now,
+    cooldownDays: args.cooldownDays,
+  });
   let digestId: Id<"skillsShMirrorDigests">;
   if (!existing) {
     digestId = await ctx.db.insert(
       "skillsShMirrorDigests",
-      newMirrorDigest(args.row, args.run._id, sourceSnapshotId, fingerprint, args.now),
+      newMirrorDigest(
+        args.row,
+        args.run._id,
+        sourceSnapshotId,
+        fingerprint,
+        args.now,
+        cooldown.state,
+      ),
     );
     args.counts.inserted += 1;
     writes += 1;
@@ -860,23 +973,46 @@ async function upsertHydratedMirrorRow(
     if (existing.observationFingerprint === fingerprint) args.counts.unchanged += 1;
     else args.counts.updated += 1;
     if (!existing.active) args.counts.reactivated += 1;
+    const patchDigest = cooldown.mode === "hold" ? heldMirrorDigestPatch : mirrorDigestPatch;
     await ctx.db.patch(
       existing._id,
-      mirrorDigestPatch(args.row, existing, args.run._id, sourceSnapshotId, fingerprint, args.now),
+      patchDigest(
+        args.row,
+        existing,
+        args.run._id,
+        sourceSnapshotId,
+        fingerprint,
+        args.now,
+        cooldown.state,
+      ),
     );
     writes += 1;
   }
-  const facetOperations = await syncFacets(ctx, digestId, args.row, args.now);
+  const facetOperations = await syncFacets(
+    ctx,
+    digestId,
+    existing && cooldown.mode === "hold" ? heldFacetRow(args.row, existing) : args.row,
+    args.now,
+  );
   reads += facetOperations.reads;
   writes += facetOperations.writes;
-  const detailOperations = await syncMirrorDetail(ctx, {
-    row: args.row,
-    digestId,
-    runId: args.run._id,
-    sourceSnapshotId,
-    now: args.now,
-    counts: args.counts,
-  });
+  const detailOperations =
+    cooldown.mode === "hold"
+      ? await touchHeldMirrorDetail(ctx, {
+          externalId: args.row.externalId,
+          runId: args.run._id,
+          sourceSnapshotId,
+          now: args.now,
+          counts: args.counts,
+        })
+      : await syncMirrorDetail(ctx, {
+          row: args.row,
+          digestId,
+          runId: args.run._id,
+          sourceSnapshotId,
+          now: args.now,
+          counts: args.counts,
+        });
   reads += detailOperations.reads;
   writes += detailOperations.writes;
   return { hydrated: true, reads, writes };
@@ -1379,7 +1515,9 @@ export const processBatchInternal = internalMutation({
     rows: v.array(v.union(rowValidator, quarantinedRowValidator)),
   },
   handler: async (ctx, args) => {
-    assertSkillsShMirrorEnvironmentAllowed();
+    const cooldownDays = getSkillsShMirrorCooldownDays(
+      assertSkillsShMirrorEnvironmentAllowed().environment,
+    );
     const [controlDoc, run] = await Promise.all([getControl(ctx), ctx.db.get(args.runId)]);
     const control = requireActiveControl(controlDoc);
     if (!run) throw new ConvexError("skills.sh mirror run not found");
@@ -1543,11 +1681,17 @@ export const processBatchInternal = internalMutation({
         continue;
       }
 
+      const cooldown = planSkillsShMirrorVersionObservation({
+        existing,
+        contentHash: row.sourceContentHash,
+        now,
+        cooldownDays,
+      });
       let digestId: Id<"skillsShMirrorDigests">;
       if (!existing) {
         digestId = await ctx.db.insert(
           "skillsShMirrorDigests",
-          newMirrorDigest(row, run._id, sourceSnapshotId, fingerprint, now),
+          newMirrorDigest(row, run._id, sourceSnapshotId, fingerprint, now, cooldown.state),
         );
         counts.inserted += 1;
         writes += 1;
@@ -1563,25 +1707,40 @@ export const processBatchInternal = internalMutation({
         if (existing.observationFingerprint === fingerprint) counts.unchanged += 1;
         else counts.updated += 1;
         if (!existing.active) counts.reactivated += 1;
+        const patchDigest = cooldown.mode === "hold" ? heldMirrorDigestPatch : mirrorDigestPatch;
         await ctx.db.patch(
           existing._id,
-          mirrorDigestPatch(row, existing, run._id, sourceSnapshotId, fingerprint, now),
+          patchDigest(row, existing, run._id, sourceSnapshotId, fingerprint, now, cooldown.state),
         );
         writes += 1;
       }
 
-      const facetOperations = await syncFacets(ctx, digestId, row, now);
+      const facetOperations = await syncFacets(
+        ctx,
+        digestId,
+        existing && cooldown.mode === "hold" ? heldFacetRow(row, existing) : row,
+        now,
+      );
       reads += facetOperations.reads;
       writes += facetOperations.writes;
 
-      const detailOperations = await syncMirrorDetail(ctx, {
-        row,
-        digestId,
-        runId: run._id,
-        sourceSnapshotId,
-        now,
-        counts,
-      });
+      const detailOperations =
+        cooldown.mode === "hold"
+          ? await touchHeldMirrorDetail(ctx, {
+              externalId: row.externalId,
+              runId: run._id,
+              sourceSnapshotId,
+              now,
+              counts,
+            })
+          : await syncMirrorDetail(ctx, {
+              row,
+              digestId,
+              runId: run._id,
+              sourceSnapshotId,
+              now,
+              counts,
+            });
       reads += detailOperations.reads;
       writes += detailOperations.writes;
     }
@@ -1688,7 +1847,9 @@ export const hydrateTrendingBatchInternal = internalMutation({
     rows: v.array(v.union(rowValidator, quarantinedRowValidator)),
   },
   handler: async (ctx, args) => {
-    assertSkillsShMirrorEnvironmentAllowed();
+    const cooldownDays = getSkillsShMirrorCooldownDays(
+      assertSkillsShMirrorEnvironmentAllowed().environment,
+    );
     const [controlDoc, run] = await Promise.all([getControl(ctx), ctx.db.get(args.runId)]);
     const control = requireActiveControl(controlDoc);
     if (!run) throw new ConvexError("skills.sh mirror run not found");
@@ -1769,6 +1930,7 @@ export const hydrateTrendingBatchInternal = internalMutation({
         page: args.page,
         offset: args.offset + index,
         now,
+        cooldownDays,
         counts,
       });
       reads += operations.reads;

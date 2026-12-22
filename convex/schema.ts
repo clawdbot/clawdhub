@@ -3428,6 +3428,15 @@ const skillsShMirrorDigests = defineTable({
   // atomic exposure/rollback gate; invalid rows keep both fields false.
   publicVisible: v.boolean(),
   installable: v.boolean(),
+  // Version cooldown. The stored version fields (path, commit, content hash,
+  // detail) publish only once versionCooldownSatisfiedAt is set. While a
+  // published version is held, newer upstream content is tracked in the
+  // pending fields and not stored. Rows from before the cooldown have none of
+  // these fields.
+  versionFirstObservedAt: v.optional(v.number()),
+  versionCooldownSatisfiedAt: v.optional(v.number()),
+  pendingContentHash: v.optional(v.string()),
+  pendingFirstObservedAt: v.optional(v.number()),
   claimStatus: v.optional(skillsShMirrorClaimStatusValidator),
   claimSkillId: v.optional(v.id("skills")),
   claimPublisherId: v.optional(v.id("publishers")),

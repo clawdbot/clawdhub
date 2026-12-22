@@ -163,17 +163,17 @@ describe("skills.sh mirror visibility operations", () => {
         mirrorRun({
           snapshotId: "skills-sh:leaderboard:verified",
           sourceSnapshotHash: "a".repeat(64),
-          sourceTotal: 4,
+          sourceTotal: 5,
           sourceMeasuredAt: new Date(now - 2_000).toISOString(),
           counts: {
-            observed: 4,
-            inserted: 3,
+            observed: 5,
+            inserted: 4,
             updated: 0,
             unchanged: 0,
             rejected: 1,
             quarantined: 1,
             conflicts: 1,
-            detailsInserted: 3,
+            detailsInserted: 4,
             detailsUpdated: 0,
             detailsUnchanged: 0,
             detailsMissing: 0,
@@ -292,6 +292,25 @@ describe("skills.sh mirror visibility operations", () => {
           active: false,
           publicVisible: false,
           installable: false,
+        }),
+      );
+      await ctx.db.insert(
+        "skillsShMirrorDigests",
+        digest({
+          externalId: "patrick/skills/waiting",
+          slug: "waiting",
+          normalizedSlug: "waiting",
+          normalizedSlugFirstToken: "waiting",
+          displayName: "Waiting",
+          normalizedDisplayName: "waiting",
+          normalizedDisplayNameFirstToken: "waiting",
+          searchText: "waiting",
+          sourceUrl: "https://skills.sh/patrick/skills/waiting",
+          githubPath: "skills/waiting",
+          lastObservedRunId: leaderboardRunId,
+          // First seen by this run, so its version has not passed the cooldown.
+          versionFirstObservedAt: now - 2_500,
+          versionCooldownSatisfiedAt: undefined,
         }),
       );
       await ctx.db.insert("skillsShMirrorConflicts", {
@@ -415,16 +434,19 @@ describe("skills.sh mirror visibility operations", () => {
       ok: true,
       environment: "test",
       activated: true,
-      leaderboard: { sourceTotal: 4, accepted: 3, rejected: 1 },
+      leaderboard: { sourceTotal: 5, accepted: 4, rejected: 1 },
       trending: { sourceTotal: 2, joined: 2, missing: 0 },
       corpus: {
-        total: 3,
-        sourceEligible: 2,
-        activationRunAccepted: 3,
+        total: 4,
+        sourceEligible: 3,
+        activationRunAccepted: 4,
         activationRunTrendingEligible: 1,
         eligible: 1,
         claimExcluded: 1,
+        cooldownPending: 1,
+        cooldownHeld: 0,
         eligiblePublished: 1,
+        hiddenEligible: 0,
         unsafePublished: 0,
       },
       trendingSnapshot: {
@@ -461,6 +483,14 @@ describe("skills.sh mirror visibility operations", () => {
         ?.snapshotId,
     );
     expect(activatedLeaderboard?.activatedAt).toEqual(expect.any(Number));
+    const waiting = await t.run(
+      async (ctx) =>
+        await ctx.db
+          .query("skillsShMirrorDigests")
+          .withIndex("by_external_id", (q) => q.eq("externalId", "patrick/skills/waiting"))
+          .unique(),
+    );
+    expect(waiting).toMatchObject({ active: true, publicVisible: false, installable: false });
     await expect(
       t.query(internal.canonicalTrending.getPageInternal, { cursor: null, limit: 20 }),
     ).resolves.toMatchObject({
@@ -1263,6 +1293,9 @@ function digest(
     active: true,
     publicVisible: false,
     installable: false,
+    // Fixture rows have already passed the version cooldown unless a test says otherwise.
+    versionFirstObservedAt: 1,
+    versionCooldownSatisfiedAt: 1,
     firstObservedAt: 1,
     lastObservedAt: 1,
     createdAt: 1,
