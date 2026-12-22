@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.28.1 - 2026-12-22
+
+- Skill installs and updates: use the catalog's source metadata for GitHub-backed items, check the downloaded file set, and preserve the existing installation if an update fails.
+
 - Refresh the icon and social-card font packages, and update the search-report Workpool to its compatible 0.4 patch release. Thanks @dependabot.
 
 - Development: update Convex, use its versioned documentation, and keep the local-auth browser test backend running through fixture setup.

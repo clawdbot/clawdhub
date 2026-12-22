@@ -115,7 +115,7 @@
     },
     "packages/clawhub": {
       "name": "clawhub",
-      "version": "0.28.0",
+      "version": "0.28.1",
       "bin": {
         "clawdhub": "bin/clawdhub.js",
         "clawhub": "bin/clawdhub.js",

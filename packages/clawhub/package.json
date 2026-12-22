@@ -1,6 +1,6 @@
 {
   "name": "clawhub",
-  "version": "0.28.0",
+  "version": "0.28.1",
   "description": "ClawHub CLI \\u2014 install, update, search, and publish skills plus OpenClaw packages.",
   "homepage": "https://clawhub.ai",
   "bugs": {
