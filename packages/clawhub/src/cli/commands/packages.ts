@@ -52,7 +52,9 @@ import {
   MAX_PACKAGE_MULTIPART_BYTES,
   normalizeOpenClawExternalPluginCompatibility,
   findPluginBundleManifest,
+  isAgentPluginV11,
   normalizeBundlePresentation,
+  parseAgentPluginManifest,
   selectPluginManifest,
   bundlePluginRuntimeId,
   type PackageArtifactSummary,
@@ -2869,6 +2871,8 @@ function detectPackageFamily(
   if (hasBundleManifest) return "bundle-plugin";
   if (fileSet.has("openclaw.plugin.json")) return "code-plugin";
   if (hasLooseBundleMarker(fileSet)) return "bundle-plugin";
+  if (fileSet.has("plugin.json"))
+    return fail("plugin.json must match a supported Agent Plugins schema");
   return fail("Could not detect package family. Use --family.");
 }
 
@@ -2994,6 +2998,15 @@ async function preparePackagePublishPlan(
           rootPluginJson,
           bundleFormat: options.bundleFormat?.trim() || undefined,
         });
+  if (
+    selectedManifest?.format === "agent" &&
+    isAgentPluginV11(rootPluginJson) &&
+    !parseAgentPluginManifest(
+      filesOnDisk.find((entry) => entry.relPath === selectedManifest.path)?.bytes,
+    )
+  ) {
+    return fail("plugin.json must match a supported Agent Plugins schema");
+  }
   const bundleManifest = selectedManifest?.format
     ? selectedManifest.format === "agent"
       ? rootPluginJson
@@ -3010,6 +3023,9 @@ async function preparePackagePublishPlan(
     packageJsonString(packageJson, "name") ||
     packageJsonString(pluginManifest, "id") ||
     packageJsonString(bundleManifest, "id") ||
+    (selectedManifest?.format === "agent" &&
+      isAgentPluginV11(bundleManifest) &&
+      packageJsonString(bundleManifest, "name")) ||
     basename(folder).trim().toLowerCase();
   const declaredDisplayName =
     options.displayName?.trim() ||

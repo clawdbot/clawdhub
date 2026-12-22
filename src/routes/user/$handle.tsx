@@ -83,6 +83,15 @@ export const Route = createFileRoute("/user/$handle")({
     if (!publisher) throw notFound();
     return loadPublisherProfileData(publisher, abortController.signal);
   },
+  headers: ({ loaderData }) =>
+    loaderData?.publisher?.handle
+      ? {
+          Link:
+            "</" +
+            encodeURIComponent(loaderData.publisher.handle) +
+            '/ai-catalog.json>; rel="ai-catalog"',
+        }
+      : undefined,
   head: ({ params, loaderData }) => {
     const publisher = loaderData?.publisher;
     const meta = buildPublisherMeta({

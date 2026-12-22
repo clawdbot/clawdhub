@@ -4,6 +4,7 @@ export { PLATFORM_SKILL_LICENSE, PLATFORM_SKILL_LICENSE_SUMMARY } from "./licens
 export * from "./openclawContract.js";
 export * from "./packages.js";
 export * from "./pluginInput.js";
+export * from "./agentPluginManifest.js";
 export { ApiRoutes, LegacyApiRoutes } from "./routes.js";
 export * from "./schemas.js";
 export * from "./textFiles.js";

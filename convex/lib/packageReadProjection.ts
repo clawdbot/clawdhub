@@ -5,6 +5,7 @@ import { resolvePackageReleaseScanStatus } from "./packageSecurity";
 import type { PublicPublisher } from "./public";
 
 export type ReleaseLike = {
+  agentPluginSchema?: string;
   _id: Id<"packageReleases">;
   packageId: Id<"packages">;
   version: string;

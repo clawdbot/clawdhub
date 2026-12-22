@@ -84,6 +84,28 @@ describe("derivePluginPrefill", () => {
     ).rejects.toThrow(/supported bundle manifest/);
   });
 
+  it("validates standalone Agent Plugins without replacing native metadata", async () => {
+    const root = jsonFile("plugin.json", {
+      $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+      name: "release-tools",
+      displayName: "Release Tools",
+      version: "1.2.0",
+    });
+    await expect(derivePluginPrefill([root])).resolves.toMatchObject({
+      family: "bundle-plugin",
+      bundleFormat: "agent",
+      name: "release-tools",
+      displayName: "Release Tools",
+      version: "1.2.0",
+    });
+    await expect(
+      derivePluginPrefill([root, jsonFile("openclaw.plugin.json", { id: "native" })]),
+    ).resolves.toMatchObject({ family: "code-plugin", name: "native" });
+    await expect(
+      derivePluginPrefill([jsonFile("plugin.json", { name: "unrelated" })]),
+    ).rejects.toThrow("Agent Plugins schema");
+  });
+
   it("does not fall back to unrelated or malformed manifest files", async () => {
     await expect(
       derivePluginPrefill([jsonFile("sub/.codex-plugin/plugin.json", { name: "wrong" })]),

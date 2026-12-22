@@ -10,6 +10,15 @@ export const Route = createFileRoute("/$slug")({
 
     return loadPublisherProfileData(target.publisher, abortController.signal);
   },
+  headers: ({ loaderData }) =>
+    loaderData?.publisher?.handle
+      ? {
+          Link:
+            "</" +
+            encodeURIComponent(loaderData.publisher.handle) +
+            '/ai-catalog.json>; rel="ai-catalog"',
+        }
+      : undefined,
   head: ({ params, loaderData }) => {
     if (!loaderData || !("publisher" in loaderData)) return {};
     const publisher = loaderData.publisher;

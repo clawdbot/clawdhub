@@ -4438,6 +4438,45 @@ describe("package commands", () => {
     }
   });
 
+  it("validates standalone Agent Plugins before uploading and uses their metadata", async () => {
+    const workdir = await makeTmpWorkdir();
+    try {
+      const folder = join(workdir, "a-different-folder");
+      await mkdir(folder);
+      const file = join(folder, "plugin.json");
+      await writeFile(file, JSON.stringify({ name: "demo-agent" }));
+      await expect(cmdPublishPackage(makeOpts(workdir), "a-different-folder", {})).rejects.toThrow(
+        "Agent Plugins schema",
+      );
+      expect(httpMocks.apiRequestForm).not.toHaveBeenCalled();
+      await writeFile(
+        file,
+        JSON.stringify({
+          $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+          name: "demo-agent",
+          displayName: "Demo Agent",
+          version: "1.2.3",
+        }),
+      );
+      httpMocks.apiRequestForm.mockResolvedValueOnce({
+        ok: true,
+        packageId: "pkg_agent",
+        releaseId: "rel_agent",
+      });
+      await cmdPublishPackage(makeOpts(workdir), "a-different-folder", {});
+      expect(getPublishPayload()).toMatchObject({
+        name: "demo-agent",
+        displayName: "Demo Agent",
+        version: "1.2.3",
+        family: "bundle-plugin",
+        bundle: { format: "agent" },
+      });
+      expect(getUploadedFileNames()).toEqual(["plugin.json"]);
+    } finally {
+      await rm(workdir, { recursive: true, force: true });
+    }
+  });
+
   it("rejects bundle-plugin publish without a supported bundle marker", async () => {
     const workdir = await makeTmpWorkdir();
     try {

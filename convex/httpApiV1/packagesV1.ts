@@ -4188,11 +4188,19 @@ export async function packagesGetRouterV1Handler(ctx: ActionCtx, request: Reques
     if (!release) return text("Version not found", 404, rate.headers);
     const securityBlock = getReleaseSecurityBlock(release);
     if (securityBlock) return text(securityBlock.message, securityBlock.status, rate.headers);
+    const agentPlugin = new URL(request.url).searchParams.get("format") === "agent-plugin";
+    if (agentPlugin && !release.agentPluginSchema)
+      return text("Agent Plugin not found", 404, rate.headers);
     const storedZip =
-      release.artifactKind === "legacy-zip" && release.clawpackStorageId
+      !agentPlugin && release.artifactKind === "legacy-zip" && release.clawpackStorageId
         ? await ctx.storage.get(release.clawpackStorageId)
         : null;
-    if (release.artifactKind === "legacy-zip" && release.clawpackStorageId && !storedZip) {
+    if (
+      !agentPlugin &&
+      release.artifactKind === "legacy-zip" &&
+      release.clawpackStorageId &&
+      !storedZip
+    ) {
       return text("Missing stored package artifact", 500, rate.headers);
     }
     let zip: Uint8Array;
@@ -4209,7 +4217,7 @@ export async function packagesGetRouterV1Handler(ctx: ActionCtx, request: Reques
           bytes: new Uint8Array(await blob.arrayBuffer()),
         });
       }
-      zip = buildDeterministicPackageZip(entries);
+      zip = buildDeterministicPackageZip(entries, agentPlugin ? "agent-plugin" : "package");
     }
     const [zipSha256, zipSha256Base64] = await Promise.all([sha256Hex(zip), sha256Base64(zip)]);
     try {
@@ -4234,14 +4242,14 @@ export async function packagesGetRouterV1Handler(ctx: ActionCtx, request: Reques
       headers: mergeHeaders(
         rate.headers,
         {
-          "Content-Type": "application/zip",
+          "Content-Type": agentPlugin ? "application/agent-plugins+zip" : "application/zip",
           "Content-Length": String(zip.byteLength),
           "Content-Disposition": contentDispositionAttachment(
             `${publicPackage!.name.replaceAll("/", "-")}-${release.version}.zip`,
           ),
           ETag: `"sha256:${zipSha256}"`,
           Digest: `sha-256=${zipSha256Base64}`,
-          "X-ClawHub-Artifact-Type": "legacy-plugin-zip",
+          "X-ClawHub-Artifact-Type": agentPlugin ? "agent-plugin-zip" : "legacy-plugin-zip",
           "X-ClawHub-Artifact-Sha256": zipSha256,
         },
         corsHeaders(),

@@ -18,6 +18,7 @@ import { ACTIVITY_TREND_DAYS } from "./lib/downloadTrend";
 import { EMBEDDING_DIMENSIONS, generateEmbedding } from "./lib/embeddings";
 import { deleteGitHubSkillScansForSkill } from "./lib/githubSkillScans";
 import { githubBackedSkillModeration as buildGitHubBackedSkillModeration } from "./lib/githubSkillSync";
+import { sha256Hex } from "./lib/hash";
 import { toDayKey } from "./lib/leaderboards";
 import { normalizePackageName } from "./lib/packageRegistry";
 import { deletePackageSearchDigests, upsertPackageSearchDigest } from "./lib/packageSearchDigest";
@@ -883,6 +884,111 @@ export const seedDashboardTemplateFixtureMutation = internalMutation({
       now,
     });
     return packageId;
+  },
+});
+
+// A pre-classification release for testing discovery and the compatibility backfill.
+export const seedAiCatalogFixture = internalAction({
+  args: {},
+  handler: async (ctx): Promise<void> => {
+    if (!isLocalDevAuthEnabled()) throw new Error("AI Catalog fixture requires local dev auth");
+    const body = JSON.stringify({
+      $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+      name: "catalog-demo",
+      version: "1.0.0",
+    });
+    const bytes = new TextEncoder().encode(body);
+    const storageId = await ctx.storage.store(new Blob([bytes], { type: "application/json" }));
+    await ctx.runMutation(internal.devSeed.seedAiCatalogFixtureMutation, {
+      file: { storageId, size: bytes.length, sha256: await sha256Hex(bytes) },
+    });
+  },
+});
+
+export const seedAiCatalogFixtureMutation = internalMutation({
+  args: {
+    file: v.object({ storageId: v.id("_storage"), size: v.number(), sha256: v.string() }),
+  },
+  handler: async (ctx, { file }) => {
+    if (!isLocalDevAuthEnabled()) throw new Error("AI Catalog fixture requires local dev auth");
+    const { userId } = await ensureLocalSeedUser(ctx);
+    const handle = "catalog-demo";
+    const existing = await ctx.db
+      .query("publishers")
+      .withIndex("by_handle", (q) => q.eq("handle", handle))
+      .unique();
+    if (existing) {
+      await ctx.storage.delete(file.storageId);
+      return;
+    }
+    const now = Date.now();
+    const publisherId = await ctx.db.insert("publishers", {
+      handle,
+      kind: "org",
+      displayName: "Catalog Demo",
+      createdAt: now,
+      updatedAt: now,
+    });
+    const formats: Array<"codex" | "claude" | "cursor"> = [
+      "codex",
+      "claude",
+      "cursor",
+      ...Array.from({ length: 12 }, () => "cursor" as const),
+    ];
+    const owners = [{ handle, publisherId, formats }];
+    for (let ordinal = 0; ordinal < 101; ordinal++) {
+      const shardHandle = "catalog-publisher-" + String(ordinal).padStart(3, "0");
+      const id = await ctx.db.insert("publishers", {
+        kind: "org",
+        handle: shardHandle,
+        displayName: shardHandle,
+        createdAt: now,
+        updatedAt: now,
+      });
+      owners.push({ handle: shardHandle, publisherId: id, formats: ["cursor"] });
+    }
+    for (const owner of owners) {
+      for (const [ordinal, format] of owner.formats.entries()) {
+        const packageId = await ctx.db.insert("packages", {
+          name: owner.handle + "-" + format + "-" + ordinal,
+          normalizedName: owner.handle + "-" + format + "-" + ordinal,
+          displayName: "Catalog Demo",
+          ownerPublisherId: owner.publisherId,
+          ownerUserId: userId,
+          family: "bundle-plugin",
+          channel: "community",
+          isOfficial: false,
+          tags: {},
+          scanStatus: "clean",
+          stats: { versions: 1, downloads: 0, installs: 0, stars: 0 },
+          createdAt: now,
+          updatedAt: now,
+        });
+        const latestReleaseId = await ctx.db.insert("packageReleases", {
+          packageId,
+          version: "1.0.0",
+          changelog: "Catalog fixture",
+          distTags: ["latest"],
+          files: (format === "codex"
+            ? ["plugin.json", ".codex-plugin/plugin.json"]
+            : ["." + format + "-plugin/plugin.json"]
+          ).map((path) => ({
+            path,
+            ...file,
+            contentType: "application/json",
+          })),
+          bundleManifestFormat: format as "codex" | "claude" | "cursor",
+          integritySha256: file.sha256,
+          createdBy: userId,
+          createdAt: now,
+        });
+        await ctx.db.patch(packageId, {
+          latestReleaseId,
+          tags: { latest: latestReleaseId },
+          latestVersionSummary: { version: "1.0.0", createdAt: now, changelog: "Catalog fixture" },
+        });
+      }
+    }
   },
 });
 

@@ -264,6 +264,7 @@ jobs:
               e2e/local-auth/management-report-reason.pw.test.ts
               e2e/local-auth/publisher-queue-tabs.pw.test.ts
               e2e/local-auth/plugin-catalog-api.pw.test.ts
+              e2e/local-auth/ai-catalog.pw.test.ts
               e2e/local-auth/publisher-create-owner.pw.test.ts
               e2e/local-auth/publisher-github-profile.pw.test.ts
               e2e/local-auth/skill-hero-metadata.pw.test.ts

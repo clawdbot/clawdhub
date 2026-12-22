@@ -26,6 +26,8 @@ import { Route as StarsRouteImport } from './routes/stars'
 import { Route as TemplatesRouteRouteImport } from './routes/templates/route'
 import { Route as UploadRouteImport } from './routes/upload'
 import { Route as OwnerSlugRouteImport } from './routes/$owner/$slug'
+import { Route as OwnerAiCatalogDotjsonRouteImport } from './routes/$owner/ai-catalog[.]json'
+import { Route as DotwellKnownAiCatalogDotjsonRouteImport } from './routes/[.]well-known/ai-catalog[.]json'
 import { Route as AuthDocsRouteImport } from './routes/auth/docs'
 import { Route as CliAuthRouteImport } from './routes/cli/auth'
 import { Route as CliDeviceRouteImport } from './routes/cli/device'
@@ -158,6 +160,17 @@ const OwnerSlugRoute = OwnerSlugRouteImport.update({
   path: '/$owner/$slug',
   getParentRoute: () => rootRouteImport,
 } as any)
+const OwnerAiCatalogDotjsonRoute = OwnerAiCatalogDotjsonRouteImport.update({
+  id: '/$owner/ai-catalog.json',
+  path: '/$owner/ai-catalog.json',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DotwellKnownAiCatalogDotjsonRoute =
+  DotwellKnownAiCatalogDotjsonRouteImport.update({
+    id: '/.well-known/ai-catalog.json',
+    path: '/.well-known/ai-catalog.json',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const AuthDocsRoute = AuthDocsRouteImport.update({
   id: '/auth/docs',
   path: '/auth/docs',
@@ -422,6 +435,8 @@ export interface FileRoutesByFullPath {
   '/stars': typeof StarsRoute
   '/upload': typeof UploadRoute
   '/$owner/$slug': typeof OwnerSlugRouteWithChildren
+  '/$owner/ai-catalog.json': typeof OwnerAiCatalogDotjsonRoute
+  '/.well-known/ai-catalog.json': typeof DotwellKnownAiCatalogDotjsonRoute
   '/auth/docs': typeof AuthDocsRoute
   '/cli/auth': typeof CliAuthRoute
   '/cli/device': typeof CliDeviceRoute
@@ -486,6 +501,8 @@ export interface FileRoutesByTo {
   '/stars': typeof StarsRoute
   '/upload': typeof UploadRoute
   '/$owner/$slug': typeof OwnerSlugRouteWithChildren
+  '/$owner/ai-catalog.json': typeof OwnerAiCatalogDotjsonRoute
+  '/.well-known/ai-catalog.json': typeof DotwellKnownAiCatalogDotjsonRoute
   '/auth/docs': typeof AuthDocsRoute
   '/cli/auth': typeof CliAuthRoute
   '/cli/device': typeof CliDeviceRoute
@@ -552,6 +569,8 @@ export interface FileRoutesById {
   '/stars': typeof StarsRoute
   '/upload': typeof UploadRoute
   '/$owner/$slug': typeof OwnerSlugRouteWithChildren
+  '/$owner/ai-catalog.json': typeof OwnerAiCatalogDotjsonRoute
+  '/.well-known/ai-catalog.json': typeof DotwellKnownAiCatalogDotjsonRoute
   '/auth/docs': typeof AuthDocsRoute
   '/cli/auth': typeof CliAuthRoute
   '/cli/device': typeof CliDeviceRoute
@@ -619,6 +638,8 @@ export interface FileRouteTypes {
     | '/stars'
     | '/upload'
     | '/$owner/$slug'
+    | '/$owner/ai-catalog.json'
+    | '/.well-known/ai-catalog.json'
     | '/auth/docs'
     | '/cli/auth'
     | '/cli/device'
@@ -683,6 +704,8 @@ export interface FileRouteTypes {
     | '/stars'
     | '/upload'
     | '/$owner/$slug'
+    | '/$owner/ai-catalog.json'
+    | '/.well-known/ai-catalog.json'
     | '/auth/docs'
     | '/cli/auth'
     | '/cli/device'
@@ -748,6 +771,8 @@ export interface FileRouteTypes {
     | '/stars'
     | '/upload'
     | '/$owner/$slug'
+    | '/$owner/ai-catalog.json'
+    | '/.well-known/ai-catalog.json'
     | '/auth/docs'
     | '/cli/auth'
     | '/cli/device'
@@ -814,6 +839,8 @@ export interface RootRouteChildren {
   StarsRoute: typeof StarsRoute
   UploadRoute: typeof UploadRoute
   OwnerSlugRoute: typeof OwnerSlugRouteWithChildren
+  OwnerAiCatalogDotjsonRoute: typeof OwnerAiCatalogDotjsonRoute
+  DotwellKnownAiCatalogDotjsonRoute: typeof DotwellKnownAiCatalogDotjsonRoute
   AuthDocsRoute: typeof AuthDocsRoute
   CliAuthRoute: typeof CliAuthRoute
   CliDeviceRoute: typeof CliDeviceRoute
@@ -963,6 +990,20 @@ declare module '@tanstack/react-router' {
       path: '/$owner/$slug'
       fullPath: '/$owner/$slug'
       preLoaderRoute: typeof OwnerSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/$owner/ai-catalog.json': {
+      id: '/$owner/ai-catalog.json'
+      path: '/$owner/ai-catalog.json'
+      fullPath: '/$owner/ai-catalog.json'
+      preLoaderRoute: typeof OwnerAiCatalogDotjsonRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/.well-known/ai-catalog.json': {
+      id: '/.well-known/ai-catalog.json'
+      path: '/.well-known/ai-catalog.json'
+      fullPath: '/.well-known/ai-catalog.json'
+      preLoaderRoute: typeof DotwellKnownAiCatalogDotjsonRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/auth/docs': {
@@ -1422,6 +1463,8 @@ const rootRouteChildren: RootRouteChildren = {
   StarsRoute: StarsRoute,
   UploadRoute: UploadRoute,
   OwnerSlugRoute: OwnerSlugRouteWithChildren,
+  OwnerAiCatalogDotjsonRoute: OwnerAiCatalogDotjsonRoute,
+  DotwellKnownAiCatalogDotjsonRoute: DotwellKnownAiCatalogDotjsonRoute,
   AuthDocsRoute: AuthDocsRoute,
   CliAuthRoute: CliAuthRoute,
   CliDeviceRoute: CliDeviceRoute,

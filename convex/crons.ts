@@ -6,6 +6,13 @@ const crons = cronJobs();
 
 if (process.env.CLAWHUB_DISABLE_CRONS !== "1" && process.env.CLAWHUB_PREVIEW !== "1") {
   crons.interval(
+    "ai-catalog-snapshot-retention",
+    { hours: 1 },
+    internal.aiCatalogSnapshots.pruneExpiredInternal,
+    {},
+  );
+
+  crons.interval(
     "search-report-retention-prune",
     { hours: 1 },
     internal.searchReports.pruneExpiredInternal,

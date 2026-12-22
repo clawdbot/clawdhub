@@ -72,6 +72,10 @@
       "types": "./dist/packageLimits.d.ts",
       "default": "./dist/packageLimits.js"
     },
+    "./agentPluginManifest": {
+      "types": "./dist/agentPluginManifest.d.ts",
+      "default": "./dist/agentPluginManifest.js"
+    },
     "./pluginInput": {
       "types": "./dist/pluginInput.d.ts",
       "default": "./dist/pluginInput.js"
