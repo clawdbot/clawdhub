@@ -12,7 +12,6 @@ import {
   pruneProcessedPackageStatEventBatchInternal,
   processPackageStatEventsInternal,
   recordPackageDownloadInternal,
-  recordPackageInstallInternal,
 } from "./packages";
 
 vi.mock("@convex-dev/auth/server", () => ({
@@ -25,17 +24,6 @@ const { getAuthUserId } = await import("@convex-dev/auth/server");
 const recordDownloadHandler = getTestHandler<{ packageId: string }, void>(
   recordPackageDownloadInternal,
 );
-
-const recordInstallHandler = getTestHandler<
-  {
-    packageId: string;
-    identityKind?: "user" | "ip";
-    identityHash?: string;
-    dayStart?: number;
-    occurredAt?: number;
-  },
-  void
->(recordPackageInstallInternal);
 
 const processStatsHandler = getTestHandler<
   { batchSize?: number },
@@ -141,98 +129,6 @@ describe("package stat events", () => {
         processedAt: undefined,
       }),
     );
-  });
-
-  it("records installs as append-only events", async () => {
-    const insert = vi.fn();
-
-    await recordInstallHandler(
-      {
-        db: {
-          ...createMockDb(),
-          insert,
-          system: {
-            get: vi.fn(),
-            query: vi.fn(),
-          },
-        },
-      },
-      {
-        packageId: "packages:one",
-      },
-    );
-
-    expect(insert).toHaveBeenCalledWith(
-      "packageStatEvents",
-      expect.objectContaining({
-        packageId: "packages:one",
-        kind: "install",
-        processedAt: undefined,
-      }),
-    );
-  });
-
-  it("dedupes identity-backed installs before appending stat events", async () => {
-    const insert = vi.fn();
-    const unique = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({
-      _id: "packageInstallMetricDedupes:existing",
-    });
-    const queryBuilder = {
-      eq: vi.fn(() => queryBuilder),
-    };
-    const withIndex = vi.fn((_indexName: string, buildQuery: (q: unknown) => unknown) => {
-      buildQuery(queryBuilder);
-      return { unique };
-    });
-    const ctx = {
-      db: {
-        ...createMockDb(),
-        query: vi.fn(() => ({ withIndex })),
-        insert,
-        system: {
-          get: vi.fn(),
-          query: vi.fn(),
-        },
-      },
-    };
-    const args = {
-      packageId: "packages:one",
-      identityKind: "ip" as const,
-      identityHash: "hash-ip",
-      dayStart: 86_400_000,
-      occurredAt: 86_500_000,
-    };
-
-    await recordInstallHandler(ctx, args);
-    await recordInstallHandler(ctx, args);
-
-    expect(withIndex).toHaveBeenCalledWith("by_target_metric_identity_day", expect.any(Function));
-    expect(queryBuilder.eq).toHaveBeenCalledWith("targetKind", "package");
-    expect(queryBuilder.eq).toHaveBeenCalledWith("targetId", "packages:one");
-    expect(queryBuilder.eq).toHaveBeenCalledWith("metricKind", "install");
-    expect(queryBuilder.eq).toHaveBeenCalledWith("identityKind", "ip");
-    expect(queryBuilder.eq).toHaveBeenCalledWith("identityHash", "hash-ip");
-    expect(queryBuilder.eq).toHaveBeenCalledWith("dayStart", 86_400_000);
-    expect(insert).toHaveBeenCalledWith(
-      "packageInstallMetricDedupes",
-      expect.objectContaining({
-        targetKind: "package",
-        targetId: "packages:one",
-        metricKind: "install",
-        identityKind: "ip",
-        identityHash: "hash-ip",
-        dayStart: 86_400_000,
-      }),
-    );
-    expect(insert).toHaveBeenCalledWith(
-      "packageStatEvents",
-      expect.objectContaining({
-        packageId: "packages:one",
-        kind: "install",
-        occurredAt: 86_500_000,
-      }),
-    );
-    expect(insert).toHaveBeenCalledTimes(2);
   });
 
   it("aggregates queued downloads and installs before patching package stats", async () => {

@@ -196,6 +196,25 @@ describe("install source counts through real package downloads", () => {
     expect((await report(t)).sources.map((source) => source.downloads)).toEqual([0, 0, 0, 0]);
   });
 
+  it("counts retried npm mirror fetches as one download and no install", async () => {
+    vi.useFakeTimers({ now: day + HOUR_MS, toFake: ["Date"] });
+    const t = runtime();
+    const ids = await seedPlugins(t);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await t.fetch("/api/npm/@fixture/calendar/-/fixture-calendar-1.0.0.tgz");
+      expect(response.status).toBe(200);
+      expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+    }
+    const events = await t.run((ctx) =>
+      ctx.db
+        .query("packageStatEvents")
+        .withIndex("by_package", (q) => q.eq("packageId", ids.calendar))
+        .collect(),
+    );
+    expect(events.map((event) => event.kind)).toEqual(["download"]);
+    expect(await t.run((ctx) => ctx.db.query("packageInstallMetricDedupes").first())).toBeNull();
+  });
+
   it("keeps sources, identities and UTC days apart", async () => {
     vi.useFakeTimers({ now: day + 9 * 60 * 60 * 1000, toFake: ["Date"] });
     const t = runtime();

@@ -47,11 +47,16 @@ no response. A missing or unrecognized value is ignored, the same as an unrecogn
 `searchSource`, so OpenClaw and ClawHub can ship in either order. Count only code and bundle
 plugins downloaded through the package download routes, never Templates or npm mirror requests.
 
-Source counts are a separate measurement, not a breakdown of the existing counters. The label
-never reaches `recordDownloadMetricInternal` or `recordPackageInstallInternal`: a labelled and an
-unlabelled download write identical `downloadMetricDedupes`, `packageInstallMetricDedupes` and
-`packageStatEvents` rows. The source mutation runs after them in its own transaction, so a failure
-or write conflict there cannot roll back a download count.
+An npm mirror tarball fetch is a download, not a completed install. It uses the same
+per-package download bucket as other package routes, never writes an install or a
+source count, and does not change the handling of successful install reports. Older
+install totals can include mirror fetches. Do not subtract estimates from historical
+counts; legacy mirror dedupe rows expire under the existing retention policy.
+
+Source counts are a separate measurement, not a breakdown of the existing counters.
+The label never reaches `recordDownloadMetricInternal`: labelled and unlabelled requests
+write identical download dedupe and stat rows. The source mutation runs afterwards
+in its own transaction, so a failure or write conflict cannot roll back a download.
 
 `packageInstallSourceMetricDedupes` holds one row per source, package, identity kind, identity
 hash, and UTC day. It reuses the download identity hash and is pruned by the same job on the same

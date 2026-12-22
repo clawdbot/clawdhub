@@ -212,7 +212,6 @@ const internalRefs = internal as unknown as {
     getPublicReleaseSelectionsInternal: unknown;
     insertAuditLogInternal: unknown;
     recordPackageDownloadInternal: unknown;
-    recordPackageInstallInternal: unknown;
     softDeletePackageInternal: unknown;
     restorePackageInternal: unknown;
     repairPackageIdentityInternal: unknown;
@@ -4352,7 +4351,7 @@ export async function npmMirrorGetHandler(ctx: ActionCtx, request: Request) {
       detail.package,
       release,
       viewerUserId ?? null,
-      "install",
+      "npm-mirror",
     );
   }
   if (path.rest.length > 0) return text("Not found", 404, rate.headers);

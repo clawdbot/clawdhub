@@ -204,7 +204,6 @@ import {
   resolvePublicPackageScanStatus,
   getPackageDownloadSecurityBlock,
 } from "./lib/packageSecurity";
-import { insertPackageInstallStatEvent } from "./lib/packageStatEvents";
 import {
   toPublicPackage,
   toPublicPackageRelease,
@@ -4970,51 +4969,6 @@ export const recordPackageDownloadInternal = internalMutation({
       kind: "download",
       occurredAt: Date.now(),
       processedAt: undefined,
-    });
-  },
-});
-
-export const recordPackageInstallInternal = internalMutation({
-  args: {
-    packageId: v.id("packages"),
-    identityKind: v.optional(v.union(v.literal("user"), v.literal("ip"))),
-    identityHash: v.optional(v.string()),
-    dayStart: v.optional(v.number()),
-    occurredAt: v.optional(v.number()),
-  },
-  handler: async (ctx, args) => {
-    const identityKind = args.identityKind;
-    const identityHash = args.identityHash;
-    const dayStart = args.dayStart;
-    if (identityKind && identityHash && typeof dayStart === "number") {
-      const existing = await ctx.db
-        .query("packageInstallMetricDedupes")
-        .withIndex("by_target_metric_identity_day", (q) =>
-          q
-            .eq("targetKind", "package")
-            .eq("targetId", args.packageId)
-            .eq("metricKind", "install")
-            .eq("identityKind", identityKind)
-            .eq("identityHash", identityHash)
-            .eq("dayStart", dayStart),
-        )
-        .unique();
-      if (existing) return;
-
-      await ctx.db.insert("packageInstallMetricDedupes", {
-        targetKind: "package",
-        targetId: args.packageId,
-        metricKind: "install",
-        identityKind,
-        identityHash,
-        dayStart,
-        createdAt: Date.now(),
-      });
-    }
-
-    await insertPackageInstallStatEvent(ctx, {
-      packageId: args.packageId,
-      occurredAt: args.occurredAt,
     });
   },
 });
