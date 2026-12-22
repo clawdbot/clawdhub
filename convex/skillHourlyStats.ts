@@ -6,6 +6,7 @@ import {
   ensureHourlyStatsState,
   getCompletedRolling24HourWindow,
   HOURLY_STATS_STATE_KEY,
+  SKILL_STAT_EVENT_CURSOR_KEY,
 } from "./lib/skillHourlyStats";
 
 const HOURLY_AGGREGATION_MAX_AGE_MS = 2 * 60 * 60 * 1_000;
@@ -65,6 +66,13 @@ export const markBackfillCompletedInternal = internalMutation({
 export const markAggregationCompletedInternal = internalMutation({
   args: { cursorCreationTime: v.optional(v.number()) },
   handler: async (ctx, args) => {
+    // A newer page may have committed since the action observed exhaustion.
+    const cursor = await ctx.db
+      .query("skillStatUpdateCursors")
+      .withIndex("by_key", (q) => q.eq("key", SKILL_STAT_EVENT_CURSOR_KEY))
+      .unique();
+    if (cursor?.paginationCursor || cursor?.cursorCreationTime !== args.cursorCreationTime)
+      return null;
     const state = await ensureHourlyStatsState(ctx);
     const now = Date.now();
     await ctx.db.patch(state._id, {

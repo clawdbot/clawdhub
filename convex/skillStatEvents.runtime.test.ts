@@ -22,6 +22,76 @@ async function seedSkill(t: ReturnType<typeof convexTest>) {
   });
 }
 
+it("counts overlapping workers only once in daily and hourly stats", async () => {
+  const t = convexTest(schema, modules);
+  const skillId = await seedSkill(t);
+  await t.run(async (ctx) => {
+    await ctx.db.insert("skillStatEvents", { skillId, kind: "download", occurredAt: Date.now() });
+  });
+
+  await Promise.all([
+    t.action(internal.skillStatEvents.processSkillStatEventsAction, {}),
+    t.action(internal.skillStatEvents.processSkillStatEventsAction, {}),
+  ]);
+  const result = await t.run(async (ctx) => ({
+    daily: (await ctx.db.query("skillDailyStats").unique())?.downloads,
+    hourly: (await ctx.db.query("skillHourlyStats").unique())?.downloads,
+    lifetime: (await ctx.db.get(skillId))?.stats.downloads,
+  }));
+  expect(result).toEqual({ daily: 1, hourly: 1, lifetime: 0 });
+});
+
+it("rejects replayed pages and stale empty completions at a shared creation time", async () => {
+  const t = convexTest(schema, modules);
+  const skillId = await seedSkill(t);
+  const occurredAt = Date.now();
+  const readCursor = () => t.query(internal.skillStatEvents.getStatEventAggregationCursor, {});
+  const start = await readCursor();
+  const skillDeltas = [
+    {
+      skillId,
+      downloads: 1,
+      stars: 0,
+      installsAllTime: 0,
+      installsCurrent: 0,
+      downloadEvents: [occurredAt],
+      installNewEvents: [],
+    },
+  ];
+  const page = internal.skillStatEvents.applyAggregatedStatsAndUpdateCursor;
+  const first = {
+    expectedCursor: start,
+    skillDeltas,
+    paginationCursor: "after-a",
+    pendingCreationTime: 20,
+  };
+  await t.mutation(page, first);
+  expect(await t.mutation(page, first)).toBeNull();
+  const afterA = await readCursor();
+  await t.mutation(page, { ...first, expectedCursor: afterA, paginationCursor: "after-b" });
+  const afterB = await readCursor();
+  // Same numeric watermark and pending creation time; only the page token advanced.
+  const empty = { skillDeltas: [], newCursor: 20, clearPaginationCursor: true };
+  expect(await t.mutation(page, { ...empty, expectedCursor: afterA })).toBeNull();
+  expect(await readCursor()).toEqual(afterB);
+  const complete = internal.skillHourlyStats.markAggregationCompletedInternal;
+  expect(await t.mutation(complete, {})).toBeNull();
+  await t.mutation(page, { ...empty, expectedCursor: afterB });
+  await t.mutation(complete, { cursorCreationTime: 20 });
+  expect(await t.mutation(complete, { cursorCreationTime: 10 })).toBeNull();
+  expect(
+    (await t.query(internal.skillHourlyStats.getStateInternal, {}))?.lastProcessedEventCreationTime,
+  ).toBe(20);
+  expect(await t.mutation(page, first)).toBeNull();
+  expect(await readCursor()).toEqual({ ...start, cursorCreationTime: 20 });
+  await expect(
+    t.run(async (ctx) => [
+      (await ctx.db.query("skillDailyStats").unique())?.downloads,
+      (await ctx.db.query("skillHourlyStats").unique())?.downloads,
+    ]),
+  ).resolves.toEqual([2, 2]);
+});
+
 it("drops the partial page cursor once that creation-time range is finished", async () => {
   const t = convexTest(schema, modules);
   const skillId = await seedSkill(t);
@@ -36,6 +106,7 @@ it("drops the partial page cursor once that creation-time range is finished", as
   });
 
   await t.mutation(internal.skillStatEvents.applyAggregatedStatsAndUpdateCursor, {
+    expectedCursor: await t.query(internal.skillStatEvents.getStatEventAggregationCursor, {}),
     skillDeltas: [
       {
         skillId,

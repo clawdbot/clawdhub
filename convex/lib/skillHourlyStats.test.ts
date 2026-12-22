@@ -327,6 +327,7 @@ describe("rolling 24-hour skill metrics", () => {
     });
 
     await t.mutation(internal.skillStatEvents.applyAggregatedStatsAndUpdateCursor, {
+      expectedCursor: await t.query(internal.skillStatEvents.getStatEventAggregationCursor, {}),
       skillDeltas: [
         {
           skillId,

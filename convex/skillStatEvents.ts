@@ -27,6 +27,7 @@ import { assertRankingMetricWritesAllowed } from "./lib/rankingMetricsImportLock
 import {
   bumpLiveHourlySkillStats,
   ensureHourlyStatsState,
+  SKILL_STAT_EVENT_CURSOR_KEY as CURSOR_KEY,
   toHourKey,
 } from "./lib/skillHourlyStats";
 import { applySkillStatDeltas } from "./lib/skillStats";
@@ -1090,7 +1091,6 @@ export const kickProcessedSkillStatEventPruneInternal = internalMutation({
 // Action-based processing (cursor-based, runs outside transaction window)
 // ============================================================================
 
-const CURSOR_KEY = "skill_stat_events";
 const EVENT_BATCH_SIZE = 500;
 const MAX_SKILLS_PER_RUN = 50;
 
@@ -1219,6 +1219,12 @@ async function bumpDailySkillStats(
  */
 export const applyAggregatedStatsAndUpdateCursor = internalMutation({
   args: {
+    expectedCursor: v.object({
+      cursorCreationTime: v.union(v.number(), v.null()),
+      paginationCursor: v.union(v.string(), v.null()),
+      paginationLowerBound: v.union(v.number(), v.null()),
+      pendingCreationTime: v.union(v.number(), v.null()),
+    }),
     skillDeltas: v.array(skillDeltaValidator),
     newCursor: v.optional(v.number()),
     paginationCursor: v.optional(v.string()),
@@ -1227,6 +1233,21 @@ export const applyAggregatedStatsAndUpdateCursor = internalMutation({
     clearPaginationCursor: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
+    // Two actions may read the same page. Only the worker whose starting
+    // checkpoint still matches may add its deltas or advance the watermark.
+    const existingCursor = await ctx.db
+      .query("skillStatUpdateCursors")
+      .withIndex("by_key", (q) => q.eq("key", CURSOR_KEY))
+      .unique();
+    const expected = args.expectedCursor;
+    if (
+      (existingCursor?.cursorCreationTime ?? null) !== expected.cursorCreationTime ||
+      (existingCursor?.paginationCursor ?? null) !== expected.paginationCursor ||
+      (existingCursor?.paginationLowerBound ?? null) !== expected.paginationLowerBound ||
+      (existingCursor?.pendingCreationTime ?? null) !== expected.pendingCreationTime
+    )
+      return null;
+
     const now = Date.now();
     const dailyStats = new Map<
       string,
@@ -1296,12 +1317,7 @@ export const applyAggregatedStatsAndUpdateCursor = internalMutation({
       await bumpLiveHourlySkillStats(ctx, stat, { state: hourlyState! });
     }
 
-    // Update cursor position (upsert)
-    const existingCursor = await ctx.db
-      .query("skillStatUpdateCursors")
-      .withIndex("by_key", (q) => q.eq("key", CURSOR_KEY))
-      .unique();
-
+    // Advance the checkpoint in the same transaction as the bucket writes.
     const cursorCreationTime = args.newCursor ?? existingCursor?.cursorCreationTime;
     if (existingCursor && args.clearPaginationCursor) {
       await ctx.db.replace(existingCursor._id, {
@@ -1435,11 +1451,16 @@ export const processSkillStatEventsAction = internalAction({
       const finishedCreationTime = cursorState.pendingCreationTime ?? persistedWatermark;
       if (cursorState.paginationCursor && finishedCreationTime !== undefined) {
         console.log("[STAT-AGG] Empty terminal page, finishing checkpoint");
-        await ctx.runMutation(internal.skillStatEvents.applyAggregatedStatsAndUpdateCursor, {
-          skillDeltas: [],
-          newCursor: finishedCreationTime,
-          clearPaginationCursor: true,
-        });
+        const committed = await ctx.runMutation(
+          internal.skillStatEvents.applyAggregatedStatsAndUpdateCursor,
+          {
+            expectedCursor: cursorState,
+            skillDeltas: [],
+            newCursor: finishedCreationTime,
+            clearPaginationCursor: true,
+          },
+        );
+        if (committed === null) return { skillsUpdated: 0, exhausted: false, stale: true };
         await ctx.runMutation(internal.skillHourlyStats.markAggregationCompletedInternal, {
           cursorCreationTime: finishedCreationTime,
         });
@@ -1464,17 +1485,23 @@ export const processSkillStatEventsAction = internalAction({
 
     // A finished page may end inside one shared creation time. Keep the
     // numeric watermark behind that group and resume with the pagination cursor.
-    await ctx.runMutation(internal.skillStatEvents.applyAggregatedStatsAndUpdateCursor, {
-      skillDeltas,
-      ...(exhausted
-        ? { newCursor: maxCreationTime, clearPaginationCursor: true as const }
-        : {
-            ...(persistedWatermark !== undefined ? { newCursor: persistedWatermark } : {}),
-            ...(resumeCursor ? { paginationCursor: resumeCursor } : {}),
-            ...(rangeLowerBound !== undefined ? { paginationLowerBound: rangeLowerBound } : {}),
-            pendingCreationTime: Math.max(maxCreationTime, cursorState.pendingCreationTime ?? 0),
-          }),
-    });
+    const committed = await ctx.runMutation(
+      internal.skillStatEvents.applyAggregatedStatsAndUpdateCursor,
+      {
+        expectedCursor: cursorState,
+        skillDeltas,
+        ...(exhausted
+          ? { newCursor: maxCreationTime, clearPaginationCursor: true as const }
+          : {
+              ...(persistedWatermark !== undefined ? { newCursor: persistedWatermark } : {}),
+              ...(resumeCursor ? { paginationCursor: resumeCursor } : {}),
+              ...(rangeLowerBound !== undefined ? { paginationLowerBound: rangeLowerBound } : {}),
+              pendingCreationTime: Math.max(maxCreationTime, cursorState.pendingCreationTime ?? 0),
+            }),
+      },
+    );
+
+    if (committed === null) return { skillsUpdated: 0, exhausted: false, stale: true };
 
     // Self-schedule if we stopped because of skill limit, not exhaustion
     if (!exhausted) {

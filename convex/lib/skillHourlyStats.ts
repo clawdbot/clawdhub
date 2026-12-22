@@ -5,7 +5,7 @@ export const HOUR_MS = 60 * 60 * 1_000;
 export const ROLLING_TRENDING_HOURS = 24;
 export const HOURLY_STATS_RETENTION_MS = 72 * HOUR_MS;
 export const HOURLY_STATS_STATE_KEY = "canonical_trending";
-const SKILL_STAT_EVENT_CURSOR_KEY = "skill_stat_events";
+export const SKILL_STAT_EVENT_CURSOR_KEY = "skill_stat_events";
 
 export function toHourKey(timestamp: number) {
   return Math.floor(timestamp / HOUR_MS);
