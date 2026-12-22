@@ -47,7 +47,7 @@ export async function streamClawPackRelease(
   pkg: PublicPackageDocLike,
   release: ReleaseLike,
   viewerUserId: Id<"users"> | null,
-  statKind: "download" | "install" = "download",
+  route: "download" | "npm-mirror" = "download",
 ) {
   const securityBlock = getPackageDownloadSecurityBlock(release);
   if (securityBlock) return text(securityBlock.message, securityBlock.status, rateHeaders);
@@ -66,27 +66,14 @@ export async function streamClawPackRelease(
           now,
         })
       : null;
-    if (statKind === "install") {
-      await ctx.runMutation(internal.packages.recordPackageInstallInternal, {
-        packageId: pkg._id,
-        ...(metricArgs
-          ? {
-              identityKind: metricArgs.identityKind,
-              identityHash: metricArgs.identityHash,
-              dayStart: metricArgs.dayStart,
-              occurredAt: metricArgs.occurredAt,
-            }
-          : {}),
-      });
-    }
-
+    // Serving a tarball proves distribution, not a completed installation.
     if (metricArgs && !areDownloadMetricsPaused()) {
       await ctx.runMutation(internal.downloadMetrics.recordDownloadMetricInternal, metricArgs);
     }
   } catch {
     // Best-effort metric path; never fail package downloads.
   }
-  if (statKind === "download") await recordInstallSourceMetric(ctx, request, pkg, viewerUserId);
+  if (route === "download") await recordInstallSourceMetric(ctx, request, pkg, viewerUserId);
   const headers: Record<string, string> = {
     "Content-Type": "application/octet-stream",
     "Content-Disposition": contentDispositionAttachment(

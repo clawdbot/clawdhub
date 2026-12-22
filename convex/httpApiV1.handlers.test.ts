@@ -15548,7 +15548,7 @@ describe("httpApiV1 handlers", () => {
     });
   });
 
-  it("npm mirror tarball downloads record package installs and download metrics", async () => {
+  it("npm mirror tarball downloads record downloads only", async () => {
     vi.stubEnv("TRUST_FORWARDED_IPS", "true");
     const tarballBytes = new TextEncoder().encode("tarball");
     const artifactSha256 = await sha256Hex(tarballBytes);
@@ -15600,15 +15600,9 @@ describe("httpApiV1 handlers", () => {
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(tarballBytes);
     expect(response.headers.get("X-ClawHub-Artifact-Sha256")).toBe(artifactSha256);
     expect(response.headers.get("ETag")).toBe(`"sha256:${artifactSha256}"`);
-    expect(runMutation).toHaveBeenCalledWith(
-      internal.packages.recordPackageInstallInternal,
-      expect.objectContaining({
-        packageId: "packages:demo-plugin",
-        identityKind: "ip",
-        identityHash: expect.stringMatching(/^[a-f0-9]{64}$/),
-        dayStart: expect.any(Number),
-        occurredAt: expect.any(Number),
-      }),
+    expect(runMutation).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ packageId: "packages:demo-plugin" }),
     );
     expect(runMutation).toHaveBeenCalledWith(
       internal.downloadMetrics.recordDownloadMetricInternal,

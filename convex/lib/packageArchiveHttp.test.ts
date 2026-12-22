@@ -76,7 +76,7 @@ describe("shared package archive stream", () => {
     expect(response.headers.get("X-Quota-Test")).toBe("kept");
     expect(response.headers.get("Content-Disposition")).toContain("brief-1.0.0.tgz");
   });
-  it("retains install recording and treats metrics failure as best effort", async () => {
+  it("serves the mirror archive even when download recording fails", async () => {
     const f = fixture();
     f.runMutation.mockRejectedValue(new Error("metrics failed"));
     const response = await streamClawPackRelease(
@@ -86,7 +86,7 @@ describe("shared package archive stream", () => {
       pkg,
       f.release,
       "viewer" as Id<"users">,
-      "install",
+      "npm-mirror",
     );
     expect(response.status).toBe(200);
     expect(await response.text()).toBe("unaltered archive bytes");
@@ -94,7 +94,11 @@ describe("shared package archive stream", () => {
       FunctionReference<"mutation">,
       Record<string, unknown>,
     ];
-    expect(getFunctionName(call[0])).toBe("packages:recordPackageInstallInternal");
-    expect(call[1]).toMatchObject({ packageId: pkg._id, identityKind: "user" });
+    expect(f.runMutation).toHaveBeenCalledTimes(1);
+    expect(getFunctionName(call[0])).toBe("downloadMetrics:recordDownloadMetricInternal");
+    expect(call[1]).toMatchObject({
+      target: { kind: "package", id: pkg._id },
+      identityKind: "user",
+    });
   });
 });
