@@ -17,6 +17,29 @@ queue and archive handoff paths is unchanged. Do not publish keys or use them to
 join journeys. Check the old indexed key on a miss so a same-day rollout does not
 recount old rows. Old rows age out normally without a migration.
 
+### Rolling back a bucket-key change
+
+Keep the scoped writer and both key lookups when rolling back unrelated changes.
+A direct revert to a legacy-only reader resumes writing keys reusable across days
+and artifacts. It cannot see counts made with scoped keys. Replaying a request in
+an overlapping UTC bucket can permanently inflate daily and lifetime counts, even
+after the dedupe rows expire. Do not dual-write or reconstruct old keys.
+
+If a legacy-only rollback is unavoidable:
+
+1. Before switching binaries, set `CLAWHUB_DOWNLOAD_METRICS_PAUSED=1` and verify
+   the pause. Downloads still work. Record the start of the gap: these requests
+   will not be counted or backfilled.
+2. Keep counting paused until a new UTC day after the last scoped write. Let
+   outstanding signed handoffs expire and queued download jobs run as no-ops.
+   Check the scheduled-function queue for pending, running, and retrying
+   `downloadMetrics:recordDownloadMetricInternal` jobs from overlapping days;
+   never replay them into the old writer. Check that no old worker is still
+   accepting handoffs. If the drain cannot be verified, stay paused and restore
+   the compatible reader and writer instead of resuming the legacy build.
+3. Only then lift the pause. Verify the first fresh bucket and mark the full
+   affected interval as incomplete. Never treat the gap as a zero-download day.
+
 ## Committed Template download events
 
 A newly counted package download for a public, undeleted Template schedules an

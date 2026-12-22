@@ -96,7 +96,9 @@ label and UTC day, so several plugins can count once toward a label's daily tota
 
 These hashes are pseudonymous, not anonymous. The counting tables do not store raw
 IP addresses. The daily cleanup job prunes old keys on a 14-day UTC bucket schedule;
-aggregate counts contain no key. Operational rate limits are separate from these counts.
+aggregate counts contain no key. Older keys written before this change lacked this
+scoping and expire on the existing schedule. Operational rate limits are separate
+from these counts.
 
 Because deduplication is per UTC day, these are counts of daily activity rather than of distinct
 people. The same setup counts again on a later day, several setups behind one IP address count once
