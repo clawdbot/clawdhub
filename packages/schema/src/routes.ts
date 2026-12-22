@@ -32,6 +32,7 @@ export const ApiRoutes = {
   sdkUsagePlugin: "/api/v1/sdk-usage/plugin",
   packages: "/api/v1/packages",
   packageVersionPublication: "/api/v1/packages/{name}/versions/{version}/publication",
+  categoryPositions: "/api/v1/packages/-/category-positions",
   packageCategoriesBatch: "/api/v1/packages/categories:batch",
   codePlugins: "/api/v1/code-plugins",
   bundlePlugins: "/api/v1/bundle-plugins",

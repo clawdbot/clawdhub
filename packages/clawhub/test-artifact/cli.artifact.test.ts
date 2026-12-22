@@ -119,6 +119,27 @@ function writeJson(response: ServerResponse, status: number, body: unknown) {
   response.end(JSON.stringify(body));
 }
 
+const categoryPositionFixtures = [
+  {
+    kind: "skill",
+    category: "automation",
+    asOf: 1700000000000,
+    complete: false,
+    items: [
+      { ref: "@fixture-owner/fixture-a", position: 1 },
+      { ref: "@fixture-owner/fixture-c", position: 4 },
+    ],
+  },
+  {
+    kind: "plugin",
+    category: "developer-tools",
+    asOf: 1700000000000,
+    complete: true,
+    items: [{ ref: "@fixture-org/fixture-plugin", position: 1 }],
+  },
+  { kind: "template", category: "engineering", asOf: 1700000000000, complete: false, items: [] },
+];
+
 const trustedPublisherFixture = {
   provider: "github-actions",
   repository: "openclaw/demo-plugin",
@@ -192,6 +213,15 @@ async function startLocalRegistry(
         writeJson(response, 200, { ok: true });
         return;
       }
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/v1/packages/-/category-positions") {
+      const fixture = categoryPositionFixtures.find(
+        ({ kind, category }) =>
+          kind === url.searchParams.get("kind") && category === url.searchParams.get("category"),
+      );
+      writeJson(response, fixture ? 200 : 400, fixture ?? { error: "Unknown fixture category" });
+      return;
     }
 
     if (request.method === "GET" && url.pathname === "/api/v1/skills" && catalogItems) {
@@ -630,6 +660,44 @@ describe("built CLI artifact", () => {
       },
     ]);
   });
+
+  it.each(categoryPositionFixtures)(
+    "reads anonymous $kind category positions without reranking",
+    async (fixture) => {
+      const { registry, requests } = await startLocalRegistry();
+      const workdir = await makeTmpDir("clawhub-artifact-positions-");
+      const env = { CLAWHUB_CONFIG_PATH: await writeConfigWithToken(workdir, registry) };
+      const args = [
+        binPath,
+        "--registry",
+        registry,
+        "--workdir",
+        workdir,
+        "category-positions",
+        fixture.kind,
+        fixture.category,
+      ];
+      const json = await runNodeAsync([...args, "--json"], env);
+      expect(json.status, json.stderr).toBe(0);
+      expect(JSON.parse(json.stdout)).toEqual(fixture);
+      expect(json.stderr).toBe("");
+
+      const human = await runNodeAsync(args, env);
+      expect(human.status, human.stderr).toBe(0);
+      expect(human.stdout.trimEnd().split("\n")).toEqual([
+        `${fixture.kind} / ${fixture.category} — as of 2023-11-14T22:13:20.000Z`,
+        fixture.complete ? "Coverage: complete" : "Coverage: partial",
+        ...(fixture.items.length
+          ? fixture.items.map(({ ref, position }) => `${position}  ${ref}`)
+          : ["No positions returned."]),
+      ]);
+      const path = `/api/v1/packages/-/category-positions?kind=${fixture.kind}&category=${fixture.category}`;
+      expect(requests).toEqual([
+        { method: "GET", path },
+        { method: "GET", path },
+      ]);
+    },
+  );
 
   it("explores same-slug owners, null versions, and an older custom registry", async () => {
     const item = makeApiSkill({

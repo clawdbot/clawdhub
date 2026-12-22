@@ -23,6 +23,7 @@ export const ApiRoutes = {
   skillsSh: "/api/v1/skills-sh",
   skillScans: "/api/v1/skills/-/scan",
   packages: "/api/v1/packages",
+  categoryPositions: "/api/v1/packages/-/category-positions",
   codePlugins: "/api/v1/code-plugins",
   bundlePlugins: "/api/v1/bundle-plugins",
   featured: "/api/v1/featured",

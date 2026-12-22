@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-import { Command, Option } from "commander";
+import { Argument, Command, Option } from "commander";
 import { getCliBuildLabel, getCliVersion } from "./cli/buildInfo.js";
 import { cmdLoginFlow, cmdLogout, cmdToken, cmdWhoami } from "./cli/commands/auth.js";
+import { cmdCategoryPositions } from "./cli/commands/categoryPositions.js";
 import {
   cmdDeleteSkill,
   cmdHideSkill,
@@ -305,6 +306,17 @@ registerCommand(program, ["unpin"])
   .description("Remove a skill pin so updates can change it again")
   .argument("<skill>", "Installed skill to unpin")
   .action(withGlobalOpts((opts, slug) => cmdUnpin(opts, slug)));
+
+registerCommand(program, ["category-positions"])
+  .description("Show public positions in a listing category")
+  .addArgument(new Argument("<kind>", "Listing kind").choices(["skill", "plugin", "template"]))
+  .argument("<category>", "Category slug")
+  .option("--json", "Output JSON")
+  .action(
+    withGlobalOpts((opts, kind, category, options) =>
+      cmdCategoryPositions(opts, kind, category, options),
+    ),
+  );
 
 registerCommand(program, ["explore"])
   .description("Browse public skills from the registry")
@@ -913,6 +925,7 @@ applyCommandHelpGroups(program, {
   sync: "Publishing:",
   skill: "Publishing:",
   publisher: "Publishing:",
+  "category-positions": "Discovery:",
   package: "Packages:",
   delete: "Moderation:",
   hide: "Moderation:",

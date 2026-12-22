@@ -90,6 +90,17 @@ describe("ranked public Template pages", () => {
     });
     const browse = await t.query(api.templateCatalogPage.get, { category: "travel", limit: 20 });
     expect(browse.items.map((item) => item.name)).toEqual(["@template-maker/visible"]);
+    const response = await t.fetch(
+      "/api/v1/packages/-/category-positions?kind=template&category=travel",
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      kind: "template",
+      category: "travel",
+      asOf: expect.any(Number),
+      complete: true,
+      items: [{ ref: "@template-maker/visible", position: 1 }],
+    });
     for (const opts of [
       {},
       { kind: "template" as const },

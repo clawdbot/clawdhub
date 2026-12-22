@@ -160,6 +160,21 @@ describe("curated plugin discovery", () => {
         { key: "z-tied", position: 3 },
       ],
     });
+    const response = await t.fetch(
+      "/api/v1/packages/-/category-positions?kind=plugin&category=research",
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      kind: "plugin",
+      category: "research",
+      asOf: expect.any(Number),
+      complete: true,
+      items: [
+        { ref: "official-first", position: 1 },
+        { ref: "a-tied", position: 2 },
+        { ref: "z-tied", position: 3 },
+      ],
+    });
   });
   it.each(["plugins", "code-plugins", "bundle-plugins"])(
     "makes anonymous curated %s pages cacheable without exposing private or blocked entries",
@@ -536,6 +551,10 @@ describe("curated plugin discovery", () => {
         category: "memory",
       }),
     ).toMatchObject({ items: [], complete: false });
+    const apiPage = await t.fetch(
+      "/api/v1/packages/-/category-positions?kind=plugin&category=memory",
+    );
+    expect(await apiPage.json()).toMatchObject({ items: [], complete: false });
     const second = await t.fetch(url + "&cursor=" + encodeURIComponent(payload.nextCursor));
     expect(second.status).toBe(200);
     const next = await second.json();

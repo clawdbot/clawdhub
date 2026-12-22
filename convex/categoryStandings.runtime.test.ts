@@ -1,7 +1,9 @@
 /// <reference types="vite/client" />
 /* @vitest-environment edge-runtime */
+import { register as registerRateLimiter } from "@convex-dev/rate-limiter/test";
 import { convexTest } from "convex-test";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+vi.mock("./lib/verifiedClientIp", () => ({ getVerifiedClientIp: async () => "203.0.113.1" }));
 import { api } from "./_generated/api";
 import { syncSkillSearchDigestForSkill } from "./lib/skillSearchDigest";
 import schema from "./schema";
@@ -94,11 +96,24 @@ it("does not rank removed template URL filters against the unfiltered directory"
   ).toMatchObject({ items: [], complete: false });
 });
 
+it.each([
+  "",
+  "kind=plugin",
+  "kind=unknown&category=other",
+  "kind=template&category=personal",
+  "kind=skill&category=unknown",
+])("rejects an unknown or missing browse filter: %s", async (params) => {
+  const t = convexTest(schema, modules);
+  registerRateLimiter(t, "rateLimiterV2");
+  expect((await t.fetch("/api/v1/packages/-/category-positions?" + params)).status).toBe(400);
+});
+
 it("uses the native category's curated prefix and keeps same-slug skills distinct", async () => {
   const t = convexTest(schema, modules);
+  registerRateLimiter(t, "rateLimiterV2");
   const ids = await t.run(async (ctx) => {
-    const insert = async (handle: string, highlighted: boolean) => {
-      const ownerUserId = await ctx.db.insert("users", { handle });
+    const insert = async (handle: string | undefined, highlighted: boolean) => {
+      const ownerUserId = await ctx.db.insert("users", { handle, name: "Synthetic editor" });
       const id = await ctx.db.insert("skills", {
         slug: "shared",
         displayName: "Shared",
@@ -114,14 +129,33 @@ it("uses the native category's curated prefix and keeps same-slug skills distinc
       await syncSkillSearchDigestForSkill(ctx, await ctx.db.get(id));
       return id;
     };
-    return [await insert("featured-studio", true), await insert("community-studio", false)];
+    return [
+      await insert(undefined, true),
+      await insert("featured-studio", true),
+      await insert("community-studio", false),
+    ];
   });
   const positions = await t.query(api.categoryStandings.getPublicCategoryStanding, {
     kind: "skill",
     category: "automation",
   });
   expect(positions.items).toEqual([
-    { key: ids[0], position: 1 },
-    { key: ids[1], position: 2 },
+    { key: ids[1], position: 1 },
+    { key: ids[0], position: 2 },
+    { key: ids[2], position: 3 },
   ]);
+  const response = await t.fetch(
+    "/api/v1/packages/-/category-positions?kind=skill&category=automation",
+  );
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({
+    kind: "skill",
+    category: "automation",
+    asOf: expect.any(Number),
+    complete: false,
+    items: [
+      { ref: "@featured-studio/shared", position: 1 },
+      { ref: "@community-studio/shared", position: 3 },
+    ],
+  });
 });

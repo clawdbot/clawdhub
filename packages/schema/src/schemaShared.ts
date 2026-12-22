@@ -18,6 +18,14 @@ export const WellKnownConfigSchema = type({
 });
 export type WellKnownConfig = (typeof WellKnownConfigSchema)[inferred];
 
+export const ApiV1CategoryPositionsResponseSchema = type({
+  kind: "'skill' | 'plugin' | 'template'",
+  category: "string",
+  asOf: "number",
+  complete: "boolean",
+  items: type({ ref: "string", position: "number.integer > 0" }).array(),
+});
+
 export const ApiCliWhoamiResponseSchema = type({
   user: {
     handle: "string|null",
