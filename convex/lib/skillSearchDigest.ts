@@ -4,6 +4,7 @@ import type { MutationCtx } from "../_generated/server";
 import { resolvePublicBrowseVersionState } from "./publicBrowse";
 import { getOwnerPublisher } from "./publishers";
 import { hasDigestChanged, reconcileSearchDigestRows } from "./searchDigestRows";
+import { resolveSkillGitHubRepository } from "./skillSafety";
 import { extractDigestFields, type SkillSearchDigestFields } from "./skillSearchDigestProjection";
 
 export async function extractValidatedDigestFields(
@@ -11,10 +12,17 @@ export async function extractValidatedDigestFields(
   skill: Doc<"skills">,
 ): Promise<SkillSearchDigestFields> {
   const fields = extractDigestFields(skill);
+  if (skill.installKind === "github" && !fields.githubCurrentRepo) {
+    fields.githubCurrentRepo = await resolveSkillGitHubRepository(ctx, skill);
+  }
   const version = skill.latestVersionId ? await ctx.db.get(skill.latestVersionId) : null;
-  const publicVersion = await resolvePublicBrowseVersionState(ctx, skill, {
-    latestVersion: version,
-  });
+  const publicVersion = await resolvePublicBrowseVersionState(
+    ctx,
+    { ...skill, githubCurrentRepo: fields.githubCurrentRepo },
+    {
+      latestVersion: version,
+    },
+  );
   if (!version || version.softDeletedAt || version.skillId !== skill._id) {
     return {
       ...fields,

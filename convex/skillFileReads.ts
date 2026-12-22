@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { internalQuery } from "./_generated/server";
+import { resolveSkillGitHubRepository } from "./lib/skillSafety";
 
 // File actions authorize these snapshots before reading storage. Keep their
 // database reads independent of the publishing module's initialization.
@@ -10,7 +11,11 @@ export const getVersionByIdInternal = internalQuery({
 
 export const getSkillByIdInternal = internalQuery({
   args: { skillId: v.id("skills") },
-  handler: async (ctx, args) => ctx.db.get(args.skillId),
+  handler: async (ctx, args) => {
+    const skill = await ctx.db.get(args.skillId);
+    if (!skill || skill.installKind !== "github" || skill.githubCurrentRepo) return skill;
+    return { ...skill, githubCurrentRepo: await resolveSkillGitHubRepository(ctx, skill) };
+  },
 });
 
 export const listVersionFingerprintsInternal = internalQuery({

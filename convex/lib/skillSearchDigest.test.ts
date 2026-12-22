@@ -243,9 +243,31 @@ describe("extractDigestFields", () => {
     expect(hydratable.moderationVerdict).toBe("malicious");
     expect(toPublicSkill(hydratable)).toBeNull();
   });
+
+  it("preserves held GitHub repositories through digest hydration", () => {
+    const githubCurrentRepo = "adrian8697/ollama-local-llm-kit";
+    const digest = extractDigestFields(
+      makeSkillDoc({ installKind: "github", githubCurrentRepo }) as never,
+    );
+    const hydratable = digestToHydratableSkill(digest as never);
+    expect(hydratable.githubCurrentRepo).toBe(githubCurrentRepo);
+    expect(toPublicSkill(hydratable)).toBeNull();
+  });
 });
 
 describe("extractValidatedDigestFields", () => {
+  it("projects the source repository for a legacy GitHub skill", async () => {
+    const githubSourceId = "githubSkillSources:nvidia";
+    const digest = await extractValidatedDigestFields(
+      {
+        db: {
+          get: async (id: string) => (id === githubSourceId ? { repo: "NVIDIA/skills" } : null),
+        },
+      } as never,
+      makeSkillDoc({ installKind: "github", githubSourceId, latestVersionId: undefined }) as never,
+    );
+    expect(digest.githubCurrentRepo).toBe("NVIDIA/skills");
+  });
   it("records latest-version ownership when the version belongs to the skill", async () => {
     const digest = await extractValidatedDigestFields(
       {

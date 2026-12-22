@@ -66,10 +66,18 @@ export const getSkillsShAliasTargetInternal = internalQuery({
       getSkillsShSecurityHold({ canonicalRepoUrl: `https://github.com/${repo}` })
     )
       return null;
-    const source = await ctx.db
+    let source = await ctx.db
       .query("githubSkillSources")
       .withIndex("by_repo", (q) => q.eq("repo", repo))
       .unique();
+    if (isLegacyNvidiaSkillSource(repo)) {
+      const legacySource = await ctx.db
+        .query("githubSkillSources")
+        .withIndex("by_repo", (q) => q.eq("repo", "NVIDIA/skills"))
+        .unique();
+      if (source && legacySource) return null;
+      source ??= legacySource;
+    }
     if (!source || source.authorizationStatus === "revoked") return null;
     const skills = await ctx.db
       .query("skills")
@@ -100,14 +108,37 @@ export const getSkillsShAliasTargetInternal = internalQuery({
     if (
       scans.length !== 1 ||
       !scan ||
-      scan.githubSourceId !== source._id ||
-      scan.path !== skill.githubPath ||
-      scan.commit !== skill.githubCurrentCommit ||
       scan.status !== "clean" ||
       !Number.isFinite(scan.completedAt) ||
       (simulated ? !getSkillsShFixtureEnvironmentPolicy().allowed : !scan.skillScanRequestId)
     ) {
       return null;
+    }
+    // Native verification is keyed by skill and folder hash, so identical files can
+    // keep their clean verdict when the commit advances. Other pointer changes must
+    // be bound to the promoted candidate, or to the legacy NVIDIA source's own sync.
+    const sameSource = scan.githubSourceId === source._id;
+    if (
+      (!sameSource || scan.path !== skill.githubPath) &&
+      !(sameSource && isLegacyNvidiaSkillSource(repo))
+    ) {
+      const candidate = skill.githubCurrentCandidateId
+        ? await ctx.db.get(skill.githubCurrentCandidateId)
+        : null;
+      if (
+        !candidate ||
+        candidate.skillId !== skill._id ||
+        candidate.githubSourceId !== source._id ||
+        (candidate.githubRepo ?? source.repo).toLowerCase() !== repo ||
+        candidate.githubPath !== skill.githubPath ||
+        candidate.githubCommit !== skill.githubCurrentCommit ||
+        candidate.githubContentHash !== skill.githubCurrentContentHash ||
+        candidate.lifecycleStatus !== "promoted" ||
+        candidate.scanStatus !== "clean" ||
+        candidate.verdictSourceScanId !== scan._id
+      ) {
+        return null;
+      }
     }
     const publisher = await getOwnerPublisher(ctx, {
       ownerPublisherId: skill.ownerPublisherId,

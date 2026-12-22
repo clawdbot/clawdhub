@@ -41,7 +41,12 @@ export async function canReadSkillVersionFiles(ctx: ActionCtx, version: Doc<"ski
     if (actor?.role === "admin" || actor?.role === "moderator") return true;
   }
 
-  if (skill.softDeletedAt || version.softDeletedAt) return false;
+  if (
+    skill.softDeletedAt ||
+    version.softDeletedAt ||
+    (skill.installKind === "github" && !skill.githubCurrentRepo)
+  )
+    return false;
 
   return Boolean(toPublicSkill(skill)) && isPublicSkillVersionAvailableForSkill(version, skill._id);
 }

@@ -32,6 +32,7 @@ import {
   getCompletedRolling24HourWindow,
   type RollingHourlyStatTotals,
 } from "./lib/skillHourlyStats";
+import { isPublicSkillWithSource } from "./lib/skillSafety";
 import {
   getMirrorBrowseCategories,
   isPublicSkillsShMirrorDigest,
@@ -144,15 +145,23 @@ export const getNativeSourceBatchInternal = internalQuery({
           .unique(),
       ),
     );
-    const page = digests.filter(
-      (digest): digest is Doc<"skillSearchDigest"> =>
-        digest !== null &&
+    let documentsRead = digests.filter((digest) => digest !== null).length;
+    const page = [];
+    for (const digest of digests) {
+      if (
+        digest &&
         !shouldExcludeSkillFromPublicBrowse(digest) &&
-        digest.publicVersion?.status === "available",
-    );
+        digest.publicVersion?.status === "available" &&
+        (await isPublicSkillWithSource(ctx, digest, () => {
+          documentsRead += 1;
+        }))
+      ) {
+        page.push(digest);
+      }
+    }
     return {
       page,
-      documentsRead: digests.filter((digest) => digest !== null).length,
+      documentsRead,
     };
   },
 });
@@ -1328,6 +1337,7 @@ export const getPageInternal = internalQuery({
             return digest &&
               !shouldExcludeSkillFromPublicBrowse(digest) &&
               digest.publicVersion?.status === "available" &&
+              (await isPublicSkillWithSource(ctx, digest)) &&
               liveListingIsEnglish(row.card, digest.displayName, digest.summary)
               ? { digest, categories: resolveStoredSkillCategories(digest) }
               : null;

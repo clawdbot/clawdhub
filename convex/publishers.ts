@@ -65,7 +65,11 @@ import {
   getLatestActiveReservedHandle,
   isHandleReservedForAnotherUser,
 } from "./lib/reservedHandles";
-import { isPublicSkillDoc } from "./lib/skillSafety";
+import {
+  filterPublicSkillsWithSource,
+  isPublicSkillDoc,
+  isPublicSkillWithSource,
+} from "./lib/skillSafety";
 import { syncSkillSearchDigestForSkill } from "./lib/skillSearchDigest";
 import { readCanonicalStat, readPublicDownloads } from "./lib/skillStats";
 import { isRankedReleasePublic } from "./lib/templateRankProjection";
@@ -176,12 +180,8 @@ type PublisherListSummary = {
   visibility?: PublicPublisherVisibility;
 };
 
-function isPublicPublishedSkill(skill: Doc<"skills">) {
-  return isPublicSkillDoc(skill);
-}
-
 async function publicPublishedSkill(ctx: Pick<QueryCtx, "db">, skill: Doc<"skills">) {
-  if (!isPublicPublishedSkill(skill)) return null;
+  if (!(await isPublicSkillWithSource(ctx, skill))) return null;
   if (!isHostedSkillPendingPublicReview(skill)) return skill;
   // A pending hosted update only appears if the existing browse policy can
   // resolve an approved release. Never present the pending release or its tags.
@@ -415,7 +415,7 @@ async function getPublisherPublishedRows(
       .collect(),
   ]);
   return {
-    skills: skills.filter(isPublicPublishedSkill),
+    skills: await filterPublicSkillsWithSource(ctx, skills),
     packages: options?.includeUnpublishedPackages
       ? packages
       : packages.filter((pkg) => !hasNoPublishedPackageVersions(pkg)),
@@ -443,7 +443,7 @@ async function getPublisherPublishedPreviewRows(
       .take(PUBLISHER_LIST_PREVIEW_SCAN_LIMIT),
   ]);
   return {
-    skills: skills.filter(isPublicPublishedSkill),
+    skills: await filterPublicSkillsWithSource(ctx, skills),
     packages: packages
       .filter(isPublicPublisherCatalogPackage)
       .slice(0, PUBLISHER_LIST_PREVIEW_LIMIT),
@@ -505,7 +505,7 @@ async function getPublicProfileStats(ctx: Pick<QueryCtx, "db">, owner: Id<"publi
   ]);
   const packages = packageRows?.filter(isPublicPublisherCatalogPackage);
   const templates = packages?.filter((pkg) => pkg.family === "claw").length ?? null;
-  const publicCandidates = skillRows?.filter(isPublicPublishedSkill);
+  const publicCandidates = skillRows && (await filterPublicSkillsWithSource(ctx, skillRows));
   // Each pending update with a possible public predecessor can read two near-limit manifests.
   const skills =
     publicCandidates &&
@@ -2752,7 +2752,7 @@ export const listStarredPage = query({
       await Promise.all(
         starRows.map(async (star): Promise<PublisherCatalogItem | null> => {
           const skill = await ctx.db.get(star.skillId);
-          if (!skill || !isPublicPublishedSkill(skill)) return null;
+          if (!skill || !(await isPublicSkillWithSource(ctx, skill))) return null;
           const ownerPublisher = skill.ownerPublisherId
             ? await ctx.db.get(skill.ownerPublisherId)
             : null;
@@ -2983,14 +2983,15 @@ export const listPublishedPage = query({
       }
 
       if (cursorMode !== "indexed") {
-        const skills = (
+        const skills = await filterPublicSkillsWithSource(
+          ctx,
           await ctx.db
             .query("skills")
             .withIndex("by_owner_publisher_active_updated", (q) =>
               q.eq("ownerPublisherId", visiblePublisher._id).eq("softDeletedAt", undefined),
             )
-            .collect()
-        ).filter(isPublicPublishedSkill);
+            .collect(),
+        );
         const compareItems = comparePublisherCatalogItems(sort);
         const ordered =
           cursorMode === "preindex"
@@ -3147,7 +3148,7 @@ export const getPublishedDisplayManifest = query({
     const sourceById = new Map(sources.map((source) => [String(source._id), source]));
     const items = getPublisherCatalogItems(
       visiblePublisher,
-      { skills: skills.filter(isPublicPublishedSkill), packages: [] },
+      { skills: await filterPublicSkillsWithSource(ctx, skills), packages: [] },
       await isOfficialPublisher(ctx, visiblePublisher),
       normalizePublisherCatalogSort(args.sort),
     ).map((item) => toGitHubSkillCatalogItem(item, sourceById));

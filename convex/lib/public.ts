@@ -86,6 +86,7 @@ export type HydratableSkill = Pick<
   | "forkOf"
   | "latestVersionId"
   | "installKind"
+  | "githubCurrentRepo"
   | "githubHasSkillCard"
   | "githubCurrentStatus"
   | "githubScanStatus"

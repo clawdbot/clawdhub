@@ -9,7 +9,7 @@ import {
   isPublisherActive,
   normalizePublisherHandle,
 } from "../publishers";
-import { isPublicSkillDoc } from "../skillSafety";
+import { filterPublicSkillsWithSource, isPublicSkillWithSource } from "../skillSafety";
 import { normalizeSkillSlug } from "../skillSlugValidator";
 
 type DbCtx = Pick<QueryCtx | MutationCtx, "db">;
@@ -353,7 +353,7 @@ function uniqueSkills(skills: Doc<"skills">[]) {
 }
 
 async function officialSkillTarget(ctx: DbCtx, skill: Doc<"skills"> | null) {
-  if (!isPublicSkillDoc(skill)) return null;
+  if (!skill || !(await isPublicSkillWithSource(ctx, skill))) return null;
   // An explicitly owned skill must not inherit the uploader's personal badge
   // if the owning org has been removed or deactivated.
   const owner = skill.ownerPublisherId
@@ -460,7 +460,7 @@ async function selectLegacySkillMatch(
   if (skills.length <= 1) return skills[0] ?? null;
   const selectableSkills = options.includeSoftDeleted
     ? skills
-    : skills.filter((skill) => isPublicSkillDoc(skill));
+    : await filterPublicSkillsWithSource(ctx, skills);
   if (selectableSkills.length === 1) return selectableSkills[0];
   const openClawMatches = [];
   for (const skill of selectableSkills) {
@@ -487,7 +487,7 @@ async function buildLegacyAmbiguousSkillMatches(
   const matches: LegacyAmbiguousSkillMatch[] = [];
   const seen = new Set<string>();
   for (const skill of skills) {
-    if (!isPublicSkillDoc(skill)) continue;
+    if (!(await isPublicSkillWithSource(ctx, skill))) continue;
     const owner = await getOwnerPublisher(ctx, {
       ownerPublisherId: skill.ownerPublisherId,
       ownerUserId: skill.ownerUserId,

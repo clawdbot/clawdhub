@@ -1,4 +1,5 @@
-import type { Doc } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
+import type { QueryCtx } from "../_generated/server";
 import { verdictFromCodes } from "./moderationReasonCodes";
 import { getGitHubRepositorySecurityHold } from "./skillsShSecurityHold";
 
@@ -19,6 +20,65 @@ export function isPublicSkillDoc<T extends SkillVisibilityFields>(
   if (skill.moderationVerdict === "malicious") return false;
   if (skill.moderationFlags?.includes("blocked.malware")) return false;
   return true;
+}
+
+// Legacy native rows can share one large source manifest. Reuse its repository
+// within a read snapshot, while mutations always observe their latest writes.
+const sourceRepositories = new WeakMap<
+  Pick<QueryCtx, "db">,
+  Map<Id<"githubSkillSources">, Promise<string | undefined>>
+>();
+
+export async function resolveSkillGitHubRepository(
+  ctx: Pick<QueryCtx, "db">,
+  skill: Pick<Doc<"skills">, "githubCurrentRepo" | "githubSourceId">,
+  onRead?: () => void,
+) {
+  if (skill.githubCurrentRepo || !skill.githubSourceId) return skill.githubCurrentRepo;
+  const sourceId = skill.githubSourceId;
+  const read = () => {
+    onRead?.();
+    return ctx.db.get(sourceId).then((source) => source?.repo);
+  };
+  if ("insert" in ctx.db) return read();
+  let repositories = sourceRepositories.get(ctx);
+  if (!repositories) sourceRepositories.set(ctx, (repositories = new Map()));
+  let repo = repositories.get(sourceId);
+  if (!repo) repositories.set(sourceId, (repo = read()));
+  return repo;
+}
+
+type SkillVisibilityReference = SkillVisibilityFields &
+  ({ skillId: Id<"skills"> } | Pick<Doc<"skills">, "_id" | "githubSourceId">);
+
+export async function isPublicSkillWithSource(
+  ctx: Pick<QueryCtx, "db">,
+  skill: SkillVisibilityReference,
+  onRead?: () => void,
+) {
+  if (!isPublicSkillDoc(skill)) return false;
+  if (skill.installKind !== "github" || skill.githubCurrentRepo) return true;
+
+  // Older digests lack the repository, and legacy native skills inherit it from their source.
+  let live: SkillVisibilityFields & Pick<Doc<"skills">, "githubSourceId">;
+  if ("skillId" in skill || !skill.githubSourceId) {
+    onRead?.();
+    const stored = await ctx.db.get("skillId" in skill ? skill.skillId : skill._id);
+    if (!stored || stored.installKind !== "github" || !isPublicSkillDoc(stored)) return false;
+    live = stored;
+  } else {
+    live = skill;
+  }
+  const repo = await resolveSkillGitHubRepository(ctx, live, onRead);
+  return Boolean(repo) && !getGitHubRepositorySecurityHold(repo);
+}
+
+export async function filterPublicSkillsWithSource<T extends SkillVisibilityReference>(
+  ctx: Pick<QueryCtx, "db">,
+  skills: T[],
+) {
+  const visible = await Promise.all(skills.map((skill) => isPublicSkillWithSource(ctx, skill)));
+  return skills.filter((_skill, index) => visible[index]);
 }
 
 export function getPublicSkillVisibilityDelta(

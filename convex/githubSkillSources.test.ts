@@ -126,12 +126,11 @@ describe("githubSkillSources.getSkillsShAliasTargetInternal", () => {
     ).resolves.toBeNull();
   });
 
-  it("requires one durable clean scan for the exact current source, commit, folder and tree", async () => {
+  it("requires one durable clean scan for the current source, folder and tree", async () => {
     const args = { repo: "patrick-erichsen/skills", path: "skills/html" };
     for (const patch of [
       { githubSourceId: "githubSkillSources:other" },
       { path: "skills/other" },
-      { commit: "2".repeat(40) },
       { contentHash: "d".repeat(64) },
       { status: "suspicious" },
       { completedAt: undefined },
@@ -147,6 +146,51 @@ describe("githubSkillSources.getSkillsShAliasTargetInternal", () => {
     await expect(getSkillsShAliasTargetHandler(createDb(rows), args)).resolves.toBeNull();
     rows.githubSkillScans = [scan, { ...scan, _id: "githubSkillScans:duplicate" }];
     await expect(getSkillsShAliasTargetHandler(createDb(rows), args)).resolves.toBeNull();
+  });
+
+  it("preserves a clean alias across a commit-only refresh and a promoted pointer move", async () => {
+    const args = { repo: "patrick-erichsen/skills", path: "skills/html" };
+    const skill = makeAliasSkill("skills:html");
+    const rows = makeSkillsShAliasRows([skill]);
+    const scan = rows.githubSkillScans[0]!;
+    scan.commit = "2".repeat(40);
+    await expect(getSkillsShAliasTargetHandler(createDb(rows), args)).resolves.toMatchObject({
+      canonicalRef: "@openclaw/html",
+    });
+
+    const candidateId = "githubSkillCandidates:current";
+    skill.githubCurrentCandidateId = candidateId;
+    scan.path = "skills/old-html";
+    const candidate = {
+      _id: candidateId,
+      skillId: skill._id,
+      githubSourceId: skill.githubSourceId,
+      githubRepo: args.repo,
+      githubPath: args.path,
+      githubCommit: skill.githubCurrentCommit,
+      githubContentHash: skill.githubCurrentContentHash,
+      lifecycleStatus: "promoted",
+      scanStatus: "clean",
+      verdictSourceScanId: scan._id,
+    };
+    const moved = { ...rows, githubSkillCandidates: [candidate] };
+    await expect(getSkillsShAliasTargetHandler(createDb(moved), args)).resolves.toMatchObject({
+      canonicalRef: "@openclaw/html",
+    });
+    for (const patch of [
+      { githubPath: "wrong" },
+      { githubCommit: "3".repeat(40) },
+      { githubContentHash: "0".repeat(64) },
+      { lifecycleStatus: "pending" },
+      { verdictSourceScanId: "githubSkillScans:other" },
+    ]) {
+      await expect(
+        getSkillsShAliasTargetHandler(
+          createDb({ ...rows, githubSkillCandidates: [{ ...candidate, ...patch }] }),
+          args,
+        ),
+      ).resolves.toBeNull();
+    }
   });
 
   it("marks deterministic Test claim evidence and rejects it outside the fixture policy", async () => {

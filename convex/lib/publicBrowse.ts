@@ -6,7 +6,7 @@ import {
   normalizeSecurityScanStatus,
 } from "./securityScanPolicy";
 import { isPublicSkillVersionAvailableForSkill } from "./skillFileAccess";
-import { isSkillSuspicious, isPublicSkillDoc } from "./skillSafety";
+import { isSkillSuspicious, isPublicSkillDoc, isPublicSkillWithSource } from "./skillSafety";
 
 type SkillPublicBrowseFields = Pick<
   Doc<"skills">,
@@ -18,6 +18,7 @@ type SkillPublicBrowseFields = Pick<
   | "moderationSourceVersionId"
   | "latestVersionId"
   | "installKind"
+  | "githubCurrentRepo"
   | "githubScanStatus"
   | "stats"
 >;
@@ -95,7 +96,9 @@ export async function hasResolvablePublicBrowseVersion(
   ctx: Pick<QueryCtx | MutationCtx, "db">,
   skill: SkillPublicBrowseFields & { _id: Id<"skills"> },
 ) {
-  if (shouldExcludeSkillFromPublicBrowse(skill)) return false;
+  if (shouldExcludeSkillFromPublicBrowse(skill) || !(await isPublicSkillWithSource(ctx, skill))) {
+    return false;
+  }
   if (!isHostedSkillPendingPublicReview(skill)) return true;
   return (await resolvePublicBrowseVersionForSkill(ctx, skill)) !== null;
 }
@@ -105,9 +108,12 @@ export async function hasResolvablePublicBrowseVersionFromState(
   skill: SkillPublicBrowseFields & { _id: Id<"skills"> },
   state: PublicBrowseVersionState | undefined,
 ) {
-  if (shouldExcludeSkillFromPublicBrowse(skill)) return false;
-  if (state?.status === "available") return true;
   if (state?.status === "unavailable") return false;
+  if (state?.status === "available") {
+    return (
+      !shouldExcludeSkillFromPublicBrowse(skill) && (await isPublicSkillWithSource(ctx, skill))
+    );
+  }
   return hasResolvablePublicBrowseVersion(ctx, skill);
 }
 

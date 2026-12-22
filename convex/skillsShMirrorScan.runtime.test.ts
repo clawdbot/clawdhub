@@ -207,6 +207,162 @@ async function setup() {
 }
 
 describe("skills.sh mirror scan admission", () => {
+  it("applies native repository holds to pre-upgrade discovery digests", async () => {
+    const t = convexTest(schema, modules);
+    const heldRepo = "adrian8697/ollama-local-llm-kit";
+    const allowedRepo = "example/native-skills";
+    const rows = await t.run(async (ctx) => {
+      const ownerUserId = await ctx.db.insert("users", { handle: "native-owner" });
+      const ownerPublisherId = await ctx.db.insert("publishers", {
+        kind: "org",
+        handle: "native-owner",
+        displayName: "Native Owner",
+        createdAt: 1,
+        updatedAt: 1,
+      });
+      const seed = async (slug: string, repo: string, inheritRepo: boolean) => {
+        const githubSourceId = await ctx.db.insert("githubSkillSources", {
+          repo,
+          ownerPublisherId,
+          authorizationStatus: "active",
+          createdAt: 1,
+          updatedAt: 1,
+        });
+        const shared = {
+          slug,
+          displayName: slug,
+          summary: "Native discovery fixture",
+          ownerUserId,
+          ownerPublisherId,
+          installKind: "github" as const,
+          githubCurrentStatus: "present" as const,
+          githubScanStatus: "clean" as const,
+          moderationStatus: "active" as const,
+          tags: {},
+          stats: { downloads: 10, stars: 1, versions: 0, comments: 0 },
+          createdAt: 1,
+          updatedAt: 1,
+        };
+        const skillId = await ctx.db.insert("skills", {
+          ...shared,
+          githubSourceId,
+          githubCurrentRepo: inheritRepo ? undefined : repo,
+          githubPath: `skills/${slug}`,
+          githubCurrentCommit: commit,
+          githubCurrentContentHash: "c".repeat(64),
+        });
+        await ctx.db.insert("githubSkillContents", {
+          skillId,
+          githubSourceId,
+          githubPath: `skills/${slug}`,
+          skillMarkdownPath: "SKILL.md",
+          skillMarkdown: `# ${slug}`,
+          githubCommit: commit,
+          githubContentHash: "c".repeat(64),
+          fetchedAt: 1,
+          createdAt: 1,
+          updatedAt: 1,
+        });
+        const digestId = await ctx.db.insert("skillSearchDigest", {
+          ...shared,
+          skillId,
+          ownerHandle: "native-owner",
+          ownerKind: "org",
+          ownerDisplayName: "Native Owner",
+          normalizedSlug: slug,
+          normalizedSlugFirstToken: "native",
+          normalizedDisplayName: slug,
+          normalizedDisplayNameFirstToken: "native",
+        });
+        return { skillId, digestId, repo };
+      };
+      return {
+        held: await seed("native-held", heldRepo, false),
+        inherited: await seed("native-inherited", heldRepo, true),
+        allowed: await seed("native-allowed", allowedRepo, true),
+      };
+    });
+
+    const expectDiscovery = async () => {
+      const prefix = await t.query(internal.search.directPrefixSkillMatches, { query: "native" });
+      expect(prefix.map((entry) => entry.skill.slug)).toEqual(["native-allowed"]);
+      for (const slug of ["native-held", "native-inherited", "native-allowed"]) {
+        const search = await t.action(api.search.searchSkills, { query: slug, mode: "exact" });
+        expect(search.map((row: { slug: string }) => row.slug)).toEqual(
+          slug === "native-allowed" ? [slug] : [],
+        );
+      }
+      const browse = await t.query(api.skills.listPublicPageV3, {
+        paginationOpts: { cursor: null, numItems: 50 },
+      });
+      expect(browse.page.map((entry) => entry.skill.slug)).toEqual(["native-allowed"]);
+      const catalog = await t.query(api.skills.listPublicPageV4, { sort: "newest", numItems: 50 });
+      expect(catalog.page.map((entry) => entry.skill.slug)).toEqual(["native-allowed"]);
+      const direct = await t.query(api.skills.list, { limit: 50 });
+      expect(direct.map((entry) => entry.slug)).toEqual(["native-allowed"]);
+      const publisher = await t.query(api.publishers.listPublishedPage, {
+        handle: "native-owner",
+        kind: "skill",
+        paginationOpts: { numItems: 24, cursor: null },
+      });
+      expect(publisher.page.map((entry) => entry.displayName)).toEqual(["native-allowed"]);
+      for (const [kind, row] of Object.entries(rows)) {
+        const detail = await t.query(api.skills.getBySlug, {
+          slug: `native-${kind}`,
+          ownerHandle: "native-owner",
+        });
+        const content = await t.query(api.skills.getGitHubSkillContent, {
+          skillId: row.skillId,
+          kind: "readme",
+        });
+        if (kind === "allowed") {
+          expect(detail?.skill?.slug).toBe("native-allowed");
+          expect(content?.text).toBe("# native-allowed");
+        } else {
+          expect(detail).toBeNull();
+          expect(content).toBeNull();
+        }
+      }
+      const count = await t.query(internal.statsMaintenance.countPublicDigestPageInternal, {});
+      expect(count).toMatchObject({ count: 1, nativeSkillIds: [rows.allowed.skillId] });
+      const exported = await t.query(internal.skills.listByDateRange, {
+        startDate: 0,
+        endDate: 10,
+      });
+      expect(exported.page.map((row) => row.slug)).toEqual(["native-allowed"]);
+    };
+    await expectDiscovery();
+
+    await t.run(async (ctx) => {
+      for (const row of Object.values(rows)) {
+        const versionId = await ctx.db.insert("skillVersions", {
+          skillId: row.skillId,
+          version: "1.0.0",
+          changelog: "Retained version",
+          files: [],
+          parsed: { frontmatter: {} },
+          createdBy: (await ctx.db.get(row.skillId))!.ownerUserId,
+          createdAt: 1,
+        });
+        await ctx.db.patch(row.digestId, { publicVersion: { status: "available", versionId } });
+      }
+    });
+    const trending = () =>
+      t.query(internal.canonicalTrending.getNativeSourceBatchInternal, {
+        skillIds: Object.values(rows).map((row) => row.skillId),
+      });
+    expect((await trending()).page.map((row) => row.slug)).toEqual(["native-allowed"]);
+    await expectDiscovery();
+
+    await t.run(async (ctx) => {
+      for (const row of Object.values(rows)) {
+        await ctx.db.patch(row.digestId, { githubCurrentRepo: row.repo });
+      }
+    });
+    expect((await trending()).page.map((row) => row.slug)).toEqual(["native-allowed"]);
+    await expectDiscovery();
+  });
+
   it("adds an exact scanned tree to mixed public search and Trending only after worker completion", async () => {
     const f = await setup();
     f.fetchArchive();

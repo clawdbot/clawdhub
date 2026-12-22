@@ -189,7 +189,9 @@ import {
   isSkillSuspicious,
   isSkillTransferBlockedByModeration,
   getPublicSkillVisibilityDelta,
+  filterPublicSkillsWithSource,
   isPublicSkillDoc,
+  isPublicSkillWithSource,
 } from "./lib/skillSafety";
 import { extractValidatedDigestFields, upsertSkillSearchDigest } from "./lib/skillSearchDigest";
 import { digestToHydratableSkill, digestToOwnerInfo } from "./lib/skillSearchDigestProjection";
@@ -996,14 +998,29 @@ async function syncSkillModerationFromLatestVersion(
   await adjustGlobalPublicCountForSkillChange(ctx, skill, nextSkill);
 }
 
-function buildConflictingSkillUrl(skill: Doc<"skills">, owner: SkillOwnerRef) {
-  if (!owner || owner.deletedAt || owner.deactivatedAt || !isPublicSkillDoc(skill)) return null;
+async function buildConflictingSkillUrl(
+  ctx: Pick<QueryCtx, "db">,
+  skill: Doc<"skills">,
+  owner: SkillOwnerRef,
+) {
+  if (
+    !owner ||
+    owner.deletedAt ||
+    owner.deactivatedAt ||
+    !(await isPublicSkillWithSource(ctx, skill))
+  ) {
+    return null;
+  }
   const ownerParam = owner.handle?.trim() || String(owner._id);
   if (!ownerParam) return null;
   return `/${encodeURIComponent(ownerParam)}/${encodeURIComponent(skill.slug)}`;
 }
 
-function buildSlugTakenErrorMessage(skill: Doc<"skills">, owner: SkillOwnerRef) {
+async function buildSlugTakenErrorMessage(
+  ctx: Pick<QueryCtx, "db">,
+  skill: Doc<"skills">,
+  owner: SkillOwnerRef,
+) {
   if (!owner || owner.deletedAt || owner.deactivatedAt) {
     return (
       "This slug is locked to a deleted or banned account. " +
@@ -1011,14 +1028,18 @@ function buildSlugTakenErrorMessage(skill: Doc<"skills">, owner: SkillOwnerRef) 
     );
   }
   const base = "Slug is already taken. Choose a different slug.";
-  const url = buildConflictingSkillUrl(skill, owner);
+  const url = await buildConflictingSkillUrl(ctx, skill, owner);
   if (!url) return base;
   return `${base} Existing skill: ${url}`;
 }
 
-function buildAliasTakenErrorMessage(skill: Doc<"skills">, owner: SkillOwnerRef) {
+async function buildAliasTakenErrorMessage(
+  ctx: Pick<QueryCtx, "db">,
+  skill: Doc<"skills">,
+  owner: SkillOwnerRef,
+) {
   const base = "Slug redirects to an existing skill. Choose a different slug.";
-  const url = buildConflictingSkillUrl(skill, owner);
+  const url = await buildConflictingSkillUrl(ctx, skill, owner);
   if (!url) return base;
   return `${base} Existing skill: ${url}`;
 }
@@ -1752,6 +1773,7 @@ async function buildPublicSkillEntries(
 
   const entries = await Promise.all(
     skills.map(async (skill) => {
+      if (!(await isPublicSkillWithSource(ctx, skill))) return null;
       // Use denormalized summary when available to avoid reading the full ~6KB version doc.
       const summary = skill.latestVersionSummary;
       const hasSummary = includeVersion && summary;
@@ -2075,7 +2097,7 @@ export const getGitHubScanForAudit = query({
       (skill.moderationFlags?.includes("blocked.malware") ?? false);
     if (isMalwareBlocked) return null;
 
-    if (!isPublicSkillDoc(skill)) {
+    if (!(await isPublicSkillWithSource(ctx, skill))) {
       const userId = await getOptionalActiveAuthUserId(ctx);
       const skillOwnerPublisher = skillOwnerRef.ownerPublisherId
         ? await ctx.db.get(skillOwnerRef.ownerPublisherId)
@@ -2280,9 +2302,9 @@ export const checkSlugAvailability = query({
           available: false,
           reason: "taken" as const,
           message: aliasedSkill
-            ? buildAliasTakenErrorMessage(aliasedSkill, owner)
+            ? await buildAliasTakenErrorMessage(ctx, aliasedSkill, owner)
             : "Slug redirects to an existing skill. Choose a different slug.",
-          url: aliasedSkill ? buildConflictingSkillUrl(aliasedSkill, owner) : null,
+          url: aliasedSkill ? await buildConflictingSkillUrl(ctx, aliasedSkill, owner) : null,
         };
       }
 
@@ -2357,8 +2379,8 @@ export const checkSlugAvailability = query({
       ownerPublisherId: skill.ownerPublisherId,
       ownerUserId: skill.ownerUserId,
     });
-    const url = buildConflictingSkillUrl(skill, owner);
-    const slugTakenMessage = buildSlugTakenErrorMessage(skill, owner);
+    const url = await buildConflictingSkillUrl(ctx, skill, owner);
+    const slugTakenMessage = await buildSlugTakenErrorMessage(ctx, skill, owner);
 
     // Check GitHub identity FIRST so healing works even when the previous
     // owner record is deleted/deactivated (e.g. duplicate Convex Auth user
@@ -2601,7 +2623,7 @@ export const getActivityTrendForSlug = query({
   handler: async (ctx, args) => {
     const resolved = await resolveSkillBySlugOrAliasForOwner(ctx, args.slug, args.ownerHandle);
     const skill = resolved.skill;
-    if (!skill || !isPublicSkillDoc(skill)) return null;
+    if (!skill || !(await isPublicSkillWithSource(ctx, skill))) return null;
     const ownerPublisher = await getOwnerPublisher(ctx, {
       ownerPublisherId: skill.ownerPublisherId,
       ownerUserId: skill.ownerUserId,
@@ -3122,7 +3144,10 @@ async function mapDashboardSkillPage(
     );
   }
 
-  const visibleSkills = await filterSkillsByActiveOwner(ctx, withBadges);
+  const visibleSkills = await filterPublicSkillsWithSource(
+    ctx,
+    await filterSkillsByActiveOwner(ctx, withBadges),
+  );
   return visibleSkills
     .map((skill) => toPublicSkill(skill))
     .filter((skill): skill is NonNullable<typeof skill> => Boolean(skill));
@@ -3240,7 +3265,7 @@ export const listWithLatest = query({
       entries.filter((skill) => !skill.softDeletedAt),
     );
     const withBadges = await attachBadgesToSkills(ctx, filtered);
-    const limited = withBadges.slice(0, limit);
+    const limited = await filterPublicSkillsWithSource(ctx, withBadges.slice(0, limit));
     const items = await Promise.all(
       limited.map(async (skill) => {
         const latestVersion = await loadPublicLatestVersionForSkill(ctx, skill);
@@ -3294,7 +3319,7 @@ async function recentVersionPublicHandle(
   owner: Doc<"users"> | null,
   publisherHandles: Map<Id<"publishers">, string | null>,
 ) {
-  if (!isPublicSkillDoc(skill)) return null;
+  if (!(await isPublicSkillWithSource(ctx, skill))) return null;
   let expectedPublisherId = skill.ownerPublisherId;
   let handle: string | undefined;
   if (!expectedPublisherId) {
@@ -4426,7 +4451,7 @@ export const listPublicPageV3 = query({
     const items: PublicSkillEntry[] = [];
     for (const digest of result.page) {
       const hydratable = filteredMap.get(digest.skillId);
-      if (!hydratable) continue;
+      if (!hydratable || !(await isPublicSkillWithSource(ctx, digest))) continue;
       const publicSkill = toPublicSkill(hydratable);
       if (!publicSkill) continue;
       const ownerInfo = await addOfficialStatusToOwnerInfo(
@@ -5345,7 +5370,12 @@ async function buildPublicSkillEntryFromDigest(
   digest: Doc<"skillSearchDigest">,
 ): Promise<PublicSkillEntry | null> {
   const hydratable = digestToHydratableSkill(digest);
-  if (shouldExcludeSkillFromPublicBrowse(hydratable)) return null;
+  if (
+    shouldExcludeSkillFromPublicBrowse(hydratable) ||
+    !(await isPublicSkillWithSource(ctx, digest))
+  ) {
+    return null;
+  }
   const publicSkill = toPublicSkill(hydratable);
   if (!publicSkill) return null;
   const ownerInfo = await addOfficialStatusToOwnerInfo(
@@ -5469,7 +5499,12 @@ async function buildPublicSkillApiListEntryFromDigest(
   digest: Doc<"skillSearchDigest">,
 ) {
   const hydratable = digestToHydratableSkill(digest);
-  if (shouldExcludeSkillFromPublicBrowse(hydratable)) return null;
+  if (
+    shouldExcludeSkillFromPublicBrowse(hydratable) ||
+    !(await isPublicSkillWithSource(ctx, digest))
+  ) {
+    return null;
+  }
   const publicSkill = toPublicSkill(hydratable);
   if (!publicSkill) return null;
   const ownerInfo = digestToOwnerInfo(digest);
@@ -5719,6 +5754,7 @@ async function toPublicSkillCatalogItem(
   ctx: Pick<QueryCtx, "db">,
   digest: Doc<"skillSearchDigest">,
 ): Promise<PublicSkillCatalogItem | null> {
+  if (!(await isPublicSkillWithSource(ctx, digest))) return null;
   const hydratable = digestToHydratableSkill(digest);
   const ownerInfo = digestToOwnerInfo(digest);
   const latestVersion = await resolveDigestLatestVersionForSkill(ctx, digest);
@@ -8386,7 +8422,7 @@ async function canReadGitHubSkillContent(ctx: QueryCtx, skill: Doc<"skills">) {
   }
 
   if (skill.softDeletedAt) return false;
-  return Boolean(toPublicSkill(skill));
+  return isPublicSkillWithSource(ctx, skill);
 }
 
 export const getGitHubSkillContent = query({
@@ -9298,7 +9334,7 @@ async function renameOwnedSkillByActor(
     if (ownsExisting) {
       throw new ConvexError("Slug already belongs to one of your skills. Use merge instead.");
     }
-    throw new ConvexError(buildSlugTakenErrorMessage(existingSkill, owner));
+    throw new ConvexError(await buildSlugTakenErrorMessage(ctx, existingSkill, owner));
   }
 
   const existingAlias = await getSkillSlugAliasBySlugForPublisher(ctx, newSlug, skillOwner);
@@ -9307,7 +9343,7 @@ async function renameOwnedSkillByActor(
     const owner = aliasSkill ? await ctx.db.get(aliasSkill.ownerUserId) : null;
     throw new ConvexError(
       aliasSkill
-        ? buildAliasTakenErrorMessage(aliasSkill, owner)
+        ? await buildAliasTakenErrorMessage(ctx, aliasSkill, owner)
         : "Slug redirects to an existing skill. Choose a different slug.",
     );
   }
@@ -10585,7 +10621,7 @@ export const insertVersion = internalMutation({
           : null;
         throw new ConvexError(
           aliasedSkill
-            ? buildAliasTakenErrorMessage(aliasedSkill, owner)
+            ? await buildAliasTakenErrorMessage(ctx, aliasedSkill, owner)
             : "Slug redirects to an existing skill. Choose a different slug.",
         );
       }
@@ -10655,7 +10691,7 @@ export const insertVersion = internalMutation({
           ownerPublisherId: skill.ownerPublisherId,
           ownerUserId: skill.ownerUserId,
         });
-        throw new ConvexError(buildSlugTakenErrorMessage(skill, owner));
+        throw new ConvexError(await buildSlugTakenErrorMessage(ctx, skill, owner));
       }
 
       // Destination admin check: publishing into a publisher only requires
@@ -10726,7 +10762,7 @@ export const insertVersion = internalMutation({
         ownerPublisherId: skill.ownerPublisherId,
         ownerUserId: skill.ownerUserId,
       });
-      const slugTakenMessage = buildSlugTakenErrorMessage(skill, owner);
+      const slugTakenMessage = await buildSlugTakenErrorMessage(ctx, skill, owner);
 
       // Check GitHub identity FIRST so ownership healing works even when the
       // previous owner record is deleted/deactivated (e.g. duplicate Convex Auth
@@ -11906,11 +11942,14 @@ export const listByDateRange = internalQuery({
       );
     }
 
+    const page = [];
+    for (const digest of result.page) {
+      if (isExportableSkillDigest(digest) && (await isPublicSkillWithSource(ctx, digest))) {
+        page.push({ ...digest, stats: readSkillStats(digest) });
+      }
+    }
     return {
-      page: result.page.filter(isExportableSkillDigest).map((digest) => ({
-        ...digest,
-        stats: readSkillStats(digest),
-      })),
+      page,
       nextCursor,
       hasMore: result.hasMore,
     };
@@ -11922,6 +11961,7 @@ function isExportableSkillDigest(
     Doc<"skillSearchDigest">,
     | "latestVersionId"
     | "installKind"
+    | "githubCurrentRepo"
     | "githubCurrentStatus"
     | "githubScanStatus"
     | "softDeletedAt"

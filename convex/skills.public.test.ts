@@ -230,6 +230,7 @@ function makeCtx(args: {
   ownerPublisher?: Record<string, unknown> | null;
   membership?: Record<string, unknown> | null;
   latestVersion?: Record<string, unknown> | null;
+  githubSource?: Record<string, unknown> | null;
   githubScan?: Record<string, unknown> | null;
   skillDailyStats?: Array<Record<string, unknown>>;
   skillsById?: Record<string, Record<string, unknown>>;
@@ -273,6 +274,7 @@ function makeCtx(args: {
     if (id === args.skill.ownerPublisherId) return args.ownerPublisher ?? null;
     if (id === args.skill.ownerUserId) return args.owner;
     if (id === args.skill.latestVersionId) return args.latestVersion ?? null;
+    if (id === args.skill.githubSourceId) return args.githubSource ?? null;
     return null;
   });
   return { db: { query, get } } as never;
@@ -323,6 +325,7 @@ function makeGitHubScanCtx(contentHash: string, currentCommit: string, scanOrigi
   return makeCtx({
     skill: makeSkill({
       installKind: "github",
+      githubSourceId: "githubSkillSources:1",
       githubPath: "skills/demo",
       githubCurrentCommit: currentCommit,
       githubCurrentContentHash: contentHash,
@@ -335,6 +338,7 @@ function makeGitHubScanCtx(contentHash: string, currentCommit: string, scanOrigi
       },
     }),
     owner: makeOwner("users:1", "demo-owner"),
+    githubSource: { _id: "githubSkillSources:1", repo: "demo-owner/skills" },
     githubScan: {
       _id: "githubSkillScans:1",
       skillId: "skills:1",

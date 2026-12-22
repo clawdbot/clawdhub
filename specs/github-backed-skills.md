@@ -109,9 +109,12 @@ GitHub repository from the stored redirect target. They remain external until
 the matching GitHub-backed skill has a clean ClawHub verdict for its current
 pinned source, then resolve dynamically by canonical repository plus exact path.
 An incident hold blocks both external and promoted alias reads. Alias resolution
-requires one completed clean `githubSkillScans` row matching the native skill,
-source ID, path, commit, and current folder hash, with a linked worker request
-ID. The deterministic claim fixture can use its labeled synthetic evidence
+requires one completed clean `githubSkillScans` row for the native skill and
+current folder hash, with a linked worker request ID. It preserves the native
+content-hash scan lifecycle across commit-only refreshes. A changed source or
+path must be bound to that same scan by the current promoted candidate, or be
+a path move within the legacy NVIDIA source, which updates the current native
+pointer directly. The deterministic claim fixture can use its labeled synthetic evidence
 only under the existing local/permanent-Test fixture policy. It checks the current source
 repository and returns only the public canonical route and reference on redirects.
 No hosted archive or duplicated alias/adoption row is created for GitHub-backed content.
@@ -120,7 +123,11 @@ The LeaderboardCoup source hold also applies to native GitHub import, Repo Sync,
 and current or historical native GitHub installation and download handoffs.
 Both the requested repository and GitHub's canonical repository are checked
 before source content is imported. A scan or `--force-install` cannot override
-the source hold.
+the source hold. Native discovery digests carry the current repository. Reads of
+older GitHub digests resolve the native skill and, when needed, its source before
+returning or counting it. Public native listings, detail, and content reads also
+resolve a repository inherited from a legacy source. Hosted digests and GitHub
+digests with a projected repository continue to use the digest-only visibility check.
 
 `skills` stores the public catalog row and install state:
 

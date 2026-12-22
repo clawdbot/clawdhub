@@ -22,7 +22,7 @@ import {
   getSkillBySlugForPublisher,
   resolvePublisherByOwnerHandle,
 } from "./lib/skills/slugResolution";
-import { isPublicSkillDoc } from "./lib/skillSafety";
+import { isPublicSkillWithSource } from "./lib/skillSafety";
 import type { PublicSkillEntry } from "./skills";
 import { readBoundedTemplateCategoryPage } from "./templateCatalogPage";
 
@@ -74,7 +74,9 @@ function publicSkillRefReader(ctx: QueryCtx) {
     const live = await getSkillBySlugForPublisher(ctx, skill.slug, publisher, {
       onHistoryConflict: "omit",
     });
-    return live?._id === skill._id && isPublicSkillDoc(live) ? `@${handle}/${skill.slug}` : null;
+    return live?._id === skill._id && (await isPublicSkillWithSource(ctx, live))
+      ? `@${handle}/${skill.slug}`
+      : null;
   };
 }
 

@@ -4,7 +4,9 @@ import { ConvexError } from "convex/values";
 import { zipSync } from "fflate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTableStore, type TestDbRow as Row } from "../src/__tests__/helpers/convexDb";
+import { getTestHandler } from "../src/__tests__/helpers/convexHandler";
 import { chainEq } from "../src/__tests__/helpers/convexQuery";
+import { getSkillsShAliasTargetInternal } from "./githubSkillSources";
 import {
   __test,
   applyGitHubSkillSourceSyncHandler,
@@ -4422,6 +4424,9 @@ description: Build HTML artifacts.
     const contentHash = snapshot.skills[0]?.contentHash;
     const { db, tables } = createDb({
       githubSkillSources: [createNvidiaSource()],
+      publishers: [
+        { _id: "publishers:nvidia", kind: "org", handle: "nvidia", displayName: "NVIDIA" },
+      ],
       skills: [
         createAiqDeploySkill({
           githubCurrentCommit: "1".repeat(40),
@@ -4445,8 +4450,28 @@ description: Build HTML artifacts.
           updatedAt: 7,
         },
       ],
+      githubSkillScans: [
+        {
+          _id: "githubSkillScans:aiq-deploy",
+          skillId: "skills:aiq-deploy",
+          githubSourceId: "githubSkillSources:nvidia",
+          contentHash,
+          commit: "1".repeat(40),
+          path: "skills/aiq-deploy",
+          status: "clean",
+          skillScanRequestId: "skillScanRequests:aiq-deploy",
+          completedAt: 7,
+          createdAt: 7,
+          updatedAt: 7,
+        },
+      ],
     });
 
+    const alias = getTestHandler<{ repo: string; path: string }>(getSkillsShAliasTargetInternal);
+    const aliasArgs = { repo: "nvidia/skills", path: "skills/aiq-deploy" };
+    await expect(alias({ db }, aliasArgs)).resolves.toMatchObject({
+      canonicalRef: "@nvidia/aiq-deploy",
+    });
     await applyGitHubSkillSourceSyncHandler({ db } as never, createNvidiaSyncArgs(snapshot));
 
     expect(tables.githubSkillContents[0]).toMatchObject({
@@ -4456,6 +4481,11 @@ description: Build HTML artifacts.
       githubContentHash: contentHash,
       fetchedAt: 123,
       updatedAt: 123,
+    });
+    expect(tables.githubSkillScans[0]).toMatchObject({ commit: "1".repeat(40), status: "clean" });
+    await expect(alias({ db }, aliasArgs)).resolves.toMatchObject({
+      canonicalRef: "@nvidia/aiq-deploy",
+      skill: { githubCurrentCommit: "2".repeat(40) },
     });
   });
 

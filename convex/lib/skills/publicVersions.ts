@@ -7,7 +7,7 @@ import {
   isPublicSkillVersionAvailableForSkill,
   isSkillVersionForSkill,
 } from "../skillFileAccess";
-import { isPublicSkillDoc } from "../skillSafety";
+import { isPublicSkillWithSource } from "../skillSafety";
 
 export type PublicSkillVersionSelection =
   | { status: "available"; skill: Doc<"skills">; version: Doc<"skillVersions"> }
@@ -95,7 +95,7 @@ export async function getPublicSkillMetadataOwner(
   const isMalwareBlocked =
     skill.moderationVerdict === "malicious" ||
     (skill.moderationFlags?.includes("blocked.malware") ?? false);
-  if (!isMalwareBlocked && !isPublicSkillDoc(skill)) return null;
+  if (!isMalwareBlocked && !(await isPublicSkillWithSource(ctx, skill))) return null;
   return toPublicPublisher(
     await getOwnerPublisher(ctx, {
       ownerPublisherId: skill.ownerPublisherId,

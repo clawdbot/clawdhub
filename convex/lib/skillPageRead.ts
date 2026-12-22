@@ -18,7 +18,7 @@ import {
   resolvePublisherByOwnerHandle,
   type LegacyAmbiguousSkillMatch,
 } from "./skills/slugResolution";
-import { isSkillReviewFlagged, isPublicSkillDoc } from "./skillSafety";
+import { isSkillReviewFlagged, isPublicSkillWithSource } from "./skillSafety";
 import { readSkillStats } from "./skillStats";
 
 export type PublicSkillVersionParsed = {
@@ -84,7 +84,7 @@ export async function resolveSkillBySlugOrAlias(
 async function loadPublicSkillReference(ctx: QueryCtx, skillId: Id<"skills"> | null | undefined) {
   if (!skillId) return null;
   const skill = await ctx.db.get(skillId);
-  if (!isPublicSkillDoc(skill)) return null;
+  if (!skill || !(await isPublicSkillWithSource(ctx, skill))) return null;
 
   const owner = toPublicPublisher(
     await getOwnerPublisher(ctx, {
@@ -308,7 +308,10 @@ export async function readSkillPageBySlug(
   const githubSource = skill.githubSourceId ? await ctx.db.get(skill.githubSourceId) : null;
   const githubSourceRepo = skill.githubCurrentRepo ?? githubSource?.repo;
 
-  const publicSkill = toPublicSkill({ ...skill, badges });
+  const publicSkill =
+    skill.installKind === "github" && !githubSourceRepo
+      ? null
+      : toPublicSkill({ ...skill, badges, githubCurrentRepo: githubSourceRepo });
 
   // Determine moderation state
   const isPendingScan =

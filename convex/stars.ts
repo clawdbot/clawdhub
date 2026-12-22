@@ -5,7 +5,7 @@ import { internalMutation, mutation, query } from "./functions";
 import { getOptionalActiveAuthUserId, requireUser } from "./lib/access";
 import { toPublicSkill } from "./lib/public";
 import { bumpLiveHourlySkillStats, ensureHourlyStatsState } from "./lib/skillHourlyStats";
-import { isPublicSkillDoc } from "./lib/skillSafety";
+import { isPublicSkillWithSource } from "./lib/skillSafety";
 import { applySkillStatDeltas } from "./lib/skillStats";
 import { adjustUserSkillStatsForSkillChange } from "./lib/userSkillStats";
 
@@ -68,7 +68,7 @@ export const toggle = mutation({
       return { starred: false };
     }
 
-    if (!isPublicSkillDoc(skill)) throw new Error("Skill not found");
+    if (!(await isPublicSkillWithSource(ctx, skill))) throw new Error("Skill not found");
 
     const hourlyState = await ensureHourlyStatsState(ctx);
     const createdAt = Date.now();
@@ -97,6 +97,7 @@ export const listByUser = query({
     const skills: NonNullable<ReturnType<typeof toPublicSkill>>[] = [];
     for (const star of stars) {
       const skill = await ctx.db.get(star.skillId);
+      if (!skill || !(await isPublicSkillWithSource(ctx, skill))) continue;
       const publicSkill = toPublicSkill(skill);
       if (!publicSkill) continue;
       skills.push(publicSkill);
@@ -109,7 +110,9 @@ export const addStarInternal = internalMutation({
   args: { userId: v.id("users"), skillId: v.id("skills") },
   handler: async (ctx, args) => {
     const skill = await ctx.db.get(args.skillId);
-    if (!skill || !isPublicSkillDoc(skill)) throw new ConvexError("Skill not found");
+    if (!skill || !(await isPublicSkillWithSource(ctx, skill))) {
+      throw new ConvexError("Skill not found");
+    }
     const existing = await ctx.db
       .query("stars")
       .withIndex("by_skill_user", (q) => q.eq("skillId", args.skillId).eq("userId", args.userId))
