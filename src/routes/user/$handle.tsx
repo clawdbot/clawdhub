@@ -37,6 +37,7 @@ import { Container } from "../../components/layout/Container";
 import { MarketplaceIcon } from "../../components/MarketplaceIcon";
 import { OfficialBadge, OfficialTag } from "../../components/OfficialBadge";
 import { PluginListItem } from "../../components/PluginListItem";
+import { PublisherCategoryStandings } from "../../components/PublisherCategoryStandings";
 import { BrowseResultsSkeleton } from "../../components/skeletons/BrowseResultsSkeleton";
 import { SkillListItem } from "../../components/SkillListItem";
 import { SkillReportDialog } from "../../components/SkillReportDialog";
@@ -773,6 +774,12 @@ export function PublisherProfilePage({
         : catalogTab === "templates"
           ? (publisher.stats.templates ?? 0)
           : publisher.stats.skills;
+  const visiblePublishedItems =
+    catalogGroups.length > 1
+      ? catalogGroups
+          .filter((group) => selectedCatalogGroup === "all" || group.key === selectedCatalogGroup)
+          .flatMap((group) => group.items)
+      : filteredItems;
   const showCatalogSearch = catalogCount >= CATALOG_SEARCH_THRESHOLD;
   const catalogTabOptions = buildCatalogTabOptions(publisher);
 
@@ -901,6 +908,13 @@ export function PublisherProfilePage({
               </div>
             </div>
           </section>
+
+          {catalogTab !== "stars" && !isLoadingCatalog ? (
+            <PublisherCategoryStandings
+              kind={PUBLISHED_KIND[catalogTab]}
+              items={visiblePublishedItems}
+            />
+          ) : null}
 
           <div className="publisher-profile-tab-bar">
             <BrowseControls>
