@@ -466,7 +466,15 @@ const nativeSkillSearch = {
     // Keep ordinary first-page and load-more requests ranking the same recall pool
     // before slicing, so expanding the display limit does not reshuffle the prefix.
     const recallLimit = Math.max(limit, MIN_STABLE_SEARCH_RECALL_LIMIT);
-    const directMatchesRead = settleSearchReads([
+    const [
+      rawExactSlugMatches,
+      rawDirectPrefixMatches,
+      {
+        exactMatches: semanticMatches,
+        scoreById: vectorScoresById,
+        scoreBySkillId: vectorScoresBySkillId,
+      },
+    ] = await settleSearchReads([
       isSlugLikeQuery(query)
         ? (ctx.runQuery(internal.search.getExactSkillSlugMatch, {
             slug: query.toLowerCase(),
@@ -486,69 +494,6 @@ const nativeSkillSearch = {
         officialOnly: args.officialOnly,
         createdAfter: args.createdAfter,
       }) as Promise<SkillSearchEntry[]>,
-    ]).then(([rawExactSlugMatches, rawDirectPrefixMatches]) => {
-      const exactSlugMatches = (
-        Array.isArray(rawExactSlugMatches)
-          ? rawExactSlugMatches
-          : rawExactSlugMatches
-            ? [rawExactSlugMatches]
-            : []
-      ).filter(
-        (entry) =>
-          (!args.highlightedOnly || isSkillHighlighted(entry.skill)) &&
-          (!args.excludePendingScan || entry.skill.githubScanStatus !== "pending") &&
-          matchesNativeSearchEligibility(entry, args),
-      );
-      const directPrefixMatches = rawDirectPrefixMatches.filter(
-        (entry) =>
-          (!args.excludePendingScan || entry.skill.githubScanStatus !== "pending") &&
-          matchesNativeSearchEligibility(entry, args),
-      );
-      return exactSlugMatches.length > 0
-        ? mergeUniqueBySkillId(exactSlugMatches, directPrefixMatches)
-        : directPrefixMatches;
-    });
-    const readFallback = () =>
-      preparedFallback
-        ? preparedFallback()
-        : (ctx.runQuery(internal.search.lexicalFallbackSkills, {
-            query,
-            queryTokens,
-            limit: Math.min(
-              Math.max(recallLimit * FALLBACK_RECALL_MULTIPLIER, MIN_FALLBACK_SCAN_LIMIT),
-              FALLBACK_SCAN_LIMIT,
-            ),
-            highlightedOnly: args.highlightedOnly,
-            nonSuspiciousOnly: args.nonSuspiciousOnly,
-            excludePendingScan: args.excludePendingScan,
-            skipExactSlugLookup: true,
-            categorySlug,
-            topic,
-            officialOnly: args.officialOnly,
-            createdAfter: args.createdAfter,
-          }) as Promise<SkillSearchEntry[]>);
-    let earlyFallback: Promise<SkillSearchEntry[] | null> | undefined;
-    const maybeStartFallback = (maxVectorMatches: number) => {
-      // Report workers coordinate their own fallback batch. For ordinary
-      // search, each distinct vector id can hydrate at most one match. Start
-      // fallback only when even the upper bound cannot fill the recall pool.
-      if (preparedFallback || maxVectorMatches >= recallLimit) return;
-      earlyFallback = directMatchesRead.then((directMatches) =>
-        directMatches.length + maxVectorMatches < recallLimit ? readFallback() : null,
-      );
-      // Defer failure propagation until both primary lanes are settled.
-      void earlyFallback.catch(() => {});
-    };
-
-    const [
-      directMatches,
-      {
-        exactMatches: semanticMatches,
-        scoreById: vectorScoresById,
-        scoreBySkillId: vectorScoresBySkillId,
-      },
-    ] = await settleSearchReads([
-      directMatchesRead,
       (async () => {
         let vector: number[] | null;
         try {
@@ -589,11 +534,6 @@ const nativeSkillSearch = {
               .map((r) => r._id)
               .filter((id) => !seenEmbeddingIds.has(id));
             for (const id of newEmbeddingIds) seenEmbeddingIds.add(id);
-            const nextLimit =
-              results.length < candidateLimit
-                ? null
-                : getNextCandidateLimit(candidateLimit, maxCandidate);
-            if (nextLimit === null) maybeStartFallback(seenEmbeddingIds.size);
 
             if (newEmbeddingIds.length > 0) {
               const newEntries = (await ctx.runQuery(internal.search.hydrateResults, {
@@ -636,21 +576,64 @@ const nativeSkillSearch = {
               ]),
             );
 
-            if (exactMatches.length >= recallLimit || nextLimit === null) break;
+            if (exactMatches.length >= recallLimit || results.length < candidateLimit) {
+              break;
+            }
+
+            const nextLimit = getNextCandidateLimit(candidateLimit, maxCandidate);
+            if (!nextLimit) break;
             candidateLimit = nextLimit;
           }
         }
 
         return { exactMatches, scoreById, scoreBySkillId };
       })(),
-    ]).catch(async (error: unknown) => {
-      if (earlyFallback) await Promise.allSettled([earlyFallback]);
-      throw error;
-    });
+    ]);
+    const exactSlugMatches = (
+      Array.isArray(rawExactSlugMatches)
+        ? rawExactSlugMatches
+        : rawExactSlugMatches
+          ? [rawExactSlugMatches]
+          : []
+    ).filter(
+      (entry) =>
+        (!args.highlightedOnly || isSkillHighlighted(entry.skill)) &&
+        (!args.excludePendingScan || entry.skill.githubScanStatus !== "pending") &&
+        matchesNativeSearchEligibility(entry, args),
+    );
+    const directPrefixMatches = rawDirectPrefixMatches.filter(
+      (entry) =>
+        (!args.excludePendingScan || entry.skill.githubScanStatus !== "pending") &&
+        matchesNativeSearchEligibility(entry, args),
+    );
+
+    const directMatches =
+      exactSlugMatches.length > 0
+        ? mergeUniqueBySkillId(exactSlugMatches, directPrefixMatches)
+        : directPrefixMatches;
     const primaryMatches = mergeUniqueBySkillId(directMatches, semanticMatches);
 
     const fallbackMatches =
-      primaryMatches.length >= recallLimit ? [] : ((await earlyFallback) ?? (await readFallback()));
+      primaryMatches.length >= recallLimit
+        ? []
+        : preparedFallback
+          ? await preparedFallback()
+          : ((await ctx.runQuery(internal.search.lexicalFallbackSkills, {
+              query,
+              queryTokens,
+              limit: Math.min(
+                Math.max(recallLimit * FALLBACK_RECALL_MULTIPLIER, MIN_FALLBACK_SCAN_LIMIT),
+                FALLBACK_SCAN_LIMIT,
+              ),
+              highlightedOnly: args.highlightedOnly,
+              nonSuspiciousOnly: args.nonSuspiciousOnly,
+              excludePendingScan: args.excludePendingScan,
+              skipExactSlugLookup: true,
+              categorySlug,
+              topic,
+              officialOnly: args.officialOnly,
+              createdAfter: args.createdAfter,
+            })) as SkillSearchEntry[]);
     const mergedMatches = mergeUniqueBySkillId(primaryMatches, fallbackMatches).filter(
       (entry) =>
         matchesCatalogFilters(entry.skill, categorySlug, topic) &&
@@ -891,27 +874,22 @@ function rankCanonicalSkillCandidates<T extends CanonicalSkillSearchCandidate>(
   return ranked;
 }
 
-export async function runCanonicalSkillSearch(
-  ctx: ActionCtx,
-  args: SkillSearchArgs,
-): Promise<CanonicalSkillSearchResult[]> {
-  const candidates = await readCanonicalSkillCandidates(ctx, args);
-  return rankCanonicalSkillCandidates(
-    args,
-    candidates,
-    await readCanonicalSkillUsage(ctx, candidates),
-  ).map(({ relevance: _relevance, rolling60DayInstalls, bookmarks, ...result }) => ({
-    ...result,
-    metrics:
-      result.source === "clawhub"
-        ? { ...result.metrics, rolling60DayInstalls, bookmarks }
-        : result.metrics,
-  }));
-}
-
 export const searchSkills: ReturnType<typeof action> = action({
   args: skillSearchArgs,
-  handler: runCanonicalSkillSearch,
+  handler: async (ctx, args): Promise<CanonicalSkillSearchResult[]> => {
+    const candidates = await readCanonicalSkillCandidates(ctx, args);
+    return rankCanonicalSkillCandidates(
+      args,
+      candidates,
+      await readCanonicalSkillUsage(ctx, candidates),
+    ).map(({ relevance: _relevance, rolling60DayInstalls, bookmarks, ...result }) => ({
+      ...result,
+      metrics:
+        result.source === "clawhub"
+          ? { ...result.metrics, rolling60DayInstalls, bookmarks }
+          : result.metrics,
+    }));
+  },
 });
 
 function createReportFallbackReads(ctx: ActionCtx) {
@@ -1387,63 +1365,56 @@ export const directPrefixSkillMatches = internalQuery({
       digestReads.set(skillId, read);
       return read;
     };
-    const tokenMatches = new Map<Id<"skillSearchDigest">, boolean>();
-    const directMatches = new Map<Id<"skillSearchDigest">, boolean>();
-    const passesAllQueryTokens = (digest: Doc<"skillSearchDigest">) => {
-      const cached = tokenMatches.get(digest._id);
-      if (cached !== undefined) return cached;
-      const matches =
-        queryTokens.length === 0 ||
-        matchesExactTokens(queryTokens, [
-          digest.displayName,
-          digest.slug,
-          digest.summary,
-          ...(digest.categories ?? []),
-          ...(digest.topics ?? []),
-        ]);
-      tokenMatches.set(digest._id, matches);
-      return matches;
-    };
-    const matchesSharedRecallFilters = (digest: Doc<"skillSearchDigest">) =>
-      !shouldExcludeSkillFromPublicBrowse(digest) &&
-      (!args.highlightedOnly || isSkillHighlighted(digest)) &&
-      matchesCreatedAfter(digest, args.createdAfter) &&
-      matchesCatalogFilters(digest, categorySlug, topic);
+    const passesAllQueryTokens = (digest: Doc<"skillSearchDigest">) =>
+      queryTokens.length === 0 ||
+      matchesExactTokens(queryTokens, [
+        digest.displayName,
+        digest.slug,
+        digest.summary,
+        ...(digest.categories ?? []),
+        ...(digest.topics ?? []),
+      ]);
     const matchesDirectRecallFilters = (digest: Doc<"skillSearchDigest">) => {
-      // Keep each index's independent quota, but evaluate the same complete
-      // digest only once in this transaction, even if every text index finds it.
-      const cached = directMatches.get(digest._id);
-      if (cached !== undefined) return cached;
-      const matches = matchesSharedRecallFilters(digest) && passesAllQueryTokens(digest);
-      directMatches.set(digest._id, matches);
-      return matches;
-    };
-    const matchesCuratedRecallFilters = (digest: Doc<"skillSearchDigest">) => {
-      if (!matchesSharedRecallFilters(digest)) return false;
+      const skill = digestToHydratableSkill(digest);
       return (
-        classifyCanonicalSkillSearchMatch(args.query, {
-          identities: [digest.slug],
-          name: digest.displayName,
-          slug: digest.slug,
-          taxonomy: [...(digest.categories ?? []), ...(digest.topics ?? [])],
-          summary: digest.summary ?? null,
-        }) !== null
+        !shouldExcludeSkillFromPublicBrowse(skill) &&
+        (!args.highlightedOnly || isSkillHighlighted(skill)) &&
+        matchesCreatedAfter(skill, args.createdAfter) &&
+        passesAllQueryTokens(digest) &&
+        matchesCatalogFilters(skill, categorySlug, topic)
       );
     };
-    const readCuratedRows = () =>
-      (args.nonSuspiciousOnly
-        ? ctx.db
-            .query("curatedSkillSearchDigest")
-            .withIndex("by_nonsuspicious_updated", (q) =>
-              q.eq("softDeletedAt", undefined).eq("isSuspicious", false),
-            )
-        : ctx.db
-            .query("curatedSkillSearchDigest")
-            .withIndex("by_active_updated", (q) => q.eq("softDeletedAt", undefined))
+    const matchesCuratedRecallFilters = (digest: Doc<"skillSearchDigest">) => {
+      const skill = digestToHydratableSkill(digest);
+      const relevance = classifyCanonicalSkillSearchMatch(args.query, {
+        identities: [digest.slug],
+        name: digest.displayName,
+        slug: digest.slug,
+        taxonomy: [...(digest.categories ?? []), ...(digest.topics ?? [])],
+        summary: digest.summary ?? null,
+      });
+      return (
+        relevance !== null &&
+        !shouldExcludeSkillFromPublicBrowse(skill) &&
+        (!args.highlightedOnly || isSkillHighlighted(skill)) &&
+        matchesCreatedAfter(skill, args.createdAfter) &&
+        matchesCatalogFilters(skill, categorySlug, topic)
+      );
+    };
+    const loadCuratedDigests = async () => {
+      const rows = await (
+        args.nonSuspiciousOnly
+          ? ctx.db
+              .query("curatedSkillSearchDigest")
+              .withIndex("by_nonsuspicious_updated", (q) =>
+                q.eq("softDeletedAt", undefined).eq("isSuspicious", false),
+              )
+          : ctx.db
+              .query("curatedSkillSearchDigest")
+              .withIndex("by_active_updated", (q) => q.eq("softDeletedAt", undefined))
       )
         .order("desc")
         .take(MAX_FILTERED_DIRECT_SKILL_SCAN_CANDIDATES);
-    const loadCuratedDigests = async (rows: Awaited<ReturnType<typeof readCuratedRows>>) => {
       const digests = await Promise.all(rows.map((row) => loadDigest(row.skillId)));
       return selectEligible(
         digests.filter(
@@ -1463,7 +1434,7 @@ export const directPrefixSkillMatches = internalQuery({
     );
     const directScanLimit = (candidateLimit: number) =>
       needsExpandedRecall ? MAX_FILTERED_DIRECT_SKILL_SCAN_CANDIDATES : candidateLimit;
-    const readTopicRows = (recallTopic: string, usePrefix: boolean, limit: number) => {
+    const loadTopicDigests = async (recallTopic: string, usePrefix: boolean, limit: number) => {
       const createQuery = () =>
         args.nonSuspiciousOnly
           ? ctx.db
@@ -1493,12 +1464,7 @@ export const directPrefixSkillMatches = internalQuery({
               )
               .order("desc");
       const scanLimit = needsExpandedRecall ? MAX_FILTERED_DIRECT_SKILL_SCAN_CANDIDATES : limit;
-      return createQuery().take(scanLimit);
-    };
-    const loadTopicDigests = async (
-      rows: Awaited<ReturnType<typeof readTopicRows>>,
-      limit: number,
-    ) => {
+      const rows = await createQuery().take(scanLimit);
       const digests = await Promise.all(rows.map((row) => loadDigest(row.skillId)));
       return selectEligible(
         digests.filter(
@@ -1514,7 +1480,13 @@ export const directPrefixSkillMatches = internalQuery({
     const collectDirectCandidates = (
       createQuery: SkillDigestCandidateQueryFactory,
       limit: number,
-    ) => ({ rows: createQuery().take(directScanLimit(limit)), limit });
+    ) =>
+      collectFilteredSkillDigestCandidates(createQuery, {
+        limit,
+        scanLimit: directScanLimit(limit),
+        matches: matchesDirectRecallFilters,
+        selectEligible,
+      });
 
     const collectPrefixCandidates = (
       suffix: keyof typeof SKILL_PREFIX_FIELDS,
@@ -1543,15 +1515,25 @@ export const directPrefixSkillMatches = internalQuery({
       );
     };
 
-    const directSources = [
+    const [
+      curatedDigests,
+      slugDigests,
+      displayNameDigests,
+      slugFirstTokenDigests,
+      displayNameFirstTokenDigests,
+      ftDisplayNameDigests,
+      ftSlugDigests,
+      exactTopicDigestPages,
+    ] = await Promise.all([
+      loadCuratedDigests(),
       collectPrefixCandidates("slug", normalizedQuery, upperBound),
       collectPrefixCandidates("display_name", normalizedQuery, upperBound),
       firstTokenUpperBound
         ? collectPrefixCandidates("slug_first_token", firstToken, firstTokenUpperBound)
-        : { rows: Promise.resolve([]), limit: 0 },
+        : Promise.resolve([]),
       firstTokenUpperBound
         ? collectPrefixCandidates("display_name_first_token", firstToken, firstTokenUpperBound)
-        : { rows: Promise.resolve([]), limit: 0 },
+        : Promise.resolve([]),
       // Full-text search on displayName — matches any token at any position.
       // Resolves Bug (non-first-token undiscoverable) by leveraging the
       // Convex inverted index added in `search_by_display_name`.
@@ -1593,34 +1575,10 @@ export const directPrefixSkillMatches = internalQuery({
                 ),
         MAX_DIRECT_SKILL_FULL_TEXT_CANDIDATES,
       ),
-    ];
-    const [curatedRows, directPages, exactTopicPages] = await Promise.all([
-      readCuratedRows(),
-      Promise.all(directSources.map((source) => source.rows)),
       Promise.all(
         exactRecallTopics.map((recallTopic) =>
-          readTopicRows(recallTopic, false, MAX_DIRECT_SKILL_TOPIC_CANDIDATES),
+          loadTopicDigests(recallTopic, false, MAX_DIRECT_SKILL_TOPIC_CANDIDATES),
         ),
-      ),
-    ]);
-    // These index reads return complete canonical digests from the same
-    // transaction. Only indirect IDs not already present require a lookup.
-    for (const page of directPages) {
-      for (const digest of page) {
-        if (!digestReads.has(digest.skillId)) {
-          digestReads.set(digest.skillId, Promise.resolve(digest));
-        }
-      }
-    }
-    const [curatedDigests, directDigestPages, exactTopicDigestPages] = await Promise.all([
-      loadCuratedDigests(curatedRows),
-      Promise.all(
-        directPages.map((page, index) =>
-          selectEligible(page.filter(matchesDirectRecallFilters), directSources[index].limit),
-        ),
-      ),
-      Promise.all(
-        exactTopicPages.map((page) => loadTopicDigests(page, MAX_DIRECT_SKILL_TOPIC_CANDIDATES)),
       ),
     ]);
     const queryExactTopicDigests = topicQuery
@@ -1629,18 +1587,20 @@ export const directPrefixSkillMatches = internalQuery({
     const prefixTopicDigests =
       topicQuery && queryExactTopicDigests.length < MAX_DIRECT_SKILL_TOPIC_CANDIDATES
         ? await loadTopicDigests(
-            await readTopicRows(
-              topicQuery,
-              true,
-              MAX_DIRECT_SKILL_TOPIC_CANDIDATES - queryExactTopicDigests.length,
-            ),
+            topicQuery,
+            true,
             MAX_DIRECT_SKILL_TOPIC_CANDIDATES - queryExactTopicDigests.length,
           )
         : [];
     const seen = new Set<Id<"skills">>();
     const digests = [
       ...curatedDigests,
-      ...directDigestPages.flat(),
+      ...slugDigests,
+      ...displayNameDigests,
+      ...slugFirstTokenDigests,
+      ...displayNameFirstTokenDigests,
+      ...ftDisplayNameDigests,
+      ...ftSlugDigests,
       ...exactTopicDigestPages.flat(),
       ...prefixTopicDigests,
     ].filter((digest) => {
@@ -1895,8 +1855,10 @@ async function lexicalFallbackSkillsImpl(
   const addDigestCandidates = (digests: typeof recentByUpdated) => {
     for (const digest of digests) {
       if (seenSkillIds.has(digest.skillId)) continue;
+      const skill = digestToHydratableSkill(digest);
+      if (args.nonSuspiciousOnly && isSkillSuspicious(skill)) continue;
       seenSkillIds.add(digest.skillId);
-      candidates.push({ skill: digestToHydratableSkill(digest), digest });
+      candidates.push({ skill, digest });
     }
   };
   addDigestCandidates(recentByUpdated);

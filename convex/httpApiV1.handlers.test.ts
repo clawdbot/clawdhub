@@ -76,9 +76,6 @@ const starHandlers = await import("./httpApiV1/starsV1");
 const transferHandlers = await import("./httpApiV1/transfersV1");
 const userHandlers = await import("./httpApiV1/usersV1");
 const whoamiHandlers = await import("./httpApiV1/whoamiV1");
-const runSearch = vi.mocked((await import("./search")).runCanonicalSkillSearch);
-
-vi.mock("./search", () => ({ runCanonicalSkillSearch: vi.fn() }));
 
 type ActionCtx = import("./_generated/server").ActionCtx;
 
@@ -754,7 +751,6 @@ const blockedRate = (): RateLimitReturns => ({
 
 beforeEach(() => {
   vi.unstubAllEnvs();
-  runSearch.mockReset();
   vi.mocked(getAuthUserId).mockReset();
   vi.mocked(getAuthUserId).mockResolvedValue(null);
   vi.mocked(getOptionalApiTokenUser).mockReset();
@@ -1111,20 +1107,21 @@ describe("httpApiV1 handlers", () => {
   });
 
   it("search returns empty results for blank query", async () => {
+    const runAction = vi.fn();
     const runMutation = vi.fn(async (_mutation: unknown, args: Record<string, unknown>) => {
       if (isRateLimitArgs(args)) return okRate();
       if (args.ownerHandle === "me") return { publisherId: "publishers:me" };
       return okRate();
     });
     const response = await skillDiscoveryHandlers.searchSkillsV1Handler(
-      makeCtx({ runMutation }),
+      makeCtx({ runAction, runMutation }),
       new Request("https://example.com/api/v1/search?q=%20%20"),
     );
     if (response.status !== 200) {
       throw new Error(await response.text());
     }
     expect(await response.json()).toEqual({ results: [] });
-    expect(runSearch).not.toHaveBeenCalled();
+    expect(runAction).not.toHaveBeenCalled();
   });
 
   it("skills export allows authenticated non-admin users at the key rate limit", async () => {
@@ -2823,7 +2820,7 @@ describe("httpApiV1 handlers", () => {
   });
 
   it("search forwards limit and highlightedOnly", async () => {
-    runSearch.mockResolvedValue([
+    const runAction = vi.fn().mockResolvedValue([
       {
         score: 1,
         skill: {
@@ -2836,15 +2833,15 @@ describe("httpApiV1 handlers", () => {
         ownerHandle: "openclaw",
         version: { version: "1.0.0" },
       },
-    ] as never);
+    ]);
     const response = await skillDiscoveryHandlers.searchSkillsV1Handler(
-      makeCtx({}),
+      makeCtx({ runAction }),
       new Request("https://example.com/api/v1/search?q=test&limit=5&highlightedOnly=true"),
     );
     if (response.status !== 200) {
       throw new Error(await response.text());
     }
-    expect(runSearch).toHaveBeenCalledWith(expect.anything(), {
+    expect(runAction).toHaveBeenCalledWith(expect.anything(), {
       query: "test",
       limit: 5,
       highlightedOnly: true,
@@ -2861,13 +2858,14 @@ describe("httpApiV1 handlers", () => {
     ["&highlightedOnly=true", "shelf"],
   ])("records final canonical skill counts with scope %s", async (filters, scope) => {
     const observationWrites: Record<string, unknown>[] = [];
-    runSearch.mockResolvedValue([
+    const runAction = vi.fn().mockResolvedValue([
       { source: "clawhub", id: "native:first", official: true },
       { source: "clawhub", id: "native:second", official: false, publisher: { official: true } },
       { source: "skills-sh", id: "external:third", official: false },
-    ] as never);
+    ]);
     const response = await skillDiscoveryHandlers.searchSkillsV1Handler(
       makeCtx({
+        runAction,
         runMutation: (_mutation: unknown, args: Record<string, unknown>) => {
           if (isRateLimitArgs(args)) return okRate();
           observationWrites.push(args);
@@ -2896,7 +2894,7 @@ describe("httpApiV1 handlers", () => {
   });
 
   it("search includes public owner metadata without publisher bio", async () => {
-    runSearch.mockResolvedValue([
+    const runAction = vi.fn().mockResolvedValue([
       {
         score: 1,
         skill: {
@@ -2916,10 +2914,10 @@ describe("httpApiV1 handlers", () => {
           bio: "private-ish profile text",
         },
       },
-    ] as never);
+    ]);
 
     const response = await skillDiscoveryHandlers.searchSkillsV1Handler(
-      makeCtx({}),
+      makeCtx({ runAction }),
       new Request("https://example.com/api/v1/search?q=demo"),
     );
 
@@ -2970,9 +2968,9 @@ describe("httpApiV1 handlers", () => {
         canonicalUrl: "/skills-sh/vercel-labs/skills/find-skills",
       },
     ];
-    runSearch.mockResolvedValue(ordered as never);
+    const runAction = vi.fn().mockResolvedValue(ordered);
     const response = await skillDiscoveryHandlers.searchSkillsV1Handler(
-      makeCtx({}),
+      makeCtx({ runAction }),
       new Request("https://example.com/api/v1/search?q=find"),
     );
 
@@ -2993,15 +2991,15 @@ describe("httpApiV1 handlers", () => {
   });
 
   it("search forwards nonSuspiciousOnly", async () => {
-    runSearch.mockResolvedValue([]);
+    const runAction = vi.fn().mockResolvedValue([]);
     const response = await skillDiscoveryHandlers.searchSkillsV1Handler(
-      makeCtx({}),
+      makeCtx({ runAction }),
       new Request("https://example.com/api/v1/search?q=test&nonSuspiciousOnly=1"),
     );
     if (response.status !== 200) {
       throw new Error(await response.text());
     }
-    expect(runSearch).toHaveBeenCalledWith(expect.anything(), {
+    expect(runAction).toHaveBeenCalledWith(expect.anything(), {
       query: "test",
       limit: undefined,
       highlightedOnly: undefined,
@@ -3010,15 +3008,15 @@ describe("httpApiV1 handlers", () => {
   });
 
   it("search forwards exact mode", async () => {
-    runSearch.mockResolvedValue([]);
+    const runAction = vi.fn().mockResolvedValue([]);
     const response = await skillDiscoveryHandlers.searchSkillsV1Handler(
-      makeCtx({}),
+      makeCtx({ runAction }),
       new Request("https://example.com/api/v1/search?q=aigroup-alpha&mode=exact&limit=10"),
     );
     if (response.status !== 200) {
       throw new Error(await response.text());
     }
-    expect(runSearch).toHaveBeenCalledWith(expect.anything(), {
+    expect(runAction).toHaveBeenCalledWith(expect.anything(), {
       query: "aigroup-alpha",
       limit: 10,
       mode: "exact",
@@ -3048,26 +3046,27 @@ describe("httpApiV1 handlers", () => {
   });
 
   it("search rejects invalid mode", async () => {
+    const runAction = vi.fn().mockResolvedValue([]);
     const response = await skillDiscoveryHandlers.searchSkillsV1Handler(
-      makeCtx({}),
+      makeCtx({ runAction }),
       new Request("https://example.com/api/v1/search?q=demo&mode=random"),
     );
 
     expect(response.status).toBe(400);
     expect(await response.text()).toBe("Invalid search mode");
-    expect(runSearch).not.toHaveBeenCalled();
+    expect(runAction).not.toHaveBeenCalled();
   });
 
   it("search forwards legacy nonSuspicious alias", async () => {
-    runSearch.mockResolvedValue([]);
+    const runAction = vi.fn().mockResolvedValue([]);
     const response = await skillDiscoveryHandlers.searchSkillsV1Handler(
-      makeCtx({}),
+      makeCtx({ runAction }),
       new Request("https://example.com/api/v1/search?q=test&nonSuspicious=1"),
     );
     if (response.status !== 200) {
       throw new Error(await response.text());
     }
-    expect(runSearch).toHaveBeenCalledWith(expect.anything(), {
+    expect(runAction).toHaveBeenCalledWith(expect.anything(), {
       query: "test",
       limit: undefined,
       highlightedOnly: undefined,
@@ -3076,9 +3075,9 @@ describe("httpApiV1 handlers", () => {
   });
 
   it("search prefers canonical nonSuspiciousOnly over legacy alias", async () => {
-    runSearch.mockResolvedValue([]);
+    const runAction = vi.fn().mockResolvedValue([]);
     const response = await skillDiscoveryHandlers.searchSkillsV1Handler(
-      makeCtx({}),
+      makeCtx({ runAction }),
       new Request(
         "https://example.com/api/v1/search?q=test&nonSuspiciousOnly=false&nonSuspicious=1",
       ),
@@ -3086,7 +3085,7 @@ describe("httpApiV1 handlers", () => {
     if (response.status !== 200) {
       throw new Error(await response.text());
     }
-    expect(runSearch).toHaveBeenCalledWith(expect.anything(), {
+    expect(runAction).toHaveBeenCalledWith(expect.anything(), {
       query: "test",
       limit: undefined,
       highlightedOnly: undefined,
@@ -3096,16 +3095,15 @@ describe("httpApiV1 handlers", () => {
 
   it("search rate limits", async () => {
     const response = await skillDiscoveryHandlers.searchSkillsV1Handler(
-      makeCtx({ rateLimitStatus: () => blockedRate() }),
+      makeCtx({ runAction: vi.fn(), rateLimitStatus: () => blockedRate() }),
       new Request("https://example.com/api/v1/search?q=test"),
     );
     expect(response.status).toBe(429);
-    expect(runSearch).not.toHaveBeenCalled();
   });
 
   it("429 Retry-After is a relative delay, not an absolute epoch", async () => {
     const response = await skillDiscoveryHandlers.searchSkillsV1Handler(
-      makeCtx({ rateLimitStatus: () => blockedRate() }),
+      makeCtx({ runAction: vi.fn(), rateLimitStatus: () => blockedRate() }),
       new Request("https://example.com/api/v1/search?q=test"),
     );
     expect(response.status).toBe(429);

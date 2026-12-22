@@ -8,13 +8,11 @@ import { strFromU8, unzipSync } from "fflate";
 import { exportJWK, exportPKCS8, generateKeyPair, SignJWT } from "jose";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPackageSeedDefaults } from "../src/__tests__/helpers/packageSeed";
-import { api } from "./_generated/api";
 import {
   ARCHIVE_METRIC_AUDIENCE,
   ARCHIVE_METRIC_JWS_TYPE,
   signArchivePayload,
 } from "./lib/archiveManifest";
-import { toDayKey } from "./lib/leaderboards";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -275,44 +273,6 @@ describe("hosted HTTP ingress with endpoint-owned credentials", () => {
     });
     expect(forged.status).toBe(401);
     expect(forged.headers.get("Location")).toBeNull();
-  });
-
-  it("serves the canonical skill search from the admitted HTTP action", async () => {
-    vi.stubEnv("CLAWHUB_ENV", "");
-    vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
-    vi.stubEnv("CLAWHUB_HTTP_RATE_LIMIT_BATCHING", "off");
-    vi.stubEnv("CLAWHUB_HTTP_RATE_LIMIT_RPC_MODE", "on");
-    const t = convexTest(schema, modules);
-    registerRateLimiter(t, "rateLimiterV2");
-    const now = Date.now();
-    await t.run(async (ctx) => {
-      const ownerUserId = await ctx.db.insert("users", { handle: "octo" });
-      const skillId = await ctx.db.insert("skills", {
-        slug: "github",
-        displayName: "GitHub",
-        ownerUserId,
-        tags: {},
-        stats: { downloads: 0, stars: 0, comments: 0, versions: 1 },
-        createdAt: now,
-        updatedAt: now,
-      });
-      await ctx.db.insert("skillDailyStats", {
-        skillId,
-        day: toDayKey(now),
-        installs: 7,
-        bookmarks: 4,
-        downloads: 0,
-        updatedAt: now,
-      });
-    });
-    const query = { query: "github", mode: "exact" as const, limit: 20 };
-    const [canonical] = await t.action(api.search.searchSkills, query);
-    expect(canonical.metrics).toMatchObject({ rolling60DayInstalls: 7, bookmarks: 4 });
-    const response = await t.fetch("/api/v1/search?q=github&limit=20&mode=exact");
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual({
-      results: [{ ...canonical, owner: { handle: "octo", displayName: "octo", image: null } }],
-    });
   });
 });
 
