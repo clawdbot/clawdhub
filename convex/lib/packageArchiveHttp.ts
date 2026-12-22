@@ -15,6 +15,7 @@ export async function recordInstallSourceMetric(
   request: Request,
   pkg: Pick<PublicPackageDocLike, "_id" | "name" | "family">,
   viewerUserId: Id<"users"> | null,
+  downloadTime: number,
 ) {
   const source = parseInstallSource(request, pkg.family);
   if (!source || areDownloadMetricsPaused()) return;
@@ -24,7 +25,7 @@ export async function recordInstallSourceMetric(
     const { identityKind, identityHash, dayStart, occurredAt } = await buildDownloadMetricArgs({
       target: { kind: "package", id: pkg._id },
       identity,
-      now: Date.now(),
+      now: downloadTime,
     });
     await ctx.runMutation(internal.downloadMetrics.recordInstallSourceMetricInternal, {
       source,
@@ -56,14 +57,14 @@ export async function streamClawPackRelease(
   }
   const blob = await ctx.storage.get(release.clawpackStorageId);
   if (!blob) return text("ClawPack artifact not found", 404, rateHeaders);
+  const downloadTime = Date.now();
   try {
     const identity = getDownloadIdentity(request, viewerUserId ? String(viewerUserId) : null);
-    const now = Date.now();
     const metricArgs = identity
       ? await buildDownloadMetricArgs({
           target: { kind: "package", id: pkg._id },
           identity,
-          now,
+          now: downloadTime,
         })
       : null;
     // Serving a tarball proves distribution, not a completed installation.
@@ -73,7 +74,8 @@ export async function streamClawPackRelease(
   } catch {
     // Best-effort metric path; never fail package downloads.
   }
-  if (route === "download") await recordInstallSourceMetric(ctx, request, pkg, viewerUserId);
+  if (route === "download")
+    await recordInstallSourceMetric(ctx, request, pkg, viewerUserId, downloadTime);
   const headers: Record<string, string> = {
     "Content-Type": "application/octet-stream",
     "Content-Disposition": contentDispositionAttachment(

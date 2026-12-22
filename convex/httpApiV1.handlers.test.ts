@@ -15967,6 +15967,41 @@ describe("httpApiV1 handlers", () => {
     );
   });
 
+  it("keeps the source label on the ZIP download day across UTC midnight", async () => {
+    vi.stubEnv("TRUST_FORWARDED_IPS", "true");
+    const midnight = Date.UTC(2026, 11, 11);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(midnight - 1);
+    const writes: Record<string, unknown>[] = [];
+    const runMutation = vi.fn(async (mutation: unknown, args: Record<string, unknown>) => {
+      if (getFunctionName(mutation as never).startsWith("downloadMetrics:")) {
+        writes.push(args);
+        clock.mockReturnValue(midnight);
+      }
+      return okRate();
+    });
+    try {
+      const response = await __handlers.packagesGetRouterV1Handler(
+        makeCtx({
+          runQuery: makePackageDownloadQuery(),
+          runMutation,
+          storage: { get: vi.fn(async () => new Blob(["{}"])) },
+        }),
+        new Request(
+          "https://example.com/api/v1/packages/demo-plugin/download?installSource=openclaw-cli",
+          {
+            headers: { "cf-connecting-ip": "203.0.113.20" },
+          },
+        ),
+      );
+      expect(response.status).toBe(200);
+      await response.arrayBuffer();
+      const expected = { dayStart: Date.UTC(2026, 11, 10), occurredAt: midnight - 1 };
+      expect(writes).toMatchObject([expected, { ...expected, source: "openclaw-cli" }]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("returns a large package ZIP without an extra response buffer slice", async () => {
     vi.stubEnv("TRUST_FORWARDED_IPS", "true");
     vi.stubEnv("CLAWHUB_DOWNLOAD_METRICS_PAUSED", "");
