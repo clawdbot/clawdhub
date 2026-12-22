@@ -13,6 +13,7 @@ import {
   sortDashboardItems,
 } from "../components/dashboard/dashboardCatalog";
 import { DashboardCatalogView } from "../components/dashboard/DashboardCatalogView";
+import { DashboardDailyReport } from "../components/dashboard/DashboardDailyReport";
 import { downloadMetricQuerySelection } from "../components/dashboard/dashboardDownloadMetrics";
 import { DashboardDownloadsInsights } from "../components/dashboard/DashboardDownloadsInsights";
 import { DashboardHeader } from "../components/dashboard/DashboardHeader";
@@ -169,10 +170,6 @@ export function Dashboard() {
     skills.length > 0 &&
     skillsStatus === "CanLoadMore";
   const showAttentionStrip = kindFilter !== "attention" && attentionItems.length > 0;
-  const skillDownloadsTotal = skills.reduce((sum, skill) => sum + (skill.stats?.downloads ?? 0), 0);
-  const pluginDownloadsTotal = packages.reduce((sum, pkg) => sum + (pkg.stats.downloads ?? 0), 0);
-  const showDownloadInsights =
-    skillDownloadsTotal + pluginDownloadsTotal > 0 && downloadMetrics !== undefined;
 
   useEffect(() => {
     if (!search.view) {
@@ -228,8 +225,19 @@ export function Dashboard() {
     );
   }
 
+  const dailyReport = selectedPublisher?.publisher ? (
+    <DashboardDailyReport
+      key={me._id + ":" + activePublisherId}
+      handle={selectedPublisher.publisher.handle}
+    />
+  ) : null;
+
   if (isDashboardEmpty) {
-    return <DashboardWelcome ownerHandle={ownerHandle} publisherSelector={publisherSelector} />;
+    return (
+      <DashboardWelcome ownerHandle={ownerHandle} publisherSelector={publisherSelector}>
+        {dailyReport}
+      </DashboardWelcome>
+    );
   }
 
   return (
@@ -299,7 +307,7 @@ export function Dashboard() {
               ) : null}
             </DashboardInventorySection>
 
-            {showDownloadInsights && downloadMetrics ? (
+            {downloadMetrics ? (
               <div className="dashboard-downloads-mobile-slot">
                 <DashboardDownloadsInsights
                   skills={skills}
@@ -313,7 +321,7 @@ export function Dashboard() {
           </div>
         </div>
 
-        {showDownloadInsights && downloadMetrics ? (
+        {downloadMetrics ? (
           <div className="dashboard-downloads-desktop-slot">
             <DashboardDownloadsInsights
               skills={skills}
@@ -324,6 +332,7 @@ export function Dashboard() {
             />
           </div>
         ) : null}
+        {dailyReport}
       </main>
     </TooltipProvider>
   );
