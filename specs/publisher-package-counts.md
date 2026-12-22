@@ -29,10 +29,9 @@ The first-publication path is safe before the backfill finishes. The backfill is
 
 Templates are stored as packages, so `publishedPackages` counts plugins and templates together. That stored counter keeps its meaning for publisher lists, settings, and abuse scoring.
 
-The publisher profile lists the two kinds on separate tabs. `publishers.getProfileByHandle` reads the publisher's template search digests and adds two derived counts to the stored ones:
+The public profile and its share image do not use those stored distribution totals. They read the publisher's active skill and package indexes and apply the ordinary profile listing rules (not category-standing eligibility). Only listed rows contribute downloads, installs and stars. The package count includes both plugins and templates; blocked, private, consolidated and staged parents contribute nothing. Pending hosted skills require the same public fallback as the paginated Skills tab.
 
-- `templates` is the number of templates the Templates tab can list. Private templates are left out.
-- `plugins` is `packages` minus every published template, private ones included, because `publishedPackages` counted those too.
+A bounded read must finish before it can report an exact count. If the row, byte or version-lookup budget is exceeded, the API returns `null` for the affected counts and combined usage, not a partial sum or a synthetic zero. Unaffected counts remain available; tabs and pagination still work without badges.
 
 `publishers.listPublishedPage` applies the same split. `kind: "plugin"` returns every package family except templates, and `kind: "template"` returns only templates, linked at `/<publisher>/templates/<slug>`.
 

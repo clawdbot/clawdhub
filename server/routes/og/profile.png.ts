@@ -1,7 +1,7 @@
 import { defineEventHandler, getQuery, setHeader } from "h3";
 import { fetchImageDataUrl, fetchPublisherProfileImageDataUrl } from "../../og/fetchImageDataUrl";
 import { fetchPublisherOgMeta } from "../../og/fetchPublisherOgMeta";
-import { readOgDownloadsQuery, resolveOgDownloadsDisplay } from "../../og/formatOgStats";
+import { formatOgStat } from "../../og/formatOgStats";
 import { normalizeOgLogoDataUrl } from "../../og/normalizeLogoDataUrl";
 import { ensureResvgWasm, getClawHubLogoDataUrl, getPublisherFontBuffers } from "../../og/ogAssets";
 import { cleanString } from "../../og/ogRequest";
@@ -12,8 +12,6 @@ import { buildOgDownloadsStat } from "../../og/registryOgSvg";
 type OgQuery = {
   handle?: string;
   title?: string;
-  downloads?: string;
-  installs?: string;
   kind?: string;
   official?: string;
   orgState?: string;
@@ -63,12 +61,8 @@ export default defineEventHandler(async (event) => {
     readBooleanQuery(query.official) ||
     readOrganizationStateQuery(query.orgState) ||
     organizationImagesFromQuery.length > 0;
-  const needFetch =
-    !titleFromQuery ||
-    !readOgDownloadsQuery(query) ||
-    !avatarFromQuery ||
-    requestsTrustedPublisherState;
-  const meta = needFetch && convexUrl ? await fetchPublisherOgMeta(handle, convexUrl) : null;
+  // Existing share URLs can carry stale distribution totals. Only the public profile owns this stat.
+  const meta = convexUrl ? await fetchPublisherOgMeta(handle, convexUrl) : null;
   const fetchedTrustedPublisherState =
     Boolean(meta?.official) || (meta?.affiliations.length ?? 0) > 0;
   const useVerifiedPublisherState =
@@ -80,7 +74,6 @@ export default defineEventHandler(async (event) => {
     : titleFromQuery || meta?.displayName || handleLabel;
   const avatarUrl = verifiedMeta ? verifiedMeta.image : avatarFromQuery || meta?.image;
   const avatarKind = verifiedMeta ? verifiedMeta.kind : kindFromQuery || meta?.kind;
-  const statsQuery = useVerifiedPublisherState ? {} : query;
 
   const [clawHubLogoDataUrl, fontBuffers] = await Promise.all([
     getClawHubLogoDataUrl(),
@@ -114,7 +107,10 @@ export default defineEventHandler(async (event) => {
     handleLabel,
     organizationCount,
     organizationLogos: organizationLogoDataUrls,
-    stats: [buildOgDownloadsStat(resolveOgDownloadsDisplay(statsQuery, meta?.stats.downloads))],
+    stats:
+      typeof meta?.stats.downloads === "number"
+        ? [buildOgDownloadsStat(formatOgStat(meta.stats.downloads))]
+        : [],
   });
 
   return pngResponse(svg, fontBuffers, "public, max-age=3600", { mode: "width", value: 1200 });

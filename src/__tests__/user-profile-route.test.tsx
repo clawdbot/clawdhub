@@ -154,6 +154,38 @@ describe("user profile route", () => {
     expect(within(stats).queryByText(/bookmarks/i)).toBeNull();
   });
 
+  it("keeps catalog tabs usable without inventing badges or a download total for incomplete inventory", async () => {
+    const incomplete = {
+      ...publisher,
+      handle: "plum-quarry",
+      displayName: "Plum Quarry",
+      stats: {
+        skills: 0,
+        packages: null,
+        plugins: null,
+        templates: null,
+        installs: null,
+        downloads: null,
+        stars: null,
+      },
+    };
+    loaderDataMock.mockReturnValue({ publisher: incomplete });
+    const fallback = queryMock.getMockImplementation();
+    queryMock.mockImplementation((query, args) =>
+      getFunctionName(query) === "publishers:getProfileByHandle"
+        ? incomplete
+        : fallback?.(query, args),
+    );
+    const Component = (await loadRoute()).__config.component as ComponentType;
+    render(<Component />);
+    const tabs = within(screen.getByRole("group", { name: "Catalog" }));
+    expect(tabs.getByRole("button", { name: /^Plugins$/i, pressed: true })).toBeTruthy();
+    expect(tabs.getByRole("button", { name: /Skills 0/i })).toBeTruthy();
+    fireEvent.click(tabs.getByRole("button", { name: /^Templates$/i }));
+    expect(tabs.getByRole("button", { name: /^Templates$/i, pressed: true })).toBeTruthy();
+    expect(within(screen.getByLabelText("Publisher stats")).getByText("Unavailable")).toBeTruthy();
+  });
+
   it("shows a visible skill's position in its public category, even in a partial result", async () => {
     const skill = {
       ...createPublishedItemDefaults(),
@@ -1187,6 +1219,55 @@ describe("user profile route", () => {
     expect(screen.getByText("Orphan Helper")).toBeTruthy();
   });
 
+  it("does not label loaded groups as a verified All count while more skill pages remain", async () => {
+    const profile = {
+      ...publisher,
+      handle: "fern-quarry",
+      displayName: "Fern Quarry",
+      stats: {
+        skills: null,
+        packages: 0,
+        plugins: 0,
+        templates: 0,
+        downloads: null,
+        installs: null,
+        stars: null,
+      },
+    };
+    const sections = ["Meadow", "Woodland"].map((title) => ({
+      key: title,
+      title,
+      items: [
+        {
+          ...createPublishedItemDefaults(),
+          _id: "skills:" + title,
+          kind: "skill",
+          displayName: title + " Notes",
+          href: "/fern-quarry/" + title.toLowerCase(),
+        },
+      ],
+    }));
+    loaderDataMock.mockReturnValue({ publisher: profile });
+    const fallback = queryMock.getMockImplementation();
+    queryMock.mockImplementation((query, args) => {
+      const name = getFunctionName(query);
+      if (name === "publishers:getProfileByHandle") return profile;
+      if (name === "publishers:getPublishedDisplayManifest")
+        return { mode: "grouped", sourceRepos: [], sections };
+      return fallback?.(query, args);
+    });
+    paginatedQueryMock.mockReturnValue({
+      results: sections[0].items,
+      status: "CanLoadMore",
+      loadMore: vi.fn(),
+    });
+    const Component = (await loadRoute()).__config.component as ComponentType;
+    render(<Component />);
+    const tabs = within(screen.getByRole("radiogroup", { name: "Catalog groups" }));
+    expect(tabs.getByRole("radio", { name: /^All$/ })).toBeTruthy();
+    expect(tabs.getByRole("radio", { name: /Meadow 1/i })).toBeTruthy();
+  });
+
   it("keeps the sections a publisher arranged in skills.sh.json", async () => {
     const section = (key: string, title: string, displayName: string) => ({
       key,
@@ -1341,7 +1422,7 @@ describe("publisher profile helpers", () => {
 
     expect(
       buildPublisherGroupTabOptions(groups).find((option) => option.value === "all")?.count,
-    ).toBe("2");
+    ).toBeUndefined();
     expect(
       buildPublisherGroupTabOptions(groups, { totalCount: 59 }).find(
         (option) => option.value === "all",

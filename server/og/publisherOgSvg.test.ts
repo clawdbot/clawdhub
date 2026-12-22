@@ -19,6 +19,7 @@ function buildSvg(overrides: Partial<Parameters<typeof buildPublisherOgSvg>[0]> 
   return buildPublisherOgSvg({
     clawHubLogoDataUrl,
     avatarDataUrl: transparentPixel,
+    stats: [{ label: "Downloads", value: "45" }],
     title: "Matt Van Horn",
     handleLabel: "@mvanhorn",
     ...overrides,
@@ -26,6 +27,19 @@ function buildSvg(overrides: Partial<Parameters<typeof buildPublisherOgSvg>[0]> 
 }
 
 describe("buildPublisherOgSvg", () => {
+  it.each(["Plum Quarry", "Plum Quarry and Fern Meadow Research Workshop"])(
+    "omits unavailable downloads for %s but renders a verified zero",
+    (title) => {
+      const base = { title, handleLabel: "@plum-quarry" };
+      const unknown = buildSvg({ ...base, stats: [] });
+      expect(unknown).not.toContain(">Downloads</text>");
+      expect(unknown).toContain(">Creator</text>");
+      const zero = buildSvg({ ...base, stats: [{ label: "Downloads", value: "0" }] });
+      expect(zero).toContain(">Downloads</text>");
+      expect(zero).toContain(">0</text>");
+    },
+  );
+
   it("renders the no-badge no-organization creator layout", () => {
     const svg = buildSvg();
     expect(svg).toContain("Matt Van Horn");

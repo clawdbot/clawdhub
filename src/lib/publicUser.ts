@@ -58,10 +58,11 @@ export type PublicPublisherProfileItem = Omit<
   PublicPublisherListItem,
   "publishedItems" | "stats"
 > & {
-  stats: PublicPublisherStats & {
+  /** A null metric could not be verified within the public inventory read budget. */
+  stats: { [K in keyof PublicPublisherStats]: number | null } & {
     /** Both counts are absent while a backend that predates the Templates tab is still serving. */
-    plugins?: number;
-    templates?: number;
+    plugins?: number | null;
+    templates?: number | null;
   };
 };
 

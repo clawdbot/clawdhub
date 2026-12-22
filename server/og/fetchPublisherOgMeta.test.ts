@@ -64,6 +64,14 @@ describe("fetchPublisherOgMeta", () => {
     ]);
   });
 
+  it("preserves unavailable public downloads instead of inventing zero", async () => {
+    queryMock.mockResolvedValue({ handle: "plum-quarry", stats: { downloads: null } });
+    const { fetchPublisherOgMeta } = await import("./fetchPublisherOgMeta");
+    expect(
+      (await fetchPublisherOgMeta("plum-quarry", "https://example.invalid"))?.stats.downloads,
+    ).toBeNull();
+  });
+
   it("returns null when the Convex publisher query hangs past the OG timeout", async () => {
     vi.useFakeTimers();
     queryMock.mockImplementation(() => new Promise(() => {}));

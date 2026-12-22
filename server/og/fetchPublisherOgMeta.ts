@@ -16,7 +16,7 @@ export type PublisherOgMeta = {
     image: string | null;
   }>;
   stats: {
-    downloads: number;
+    downloads: number | null;
   };
 };
 
@@ -55,7 +55,7 @@ export async function fetchPublisherOgMeta(
 }
 
 function readNumber(value: unknown) {
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
 function readAffiliations(value: PublisherProfileAffiliations) {

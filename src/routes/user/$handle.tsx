@@ -161,13 +161,14 @@ export async function loadPublisherProfileData(
   return { publisher, initialCatalog };
 }
 
-function formatCatalogTabCount(value: number) {
+function formatCatalogTabCount(value: number | null) {
+  if (value === null) return undefined;
   return formatBrowseCount(value) ?? formatCompactStat(value);
 }
 
 /** Templates are stored as packages; older backends report them in `packages` only. */
 function readPluginCount(publisher: Pick<PublicPublisherProfileItem, "stats">) {
-  return publisher.stats.plugins ?? publisher.stats.packages;
+  return publisher.stats.plugins === undefined ? publisher.stats.packages : publisher.stats.plugins;
 }
 
 function hasTemplatesTab(publisher: Pick<PublicPublisherProfileItem, "stats">) {
@@ -177,10 +178,11 @@ function hasTemplatesTab(publisher: Pick<PublicPublisherProfileItem, "stats">) {
 export function resolveDefaultCatalogTab(
   publisher: Pick<PublicPublisherProfileItem, "stats">,
 ): Extract<ProfileCatalogTab, "skills" | "plugins" | "templates"> {
-  if (readPluginCount(publisher) > 0) return "plugins";
-  if (publisher.stats.skills > 0) return "skills";
+  const plugins = readPluginCount(publisher);
+  if ((plugins ?? 0) > 0) return "plugins";
+  if ((publisher.stats.skills ?? 0) > 0) return "skills";
   if ((publisher.stats.templates ?? 0) > 0) return "templates";
-  return "skills";
+  return plugins === null && publisher.stats.skills === 0 ? "plugins" : "skills";
 }
 
 function buildCatalogTabOptions(publisher: PublicPublisherProfileItem) {
@@ -288,7 +290,10 @@ export function buildPublisherStatCards(
   return [
     {
       key: "downloads",
-      value: formatCompactStat(publisher.stats.downloads),
+      value:
+        publisher.stats.downloads === null
+          ? "Unavailable"
+          : formatCompactStat(publisher.stats.downloads),
       label: "downloads",
       icon: Download,
     },
@@ -781,7 +786,7 @@ export function PublisherProfilePage({
       : catalogTab === "plugins"
         ? readPluginCount(publisher)
         : catalogTab === "templates"
-          ? (publisher.stats.templates ?? 0)
+          ? (publisher.stats.templates ?? null)
           : publisher.stats.skills;
   let standingItems = filteredItems;
   if (catalogGroups.length > 1) {
@@ -794,7 +799,7 @@ export function PublisherProfilePage({
       .filter((group) => selectedCatalogGroup === "all" || group.key === selectedCatalogGroup)
       .flatMap((group) => group.items.flatMap(({ _id }) => eligibleById.get(_id) ?? []));
   }
-  const showCatalogSearch = catalogCount >= CATALOG_SEARCH_THRESHOLD;
+  const showCatalogSearch = catalogCount === null || catalogCount >= CATALOG_SEARCH_THRESHOLD;
   const catalogTabOptions = buildCatalogTabOptions(publisher);
 
   const showCatalogLoadMore = shouldShowPublisherCatalogLoadMore({
@@ -989,7 +994,7 @@ export function PublisherProfilePage({
                   groups={catalogGroups}
                   selectedGroup={selectedCatalogGroup}
                   onSelectedGroupChange={setSelectedCatalogGroup}
-                  totalCount={catalogSearch.trim() ? undefined : catalogCount}
+                  totalCount={catalogCount}
                   footer={
                     showCatalogLoadMore ? (
                       <div className="publisher-profile-load-more">
@@ -1085,10 +1090,9 @@ export function displaySectionsToCatalogGroups(
 
 export function buildPublisherGroupTabOptions(
   groups: PublisherCatalogGroup[],
-  options?: { totalCount?: number },
+  options?: { totalCount?: number | null },
 ) {
-  const loadedCount = groups.reduce((sum, group) => sum + group.items.length, 0);
-  const allCount = options?.totalCount ?? loadedCount;
+  const allCount = options?.totalCount ?? null;
   return [
     { value: "all", label: "All", count: formatCatalogTabCount(allCount) },
     ...groups.map((group) => ({
@@ -1169,7 +1173,7 @@ export function PublisherGroupedCatalog({
   selectedGroup: string;
   onSelectedGroupChange: (value: string) => void;
   footer?: ReactNode;
-  totalCount?: number;
+  totalCount?: number | null;
   showOfficialBadge?: boolean;
 }) {
   const activeGroup =
