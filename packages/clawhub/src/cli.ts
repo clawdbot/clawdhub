@@ -33,7 +33,7 @@ import {
   cmdVerifyPackage,
 } from "./cli/commands/packages.js";
 import { cmdPublish } from "./cli/commands/publish.js";
-import { cmdCreatePublisher } from "./cli/commands/publishers.js";
+import { cmdCreatePublisher, cmdPublisherStats } from "./cli/commands/publishers.js";
 import { cmdScan, cmdScanDownload } from "./cli/commands/scan.js";
 import {
   cmdExplore,
@@ -464,7 +464,7 @@ registerCommand(skill, ["skill", "tag"])
   );
 
 const publisherCmd = registerCommandGroup(program, ["publisher"])
-  .description("Publisher organization commands")
+  .description("Manage publishers and view their stats")
   .showHelpAfterError()
   .showSuggestionAfterError();
 
@@ -474,6 +474,18 @@ registerCommand(publisherCmd, ["publisher", "create"])
   .option("--display-name <name>", "Publisher display name")
   .option("--json", "Output JSON")
   .action(withGlobalOpts((opts, handle, options) => cmdCreatePublisher(opts, handle, options)));
+
+registerCommand(publisherCmd, ["publisher", "stats"])
+  .description("Show daily downloads for a publisher (default: last 7 complete UTC days; max 30)")
+  .argument("<handle>", "Publisher handle")
+  .option("--from <YYYY-MM-DD>", "First UTC date, inclusive")
+  .option("--to <YYYY-MM-DD>", "Last UTC date, inclusive (before today)")
+  .addOption(new Option("--kind <kind>", "Artifact kind").choices(["skill", "plugin", "template"]))
+  .option("--artifact <slug-or-name>", "Filter to one artifact (requires --kind)")
+  .option("--limit <n>", "Artifacts per page (1-10; default 5)")
+  .option("--cursor <cursor>", "Continue a previous page with the same filters")
+  .option("--json", "Output JSON")
+  .action(withGlobalOpts((opts, handle, options) => cmdPublisherStats(opts, handle, options)));
 
 const packageCmd = registerCommandGroup(program, ["package"]).description(
   "Browse and publish OpenClaw packages",

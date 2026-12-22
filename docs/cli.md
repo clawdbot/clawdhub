@@ -803,6 +803,17 @@ clawhub package migration-status @openclaw/example-plugin
 clawhub publisher create opik --display-name "Opik"
 ```
 
+### `publisher stats <handle>`
+
+Show one page of **recorded downloads** for a personal publisher you own or an organization you belong to. Run `clawhub login` for the target registry first.
+
+```bash
+clawhub publisher stats example-studio --kind template --from 2025-05-01 --to 2025-05-07
+clawhub publisher stats example-studio --kind plugin --artifact @example-studio/notebook --json
+```
+
+Use `--limit` (1–10; default 5) and `--cursor` to continue. Dates are inclusive UTC calendar days, defaulting to the last seven complete days (maximum 30). The next-page hint prints the resolved `--from`, `--to`, and `--cursor`; omitting the dates on a continuation uses the same window. Missing download data is not a zero. Plugin source counts are labeled downloads, not completed installs. See [Publisher stats](./http-api.md#publisher-stats) for the response and coverage rules.
+
 ### `package publish <source>`
 
 - Publishes a code plugin, bundle plugin, or built Template artifact via `POST /api/v1/packages`.

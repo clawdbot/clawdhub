@@ -85,6 +85,7 @@ const packagesPostRouterV1Http = lazyHttpAction(
 const pluginsGetRouterV1Http = lazyHttpAction(
   async () => (await import("./httpApiV1")).pluginsGetRouterV1Http,
 );
+const publisherStatsHttp = lazyHttpAction(async () => (await import("./publisherStatsHttp")).get);
 const createPublisherV1Http = lazyHttpAction(
   async () => (await import("./httpApiV1")).createPublisherV1Http,
 );
@@ -305,6 +306,7 @@ for (const [path, method, handler] of [
   [{ pathPrefix: `${ApiRoutes.stars}/` }, "DELETE", starsDeleteRouterV1Http],
   [{ pathPrefix: `${ApiRoutes.transfers}/` }, "GET", transfersGetRouterV1Http],
   [{ path: ApiRoutes.publishers }, "POST", createPublisherV1Http],
+  [{ pathPrefix: `${ApiRoutes.publishers}/` }, "GET", publisherStatsHttp],
   [{ path: ApiRoutes.whoami }, "GET", whoamiV1Http],
   [{ pathPrefix: `${ApiRoutes.contentRights}/` }, "GET", contentRightsV1Http],
   [{ path: "/api/v1/operator/skills-sh/catalog-test" }, "GET", skillsShCatalogTestV1Http],

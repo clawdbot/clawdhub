@@ -4121,6 +4121,210 @@
         }
       }
     },
+    "/api/v1/publishers/{handle}/stats": {
+      "get": {
+        "summary": "Read recorded daily downloads for one publisher",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "handle",
+            "in": "path",
+            "required": true,
+            "description": "Publisher handle.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "First UTC date, inclusive.",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Last UTC date, inclusive. At most 30 complete UTC days.",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Filter by artifact kind.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "skill",
+                "plugin",
+                "template"
+              ]
+            }
+          },
+          {
+            "name": "artifact",
+            "in": "query",
+            "description": "Skill slug or package name; requires kind.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum items per page.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10,
+              "default": 5
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Continue with the same filters. The cursor retains the resolved UTC dates; explicit dates must match.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One private page; repeat until nextCursor is null.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "handle",
+                    "from",
+                    "to",
+                    "items",
+                    "nextCursor"
+                  ],
+                  "properties": {
+                    "handle": {
+                      "type": "string"
+                    },
+                    "from": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "to": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "kind",
+                          "artifact",
+                          "days"
+                        ],
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "skill",
+                              "plugin",
+                              "template"
+                            ]
+                          },
+                          "artifact": {
+                            "type": "string"
+                          },
+                          "days": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "date",
+                                "downloads"
+                              ],
+                              "properties": {
+                                "date": {
+                                  "type": "string",
+                                  "format": "date"
+                                },
+                                "downloads": {
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "description": "Null when no daily row exists."
+                                },
+                                "labeledDownloads": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "source",
+                                      "downloads"
+                                    ],
+                                    "properties": {
+                                      "source": {
+                                        "type": "string",
+                                        "enum": [
+                                          "openclaw-control-ui",
+                                          "openclaw-chat",
+                                          "openclaw-cli",
+                                          "openclaw-welcome"
+                                        ]
+                                      },
+                                      "downloads": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      }
+                                    }
+                                  },
+                                  "description": "Recorded labeled downloads for plugins only. These do not measure completed installations."
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or unsupported filters."
+          },
+          "401": {
+            "description": "Valid API token required."
+          },
+          "403": {
+            "description": "Publisher access required."
+          }
+        }
+      }
+    },
     "/api/v1/whoami": {
       "get": {
         "summary": "Current user",
