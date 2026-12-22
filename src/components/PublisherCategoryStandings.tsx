@@ -22,10 +22,10 @@ const snapshotTime = new Intl.DateTimeFormat(undefined, {
 const MAX_CATEGORIES = 3;
 
 function itemCategories(item: PublicPublisherCatalogItem, slug: string): Category[] {
-  if (item.kind === "skill") return getSkillCategoriesForSkill({ ...item, slug });
-  // Older/cached package rows can include names and categories for blocked listings.
-  // Don't spend a category slot on a row unless the public catalog reader admitted it.
+  // Profile cards and manifests are not authority for public directory placement.
+  // A missing marker (including on an older cached response) must not use a slot.
   if (!item.publicCategoryListing) return [];
+  if (item.kind === "skill") return getSkillCategoriesForSkill({ ...item, slug });
   const categories = item.categories ?? [];
   if (item.kind === "template")
     return categories

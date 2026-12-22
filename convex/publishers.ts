@@ -16,6 +16,7 @@ import {
 import { GITHUB_ORG_MEMBERSHIP_VERIFICATION_MAX_AGE_MS } from "./lib/githubOrgMemberships";
 import { officialBrandMatch } from "./lib/officialBrand";
 import { isOfficialPublisher, toPublicPublisherWithOfficial } from "./lib/officialPublishers";
+import { isTemplateCatalogPublisherAvailable } from "./lib/packageCatalogRead";
 import { hasNoPublishedPackageVersions } from "./lib/packageReleaseVisibility";
 import {
   assertOfficialPublisherPluginIds,
@@ -28,6 +29,7 @@ import { toPublicPublisher, toPublicSkill } from "./lib/public";
 import {
   isHostedSkillPendingPublicReview,
   resolvePublicBrowseVersionForSkill,
+  shouldExcludeSkillFromPublicBrowse,
 } from "./lib/publicBrowse";
 import {
   formatReservedPublicOwnerHandleMessage,
@@ -66,6 +68,7 @@ import {
 import { isPublicSkillDoc } from "./lib/skillSafety";
 import { syncSkillSearchDigestForSkill } from "./lib/skillSearchDigest";
 import { readCanonicalStat, readPublicDownloads } from "./lib/skillStats";
+import { isRankedReleasePublic } from "./lib/templateRankProjection";
 import { adjustUserSkillStatsForSkillChange } from "./lib/userSkillStats";
 import schema from "./schema";
 
@@ -686,9 +689,13 @@ function toPublisherPackageCatalogItem(
     _id: pkg._id,
     kind: isTemplate ? "template" : "plugin",
     // Neither a display name nor a routed href is a canonical catalog identity.
-    slug: pkg.name,
-    publicCategoryListing: true,
-    categories: extractPackageDigestFields(pkg).categories,
+    ...(isTemplate
+      ? {}
+      : {
+          slug: pkg.name,
+          publicCategoryListing: true,
+          categories: extractPackageDigestFields(pkg).categories,
+        }),
     displayName: pkg.displayName,
     summary: pkg.summary ?? null,
     topics: pkg.topics,
@@ -703,6 +710,43 @@ function toPublisherPackageCatalogItem(
     channel: pkg.channel,
     updatedAt: pkg.updatedAt,
   };
+}
+
+// Releases can contain large manifests. Verify only a bounded returned page, never a
+// publisher's whole legacy inventory. Rows beyond this verification budget keep the
+// old profile card shape; they are not inputs to category standings.
+const MAX_PROFILE_TEMPLATE_RELEASE_CHECKS = 5;
+async function withLiveTemplateCategoryMetadata(
+  ctx: Pick<QueryCtx, "db">,
+  publisher: Doc<"publishers">,
+  items: PublisherCatalogItem[],
+  pagePackages?: Doc<"packages">[],
+): Promise<PublisherCatalogItem[]> {
+  let remaining = MAX_PROFILE_TEMPLATE_RELEASE_CHECKS;
+  const publishers = new Map([[publisher._id, Promise.resolve(publisher)]]);
+  return Promise.all(
+    items.map(async (item) => {
+      if (item.kind !== "template" || remaining-- <= 0) return item;
+      const pkg = pagePackages
+        ? pagePackages.find((row) => row._id === item._id)
+        : await ctx.db.get(item._id as Id<"packages">);
+      if (
+        !pkg ||
+        pkg.family !== "claw" ||
+        !pkg.latestReleaseId ||
+        !(await isTemplateCatalogPublisherAvailable(ctx, pkg, publishers))
+      )
+        return item;
+      const release = await ctx.db.get(pkg.latestReleaseId);
+      if (!isRankedReleasePublic(release, pkg)) return item;
+      return {
+        ...item,
+        slug: pkg.name,
+        publicCategoryListing: true as const,
+        categories: extractPackageDigestFields(pkg).categories,
+      };
+    }),
+  );
 }
 
 function getPublisherCatalogItems(
@@ -2886,7 +2930,11 @@ export const listPublishedPage = query({
       );
       const nextOffset = safeOffset + paginationOpts.numItems;
       return {
-        page: items.slice(safeOffset, nextOffset),
+        page: await withLiveTemplateCategoryMetadata(
+          ctx,
+          visiblePublisher,
+          items.slice(safeOffset, nextOffset),
+        ),
         continueCursor: nextOffset < items.length ? String(nextOffset) : "",
         isDone: nextOffset >= items.length,
       };
@@ -2898,6 +2946,18 @@ export const listPublishedPage = query({
         : "by_owner_publisher_active_downloads";
 
     if (args.kind === "skill") {
+      const catalogItem = (skill: Doc<"skills">) => {
+        const item = toPublisherSkillCatalogItem(visiblePublisher, skill, publisherOfficial);
+        // Returned rows have already resolved pending hosted updates against their public fallback.
+        // A hosted shell with no latest release can still appear in a profile, but cannot rank.
+        if (
+          !shouldExcludeSkillFromPublicBrowse(skill) &&
+          (skill.installKind === "github" || skill.latestVersionId)
+        ) {
+          item.publicCategoryListing = true;
+        }
+        return item;
+      };
       const cursorState = parsePublisherPageCursor(paginationOpts.cursor);
       let cursorMode: PublisherPageCursorMode = cursorState.mode ?? "indexed";
       if (sort === "downloads" && cursorState.mode === null) {
@@ -2923,8 +2983,6 @@ export const listPublishedPage = query({
             )
             .collect()
         ).filter(isPublicPublishedSkill);
-        const catalogItem = (skill: Doc<"skills">) =>
-          toPublisherSkillCatalogItem(visiblePublisher, skill, publisherOfficial);
         const compareItems = comparePublisherCatalogItems(sort);
         const ordered =
           cursorMode === "preindex"
@@ -2955,9 +3013,7 @@ export const listPublishedPage = query({
       });
       return {
         ...encodeIndexedPublisherPage(result),
-        page: result.page.map((skill) =>
-          toPublisherSkillCatalogItem(visiblePublisher, skill, publisherOfficial),
-        ),
+        page: result.page.map(catalogItem),
       };
     }
 
@@ -2985,14 +3041,15 @@ export const listPublishedPage = query({
               .map((pkg) =>
                 toPublisherPackageCatalogItem(visiblePublisher, pkg, publisherOfficial),
               );
-      return paginatePublisherItems(
+      const result = paginatePublisherItems(
         items,
-        {
-          cursor: cursorState.cursor,
-          numItems: paginationOpts.numItems,
-        },
+        { cursor: cursorState.cursor, numItems: paginationOpts.numItems },
         cursorState.mode,
       );
+      return {
+        ...result,
+        page: await withLiveTemplateCategoryMetadata(ctx, visiblePublisher, result.page),
+      };
     }
 
     const result = await ctx.db
@@ -3015,6 +3072,9 @@ export const listPublishedPage = query({
       )
       .paginate({
         ...paginationOpts,
+        numItems: wantsTemplates
+          ? Math.min(paginationOpts.numItems, MAX_PROFILE_TEMPLATE_RELEASE_CHECKS)
+          : paginationOpts.numItems,
         maximumRowsRead: Math.min(paginationOpts.maximumRowsRead ?? Infinity, 128),
         maximumBytesRead: Math.min(paginationOpts.maximumBytesRead ?? Infinity, 2 * 1024 * 1024),
         cursor: cursorState.cursor,
@@ -3022,9 +3082,14 @@ export const listPublishedPage = query({
       });
     return {
       ...encodeIndexedPublisherPage(result),
-      page: result.page
-        .filter(isPublicPublisherCatalogPackage)
-        .map((pkg) => toPublisherPackageCatalogItem(visiblePublisher, pkg, publisherOfficial)),
+      page: await withLiveTemplateCategoryMetadata(
+        ctx,
+        visiblePublisher,
+        result.page
+          .filter(isPublicPublisherCatalogPackage)
+          .map((pkg) => toPublisherPackageCatalogItem(visiblePublisher, pkg, publisherOfficial)),
+        result.page,
+      ),
     };
   },
 });

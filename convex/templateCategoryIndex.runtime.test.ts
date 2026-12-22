@@ -74,6 +74,42 @@ async function fixture() {
 }
 
 describe("ranked public Template pages", () => {
+  it("only projects profile standings metadata for a live directory-eligible Template", async () => {
+    const { t, publish } = await fixture();
+    const pending = await publish("1.0.0", ["travel"], "staged");
+    const withdrawn = await publish("1.0.0", ["travel"], "withdrawn");
+    const foreign = await publish("1.0.0", ["travel"], "foreign");
+    const visible = await publish("1.0.0", ["travel"], "visible");
+    await t.run(async (ctx) => {
+      await ctx.db.patch(pending.releaseId, { publicationStatus: "pending" });
+      await ctx.db.patch(withdrawn.releaseId, { ownerDeletedAt: 1 });
+      await ctx.db.patch(foreign.packageId, {
+        name: "@another-studio/foreign",
+        normalizedName: "@another-studio/foreign",
+      });
+    });
+    const browse = await t.query(api.templateCatalogPage.get, { category: "travel", limit: 20 });
+    expect(browse.items.map((item) => item.name)).toEqual(["@template-maker/visible"]);
+    for (const opts of [
+      {},
+      { kind: "template" as const },
+      { kind: "template" as const, cursor: "preindex:0" },
+      { kind: "template" as const, cursor: "legacy:0" },
+    ]) {
+      const { page } = await t.query(api.publishers.listPublishedPage, {
+        handle: "template-maker",
+        kind: opts.kind,
+        paginationOpts: { cursor: opts.cursor ?? null, numItems: 24 },
+      });
+      expect(page.filter((item) => item.publicCategoryListing).map((item) => item._id)).toEqual([
+        visible.packageId,
+      ]);
+      for (const item of page.filter((row) => row._id !== visible.packageId)) {
+        expect(item.slug).toBeUndefined();
+        expect(item.categories).toBeUndefined();
+      }
+    }
+  });
   it.each(["ranked", "package"])(
     "finds category-only Template matches in %s search",
     async (mode) => {

@@ -158,6 +158,7 @@ describe("user profile route", () => {
     const skill = {
       ...createPublishedItemDefaults(),
       _id: "skills:planner",
+      publicCategoryListing: true,
       kind: "skill",
       slug: "day-planner",
       displayName: "Day Planner",
@@ -203,6 +204,7 @@ describe("user profile route", () => {
       ...createPublishedItemDefaults(),
       kind: "skill",
       _id: "skills:" + i,
+      publicCategoryListing: true,
       slug: "planner-" + i,
       displayName: title,
       categories: ["automation"],
@@ -299,13 +301,21 @@ describe("user profile route", () => {
         },
       ],
     });
+    const sections = [section("home", "Home"), section("work", "Work")];
+    paginatedQueryMock.mockReturnValue({
+      results: sections.flatMap(({ items }) =>
+        items.map((item) => ({ ...item, publicCategoryListing: true })),
+      ),
+      status: "Exhausted",
+      loadMore: vi.fn(),
+    });
     const fallback = queryMock.getMockImplementation();
     queryMock.mockImplementation((query, args) =>
       getFunctionName(query) === "publishers:getPublishedDisplayManifest"
         ? {
             mode: "grouped",
             sourceRepos: [],
-            sections: [section("home", "Home"), section("work", "Work")],
+            sections,
           }
         : fallback?.(query, args),
     );
@@ -328,9 +338,68 @@ describe("user profile route", () => {
     expect(oneShotClient.query).toHaveBeenCalledTimes(1);
   });
 
+  it.each([true, false])(
+    "does not spend standings reads on an unreleased hosted skill (grouped: %s)",
+    async (grouped) => {
+      const staged = {
+        ...createPublishedItemDefaults(),
+        kind: "skill",
+        _id: "skills:staged",
+        slug: "staged",
+        displayName: "Staged Planner",
+        href: "/studio/staged",
+        categories: ["automation", "development", "operations"],
+      };
+      const eligible = {
+        ...staged,
+        _id: "skills:source",
+        slug: "source",
+        displayName: "Source Planner",
+        href: "/studio/source",
+        sourceBacked: true,
+        categories: ["research"],
+      };
+      const fallback = queryMock.getMockImplementation();
+      queryMock.mockImplementation((query, args) =>
+        grouped && getFunctionName(query) === "publishers:getPublishedDisplayManifest"
+          ? {
+              mode: "grouped",
+              sourceRepos: [],
+              sections: [
+                { key: "other-skills", title: "Other skills", items: [staged] },
+                { key: "source", title: "From source", items: [eligible] },
+              ],
+            }
+          : fallback?.(query, args),
+      );
+      paginatedQueryMock.mockReturnValue({
+        results: [staged, { ...eligible, publicCategoryListing: true }],
+        status: "Exhausted",
+        loadMore: vi.fn(),
+      });
+      oneShotClient.query.mockResolvedValue({
+        asOf: 1,
+        complete: true,
+        items: [{ key: eligible._id, position: 4 }],
+      });
+      const Component = (await loadRoute()).__config.component as ComponentType;
+      render(<Component />);
+      expect(
+        within(screen.getByLabelText("Publisher catalog")).getByText("Staged Planner"),
+      ).toBeTruthy();
+      const standings = within(await screen.findByRole("region", { name: "Category standings" }));
+      expect(standings.getByText("Source Planner")).toBeTruthy();
+      expect(standings.getByText("#4")).toBeTruthy();
+      expect(oneShotClient.query.mock.calls.map(([, args]) => args)).toEqual([
+        { kind: "skill", category: "research" },
+      ]);
+    },
+  );
+
   it("hides an earlier position when the category is revisited and the new read fails", async () => {
     const skills = ["automation", "research"].map((category) => ({
       ...createPublishedItemDefaults(),
+      publicCategoryListing: true,
       _id: "skills:" + category,
       kind: "skill",
       slug: category,
@@ -367,6 +436,7 @@ describe("user profile route", () => {
     );
     const rows = ["automation", "research", "development", "operations"].map((category) => ({
       ...createPublishedItemDefaults(),
+      publicCategoryListing: true,
       _id: "skills:" + category,
       kind: "skill",
       slug: category,
