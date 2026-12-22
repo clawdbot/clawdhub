@@ -17,9 +17,14 @@ const emptySkillsSearch = {
 type DashboardWelcomeProps = {
   ownerHandle: string;
   publisherSelector: ReactNode;
+  children?: ReactNode;
 };
 
-export function DashboardWelcome({ ownerHandle, publisherSelector }: DashboardWelcomeProps) {
+export function DashboardWelcome({
+  ownerHandle,
+  publisherSelector,
+  children,
+}: DashboardWelcomeProps) {
   return (
     <main className="section dashboard-route dashboard-route--welcome">
       {publisherSelector ? (
@@ -72,6 +77,7 @@ export function DashboardWelcome({ ownerHandle, publisherSelector }: DashboardWe
           </nav>
         </div>
       </section>
+      {children}
     </main>
   );
 }

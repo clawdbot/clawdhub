@@ -44,6 +44,7 @@ vi.mock("../components/dashboard/DashboardPublisherSelect", () => ({
 const mocks = vi.hoisted(() => ({
   useQuery: vi.fn(),
   usePaginatedQuery: vi.fn(),
+  readDaily: vi.fn(),
   useAuthStatus: vi.fn(),
   dashboardSearch: {} as Record<string, unknown>,
   rerenderDashboard: null as null | (() => void),
@@ -55,6 +56,7 @@ vi.mock("@convex-dev/auth/react", () => ({ useAuthActions: () => ({ signIn: vi.f
 
 vi.mock("convex/react", () => ({
   useQuery: (...args: unknown[]) => mocks.useQuery(...args),
+  useAction: () => mocks.readDaily,
   usePaginatedQuery: (...args: unknown[]) => mocks.usePaginatedQuery(...args),
 }));
 
@@ -353,6 +355,7 @@ function renderDashboard(search: Record<string, unknown> = {}) {
 describe("Dashboard rows", () => {
   beforeEach(() => {
     mocks.useQuery.mockReset();
+    mocks.readDaily.mockReset().mockImplementation(() => new Promise(() => {}));
     mocks.usePaginatedQuery.mockReset();
     mocks.useAuthStatus.mockReset();
     mocks.dashboardSearch = {};
@@ -419,6 +422,14 @@ describe("Dashboard rows", () => {
       )?.[1],
     ).toEqual("skip");
     expect(screen.getByText("Sign in to access your dashboard.")).toBeTruthy();
+    expect(mocks.readDaily).not.toHaveBeenCalled();
+  });
+
+  it("shows daily reporting for an authorized publisher even with an empty inventory", () => {
+    arrangeDashboard({});
+    renderDashboard();
+    expect(screen.getByRole("region", { name: "Daily download report" })).toBeTruthy();
+    expect(mocks.readDaily.mock.lastCall?.[0].handle).toBe(publishers[0].publisher.handle);
   });
 
   it("advances past an empty filtered skill page", async () => {
@@ -867,9 +878,21 @@ describe("Dashboard rows", () => {
       return [];
     });
 
+    const oldHandle = publishers[0].publisher.handle;
+    mocks.readDaily.mockImplementation((args) =>
+      args.handle === oldHandle
+        ? Promise.resolve({
+            ...args,
+            nextCursor: null,
+            items: [{ kind: "skill", artifact: "old-private-stat", days: [] }],
+          })
+        : new Promise(() => {}),
+    );
     renderDashboard();
-
     const selector = await screen.findByLabelText("Dashboard publisher");
+    fireEvent.change(screen.getByLabelText("Artifact kind"), { target: { value: "skill" } });
+    fireEvent.change(screen.getByLabelText("Exact artifact"), { target: { value: "old-draft" } });
+    expect(await screen.findByRole("article", { name: "old-private-stat" })).toBeTruthy();
     await waitFor(() =>
       expect(mocks.useQuery).toHaveBeenCalledWith(expect.anything(), {
         ownerPublisherId: "publishers:local",
@@ -879,6 +902,9 @@ describe("Dashboard rows", () => {
     expect(screen.getByText(/@clawkit/)).toBeTruthy();
 
     fireEvent.change(selector, { target: { value: "publishers:clawkit" } });
+    expect(screen.queryByRole("article", { name: "old-private-stat" })).toBeNull();
+    expect((screen.getByLabelText("Exact artifact") as HTMLInputElement).value).toBe("");
+    expect(screen.getByText("Loading daily report…")).toBeTruthy();
 
     await waitFor(() =>
       expect(mocks.useQuery).toHaveBeenCalledWith(expect.anything(), {
