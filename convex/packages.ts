@@ -3712,6 +3712,23 @@ export const listPluginValidationReportPageInternal = internalQuery({
   },
 });
 
+// A single standings transaction needs both family heads. Convex permits only
+// one native paginate() per transaction, so these cursorless heads use take(n+1).
+export const getOtherPluginFamilyHeadInternal = internalQuery({
+  args: { family: v.union(v.literal("code-plugin"), v.literal("bundle-plugin")) },
+  handler: (ctx, { family }) =>
+    listPackagePageImpl(
+      ctx,
+      {
+        family,
+        category: "other",
+        sort: "downloads",
+        paginationOpts: { cursor: null, numItems: 25 },
+      },
+      true,
+    ),
+});
+
 export const listPageForViewerInternal = internalQuery({
   args: {
     family: v.optional(
@@ -3960,6 +3977,7 @@ async function listPackagePageImpl(
     viewerUserId?: Id<"users">;
     paginationOpts: { cursor: string | null; numItems: number };
   },
+  firstCategoryHeadOnly = false,
 ): Promise<PublicPackageListPage> {
   if (args.channel === "private" && !args.viewerUserId) {
     return { page: [], isDone: true, continueCursor: "" };
@@ -4299,13 +4317,14 @@ async function listPackagePageImpl(
     );
     if (scanPageSize > 0) {
       const currentCursor = cursor;
-      const page: {
-        page: PackageDigestLike[];
-        isDone: boolean;
-        continueCursor: string;
-      } = await buildDigestQuery()
-        .order("desc")
-        .paginate({ cursor: currentCursor, numItems: scanPageSize });
+      const indexed = buildDigestQuery().order("desc");
+      const page = firstCategoryHeadOnly
+        ? await indexed.take(scanPageSize + 1).then((rows) => ({
+            page: rows.slice(0, scanPageSize),
+            isDone: rows.length <= scanPageSize,
+            continueCursor: "",
+          }))
+        : await indexed.paginate({ cursor: currentCursor, numItems: scanPageSize });
 
       const selected: PackageDigestLike[] = [];
       const projectSelected = async () => {

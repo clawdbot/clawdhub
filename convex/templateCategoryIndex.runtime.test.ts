@@ -107,6 +107,14 @@ describe("ranked public Template pages", () => {
         });
       }
     });
+    // A publisher profile must not initiate the unbounded catalog traversal or
+    // report the projected needle as #1 before ruling out higher legacy entries.
+    expect(
+      await t.query(api.categoryStandings.getPublicCategoryStanding, {
+        kind: "template",
+        category: "travel",
+      }),
+    ).toMatchObject({ items: [], complete: false });
     const response = await t.fetch("/api/v1/templates/catalog-page?q=needle");
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({
@@ -175,6 +183,20 @@ describe("ranked public Template pages", () => {
     };
     await installs(d.packageId, 9);
     await installs(c.packageId, 8);
+    // The two zero-install Templates use the browse reader's canonical-name tie-break.
+    expect(
+      (
+        await t.query(api.categoryStandings.getPublicCategoryStanding, {
+          kind: "template",
+          category: "travel",
+        })
+      ).items,
+    ).toEqual([
+      { key: "@template-maker/trip-d", position: 1 },
+      { key: "@template-maker/trip-c", position: 2 },
+      { key: "@template-maker/trip-a", position: 3 },
+      { key: "@template-maker/trip-b", position: 4 },
+    ]);
     const get = async (cursor?: string, q = "trip", category = "travel", limit = 1) => {
       const params = new URLSearchParams({ q, category, limit: String(limit) });
       if (cursor !== undefined) params.set("cursor", cursor);
