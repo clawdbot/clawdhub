@@ -9,6 +9,8 @@
  */
 
 import type * as agentSkillsHttp from "../agentSkillsHttp.js";
+import type * as aiCatalog from "../aiCatalog.js";
+import type * as aiCatalogSnapshots from "../aiCatalogSnapshots.js";
 import type * as appMeta from "../appMeta.js";
 import type * as auth from "../auth.js";
 import type * as canonicalTrending from "../canonicalTrending.js";
@@ -423,6 +425,8 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   agentSkillsHttp: typeof agentSkillsHttp;
+  aiCatalog: typeof aiCatalog;
+  aiCatalogSnapshots: typeof aiCatalogSnapshots;
   appMeta: typeof appMeta;
   auth: typeof auth;
   canonicalTrending: typeof canonicalTrending;

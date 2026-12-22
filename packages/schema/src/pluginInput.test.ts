@@ -3,6 +3,7 @@ import {
   bundlePluginRuntimeId as cliRuntimeId,
   selectPluginManifest as cliSelect,
 } from "../../clawhub/src/schema/pluginInput";
+import { parseAgentPluginManifest } from "./agentPluginManifest";
 import {
   bundlePluginRuntimeId,
   normalizeBundlePresentation,
@@ -41,7 +42,14 @@ describe.each([
     const claude = ".claude-plugin/plugin.json";
     const codex = ".codex-plugin/plugin.json";
     const cursor = ".cursor-plugin/plugin.json";
-    const paths = [claude, cursor, codex, "skills/a/SKILL.md"];
+    const paths = ["plugin.json", claude, cursor, codex, "skills/a/SKILL.md"];
+    expect(select({ family: "bundle-plugin", paths: ["plugin.json", claude] })).toEqual({
+      path: claude,
+      format: "claude",
+    });
+    expect(() => select({ family: "bundle-plugin", paths, bundleFormat: "agent" })).toThrow(
+      "does not match",
+    );
     expect(select({ family: "bundle-plugin", paths })).toEqual({ path: codex, format: "codex" });
     expect(select({ family: "bundle-plugin", paths: [claude, cursor] })).toEqual({
       path: cursor,
@@ -86,7 +94,14 @@ describe.each([
   });
 
   it("requires a supported bundle marker and an explicit known family", () => {
-    for (const paths of [[], ["openclaw.plugin.json"], ["plugin.json"]]) {
+    for (const paths of [
+      [],
+      ["openclaw.plugin.json"],
+      ["plugin.json"],
+      ["nested/plugin.json"],
+      ["Plugin.json"],
+      ["openclaw.plugin.json", "plugin.json"],
+    ]) {
       expect(() => select({ family: "bundle-plugin", paths })).toThrow("supported bundle manifest");
     }
     expect(() => select({ family: "unknown", paths: ["openclaw.plugin.json"] })).toThrow(
@@ -259,5 +274,54 @@ describe("normalizeBundlePresentation", () => {
         description: "Portable copy",
       }),
     ).toEqual({ shortDescription: "Portable copy" });
+  });
+});
+
+describe("pinned Agent Plugins schemas", () => {
+  const v1 = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
+  const v11 = "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json";
+  const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+  it.each([v1, v11])("validates the whole manifest for %s", ($schema) => {
+    const valid = {
+      $schema,
+      name: "agent.example-1",
+      extensions: { "org.example": { custom: true } },
+    };
+    expect(parseAgentPluginManifest(bytes(valid))).toEqual(valid);
+    for (const invalid of [
+      { $schema: undefined },
+      { $schema: v1 + "#" },
+      { $schema: "https://example.test/plugin.schema.json" },
+      { name: undefined },
+      { name: "Bad" },
+      { name: "bad..name" },
+      { name: "bad--name" },
+      { name: "a".repeat(65) },
+      { author: { extra: 1 } },
+      { author: [] },
+      { keywords: [1] },
+      { extensions: { bad: [] } },
+      { extra: true },
+    ])
+      expect(parseAgentPluginManifest(bytes({ ...valid, ...invalid }))).toBeUndefined();
+  });
+  it("uses the declared version and requires bounded UTF-8 JSON", () => {
+    const manifest = {
+      name: "example",
+      displayName: "Example",
+      privacyPolicyUrl: "policy",
+      termsOfServiceUrl: "terms",
+    };
+    expect(parseAgentPluginManifest(bytes({ $schema: v1, ...manifest }))).toBeUndefined();
+    expect(parseAgentPluginManifest(bytes({ $schema: v11, ...manifest }))?.$schema).toBe(v11);
+    expect(
+      parseAgentPluginManifest(
+        bytes({ $schema: v11, ...manifest, description: "x".repeat(256 * 1024) }),
+      ),
+    ).toBeUndefined();
+    const malformed = bytes({ $schema: v11, ...manifest });
+    malformed[malformed.indexOf(69)] = 255;
+    expect(parseAgentPluginManifest(malformed)).toBeUndefined();
+    expect(parseAgentPluginManifest(new TextEncoder().encode("{"))).toBeUndefined();
   });
 });

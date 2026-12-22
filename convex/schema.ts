@@ -1806,6 +1806,7 @@ const packageReleases = defineTable({
   extractedPluginManifest: v.optional(v.any()),
   normalizedBundleManifest: v.optional(v.any()),
   bundleManifestFormat: bundleManifestFormatValidator,
+  agentPluginSchema: v.optional(v.string()),
   manifestSearchTerms: v.optional(v.array(v.string())),
   pluginManifestSummary: v.optional(pluginManifestSummaryValidator),
   categoryClassification: v.optional(pluginCategoryClassificationValidator),
@@ -4357,7 +4358,49 @@ const searchReportChunks = defineTable({
   .index("by_reportId_index", ["reportId", "index"])
   .index("by_expirationTime", ["expirationTime"]);
 
+// Membership only: metadata, ownership, moderation and releases are always read live.
+const aiCatalogSnapshots = defineTable({
+  publisherId: v.optional(v.id("publishers")),
+  state: v.union(
+    v.literal("building"),
+    v.literal("ready"),
+    v.literal("retired"),
+    v.literal("failed"),
+  ),
+  section: v.union(v.literal("publishers"), v.literal("skills"), v.literal("packages")),
+  cursor: v.union(v.string(), v.null()),
+  step: v.number(),
+  counts: v.object({ publishers: v.number(), skills: v.number(), packages: v.number() }),
+  createdAt: v.number(),
+  updatedAt: v.number(),
+  completedAt: v.optional(v.number()),
+  expirationTime: v.number(),
+  scheduledId: v.optional(v.id("_scheduled_functions")),
+  error: v.optional(v.string()),
+})
+  .index("by_publisher_state", ["publisherId", "state"])
+  .index("by_expirationTime", ["expirationTime"]);
+
+const catalogShardFields = { snapshotId: v.id("aiCatalogSnapshots"), ordinal: v.number() };
+const aiCatalogShards = defineTable(
+  v.union(
+    v.object({
+      ...catalogShardFields,
+      section: v.literal("publishers"),
+      ids: v.array(v.id("publishers")),
+    }),
+    v.object({ ...catalogShardFields, section: v.literal("skills"), ids: v.array(v.id("skills")) }),
+    v.object({
+      ...catalogShardFields,
+      section: v.literal("packages"),
+      ids: v.array(v.id("packages")),
+    }),
+  ),
+).index("by_snapshot_section_ordinal", ["snapshotId", "section", "ordinal"]);
+
 export default defineSchema({
+  aiCatalogSnapshots,
+  aiCatalogShards,
   searchReportRuns,
   searchReportChunks,
   searchAggregateStates,

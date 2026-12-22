@@ -74,6 +74,23 @@ const ephemeral = (
 });
 
 export const RETENTION_POLICIES = {
+  aiCatalogSnapshots: ephemeral(
+    "Discardable AI Catalog membership generations, never cached authorization.",
+    {
+      expirationField: "expirationTime",
+      expirationIndex: "by_expirationTime",
+      prune: "aiCatalogSnapshots.pruneExpiredInternal",
+      retention: "24 hours; replaced generations retain an additional 24-hour crawl window.",
+    },
+  ),
+  aiCatalogShards: ephemeral(
+    "Immutable ID chunks with the lifetime of their parent AI Catalog generation.",
+    {
+      prune: "aiCatalogSnapshots.pruneExpiredInternal",
+      retention:
+        "Parent-owned lifetime; delete children through by_snapshot_section_ordinal before deleting the expired generation.",
+    },
+  ),
   searchReportRuns: ephemeral(
     "Private derived report generation outcomes, never search observations.",
     {

@@ -1201,6 +1201,9 @@ describe("devSeed local fixtures", () => {
     };
     expect(fixtureStorageId(flaggedSkillSlug)).toBe("storage:skill-next");
     expect(fixtureStorageId(scannedSkillSlug)).toBe("storage:scanned-skill-next");
+    const sharedId = fixtureStorageId("local-truncation-plugin-runtime-integration-skill");
+    expect(sharedId).toBe("storage:scanned-skill-next");
+    expect(reseedResult.storageIdsToDelete).not.toContain(sharedId);
     const scannedSkill = tables.skills?.find((skill) => skill.slug === scannedSkillSlug);
     const scannedSkillVersion = tables.skillVersions?.find(
       (version) => version._id === scannedSkill?.latestVersionId,

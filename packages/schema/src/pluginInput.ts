@@ -23,9 +23,16 @@ function optionalString(value: unknown) {
   return typeof value === "string" ? value.trim() || undefined : undefined;
 }
 
+export function isAgentPluginV11(value: unknown) {
+  return asRecord(value)?.$schema === "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json";
+}
+
 export function isAgentPluginManifest(value: unknown) {
   const manifest = asRecord(value);
-  return manifest?.$schema === AGENT_PLUGIN_SCHEMA && Boolean(optionalString(manifest.name));
+  return (
+    (manifest?.$schema === AGENT_PLUGIN_SCHEMA || isAgentPluginV11(manifest)) &&
+    Boolean(optionalString(manifest?.name))
+  );
 }
 
 export function findPluginBundleManifest(paths: readonly string[], rootPluginJson?: unknown) {
@@ -96,7 +103,9 @@ export function normalizeBundlePresentation(
   );
   const displayName =
     optionalString(ui?.displayName) ??
-    (format === "claude" || format === "cursor"
+    (format === "claude" ||
+    format === "cursor" ||
+    (format === "agent" && isAgentPluginV11(manifest))
       ? optionalString(manifest.displayName)
       : undefined) ??
     optionalString(manifest.name);

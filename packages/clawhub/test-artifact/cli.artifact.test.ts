@@ -315,6 +315,7 @@ describe("built CLI artifact", () => {
     }
 
     const modules = [
+      "agentPluginManifest",
       "ark",
       "arkConfig",
       "catalogMetadata",

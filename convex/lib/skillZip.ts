@@ -319,12 +319,15 @@ function orderZipEntries(entries: AsyncZipEntry[], meta?: SkillZipMeta) {
   return Object.keys(zipDataOrder).map((path) => byPath.get(path)!);
 }
 
-export function buildDeterministicPackageZip(entries: ZipEntry[]) {
+export function buildDeterministicPackageZip(
+  entries: ZipEntry[],
+  layout: "package" | "agent-plugin" = "package",
+) {
   const unsafeEntry = entries.find((entry) => !isSafeTemplatePackagePath(entry.path));
   if (unsafeEntry) {
     throw new Error(`Package contains unsafe package path: ${unsafeEntry.path}`);
   }
-  return buildPackageZip(entries);
+  return buildPackageZip(entries, layout === "agent-plugin" ? "" : "package/");
 }
 
 /**
@@ -348,7 +351,7 @@ function isSafeLegacyScanPath(value: string) {
   return value.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..");
 }
 
-function buildPackageZip(entries: ZipEntry[]) {
+function buildPackageZip(entries: ZipEntry[], prefix = "package/") {
   const hierarchyCollision = findTemplatePackagePathHierarchyCollision(
     entries.map((entry) => entry.path),
   );
@@ -359,10 +362,10 @@ function buildPackageZip(entries: ZipEntry[]) {
   }
 
   const sorted = [...entries].sort((a, b) => a.path.localeCompare(b.path));
-  const zipData: ZipInput = {};
+  const zipData: ZipInput = Object.create(null);
 
   for (const entry of sorted) {
-    zipData[`package/${entry.path}`] = [entry.bytes, { mtime: FIXED_ZIP_DATE }];
+    zipData[prefix + entry.path] = [entry.bytes, { mtime: FIXED_ZIP_DATE }];
   }
 
   return Uint8Array.from(zipSync(zipData, { level: 6 }));

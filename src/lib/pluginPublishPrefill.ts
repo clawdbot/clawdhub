@@ -1,4 +1,5 @@
 import type { PackageCompatibility } from "clawhub-schema";
+import { parseAgentPluginManifest } from "clawhub-schema/agentPluginManifest";
 import {
   normalizeOpenClawExternalPluginCompatibility,
   validateOpenClawExternalCodePluginPackageJson,
@@ -7,6 +8,7 @@ import { derivePluginCategoryTags } from "clawhub-schema/pluginCategories";
 import {
   bundlePluginRuntimeId,
   findPluginBundleManifest,
+  isAgentPluginV11,
   normalizeBundlePresentation,
   type PluginBundleFormat,
   selectPluginManifest,
@@ -55,14 +57,26 @@ async function readJsonUploadFile(
   if (!entry) return null;
   if (entry.file.size > 256 * 1024)
     throw new Error(`${expectedPath} exceeds the 256KB manifest limit.`);
+  const bytes = new Uint8Array(await entry.file.arrayBuffer());
+
   try {
-    const json = new TextDecoder("utf-8", { fatal: true }).decode(await entry.file.arrayBuffer());
+    const json = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     const parsed: unknown = JSON.parse(json);
-    if (isRecord(parsed)) return parsed;
+    if (
+      isRecord(parsed) &&
+      !(
+        expectedPath === "plugin.json" &&
+        isAgentPluginV11(parsed) &&
+        !parseAgentPluginManifest(bytes)
+      )
+    )
+      return parsed;
   } catch {
     // The selected manifest must be valid; never fall back to another host's metadata.
   }
   if (optionalSidecar) return null;
+  if (expectedPath === "plugin.json")
+    throw new Error("plugin.json must match a supported Agent Plugins schema");
   throw new Error(`${expectedPath} must contain a valid JSON object.`);
 }
 
@@ -123,7 +137,7 @@ export async function derivePluginPrefill(
       : "bundle-plugin";
   if (!hasNativeManifest && family === "code-plugin" && !hasEntrypoints) {
     throw new Error(
-      "Choose a plugin with openclaw.plugin.json or a supported bundle manifest at its root.",
+      "Choose a plugin with openclaw.plugin.json or a supported bundle manifest at its root (plugin.json requires an Agent Plugins schema).",
     );
   }
   const selected = selectPluginManifest({ family, paths, rootPluginJson });

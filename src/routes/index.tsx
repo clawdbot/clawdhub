@@ -22,6 +22,7 @@ type HomeRouteLoaderData = {
 };
 
 export const Route = createFileRoute("/")({
+  headers: () => ({ Link: '</.well-known/ai-catalog.json>; rel="ai-catalog"' }),
   validateSearch: parseHomeListingSearch,
   // The listing view is intentionally not a loader dependency: tab switches only
   // replace the URL, and HomeListingSection fetches and caches those views itself.

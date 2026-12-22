@@ -16181,6 +16181,59 @@ describe("httpApiV1 handlers", () => {
     expect(await response.text()).toBe("Missing stored file: dist/index.js");
   });
 
+  it.each(["available", "unclassified", "revoked"] as const)(
+    "serves root-layout Agent Plugin ZIPs only when available: %s",
+    async (state) => {
+      const manifest = JSON.stringify({
+        $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+        name: "demo-plugin",
+      });
+      const runQuery = makePackageDownloadQuery({
+        owner: null,
+        makeRelease: () => ({
+          packageId: "packages:1",
+          _id: "packageReleases:1",
+          version: "1.0.0",
+          createdAt: 1,
+          changelog: "init",
+          artifactKind: "legacy-zip",
+          clawpackStorageId: "storage:old-zip",
+          agentPluginSchema:
+            state === "unclassified"
+              ? undefined
+              : "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+          ...(state === "revoked" ? { manualModeration: { state: "revoked" } } : {}),
+          files: [
+            {
+              path: "plugin.json",
+              size: manifest.length,
+              sha256: "a".repeat(64),
+              storageId: "storage:manifest",
+            },
+          ],
+        }),
+      });
+      const storageGet = vi.fn(async () => new Blob([manifest]));
+      const response = await __handlers.packagesGetRouterV1Handler(
+        makeCtx({ runQuery, storage: { get: storageGet } }),
+        new Request(
+          "https://example.test/api/v1/packages/demo-plugin/download?version=1.0.0&format=agent-plugin",
+        ),
+      );
+      expect(response.status).toBe(state === "available" ? 200 : state === "revoked" ? 403 : 404);
+      if (state !== "available") {
+        expect(storageGet).not.toHaveBeenCalled();
+        return;
+      }
+      expect(response.headers.get("content-type")).toBe("application/agent-plugins+zip");
+      expect(Object.keys(unzipSync(new Uint8Array(await response.arrayBuffer())))).toEqual([
+        "plugin.json",
+      ]);
+      expect(storageGet).toHaveBeenCalledWith("storage:manifest");
+      expect(storageGet).not.toHaveBeenCalledWith("storage:old-zip");
+    },
+  );
+
   it("allows package downloads while VT scan is pending", async () => {
     const runQuery = makePackageDownloadQuery({
       owner: null,

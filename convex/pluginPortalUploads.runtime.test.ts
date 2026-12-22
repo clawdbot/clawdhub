@@ -405,6 +405,156 @@ it("publishes a no-package.json bundle from a single tagged blob; retry returns 
   ).toEqual(f.input.sha256);
 });
 
+const agentSchemaV11 = "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json";
+const agentFile = strToU8(
+  JSON.stringify({ $schema: agentSchemaV11, name: "agent-demo", version: "1.0.0" }),
+);
+
+it("preserves legacy 1.0 publication without advertising invalid extensions as portable", async () => {
+  const f = await fixture(
+    zipSync({
+      "plugin.json": jsonFile({ $schema: agentSchema, ...bundleIdentity, interface: mapInterface }),
+    }),
+  );
+  const receipt = await f.publish();
+  const release = await f.t.run((ctx) => ctx.db.get(receipt.releaseId));
+  expect(release?.bundleManifestFormat).toBe("agent");
+  expect(release?.agentPluginSchema).toBeUndefined();
+});
+
+it("admits standalone Agent Plugins through the pending bundle workflow", async () => {
+  const f = await fixture(zipSync({ "plugin.json": agentFile }));
+  const receipt = await f.publish(f.storageId, { bundle: { format: "agent" } });
+  expect(receipt.status).toBe("pending");
+  expect(await f.t.run((ctx) => ctx.db.get(receipt.releaseId))).toMatchObject({
+    pluginFamily: "bundle-plugin",
+    bundleManifestFormat: "agent",
+    agentPluginSchema: agentSchemaV11,
+    runtimeId: "agent-demo",
+    normalizedBundleManifest: { name: "agent-demo" },
+  });
+});
+
+it("keeps native identity when a packed code plugin also ships an Agent Plugins manifest", async () => {
+  const f = await fixture(
+    npmPackFixture({
+      "package/package.json": JSON.stringify({
+        name: metadata.name,
+        version: metadata.version,
+        type: "module",
+        openclaw: {
+          extensions: ["./dist/index.js"],
+          compat: { pluginApi: ">=2026.3.24" },
+          build: { openclawVersion: "2026.3.24" },
+        },
+      }),
+      "package/openclaw.plugin.json": JSON.stringify({
+        id: metadata.name,
+        configSchema: { type: "object" },
+      }),
+      "package/dist/index.js": "export default function register() {}",
+      "package/plugin.json": new TextDecoder().decode(agentFile),
+    }),
+    "tgz",
+  );
+  const receipt = await f.publish(f.storageId, {
+    family: "code-plugin",
+    source: {
+      kind: "github",
+      url: "https://github.com/openclaw/portal-demo",
+      repo: "openclaw/portal-demo",
+      ref: "main",
+      commit: "a".repeat(40),
+      path: ".",
+      importedAt: Date.now(),
+    },
+  });
+  const release = await f.t.run((ctx) => ctx.db.get(receipt.releaseId));
+  expect(release).toMatchObject({
+    pluginFamily: "code-plugin",
+    runtimeId: metadata.name,
+    agentPluginSchema: agentSchemaV11,
+  });
+  expect(release?.bundleManifestFormat).toBeUndefined();
+});
+
+it("rejects an invalid standalone manifest even if the publisher claims the format", async () => {
+  const f = await fixture(
+    zipSync({
+      "plugin.json": strToU8(JSON.stringify({ $schema: agentSchemaV11, name: "INVALID" })),
+    }),
+  );
+  await expect(f.publish(f.storageId, { bundle: { format: "agent" } })).rejects.toThrow(
+    "Agent Plugins schema",
+  );
+});
+
+it.each([
+  ["plugin.json", agentFile, agentSchemaV11],
+  ["nested/plugin.json", agentFile, undefined],
+  ["plugin.json", strToU8("not JSON"), undefined],
+  ["plugin.json", new Uint8Array(256 * 1024 + 1), undefined],
+] as const)("keeps Codex precedence with companion %s (%#)", async (path, bytes, expected) => {
+  const f = await fixture(zipSync({ ...contents, [path]: bytes }));
+  const receipt = await f.publish();
+  const release = await f.t.run((ctx) => ctx.db.get(receipt.releaseId));
+  expect(release).toMatchObject({ bundleManifestFormat: "codex", runtimeId: metadata.name });
+  expect(release?.agentPluginSchema).toBe(expected);
+});
+
+it("backfills only published, verified plugin roots and can resume or safely repeat", async () => {
+  const f = await fixture(zipSync({ ...contents, "plugin.json": agentFile }));
+  const { releaseId } = await f.publish();
+  const run = internal.migrations.runAgentPluginBackfillPage;
+  await f.t.run(async (ctx) => {
+    await ctx.db.patch(releaseId, { agentPluginSchema: undefined });
+  });
+  expect(await f.t.action(run, {})).toMatchObject({ scanned: 1, candidates: 0 });
+  await f.t.run(async (ctx) => {
+    await ctx.db.patch(releaseId, { publicationStatus: "published" });
+    const { _id, _creationTime, ...release } = (await ctx.db.get(releaseId))!;
+    const root = release.files.find((file) => file.path === "plugin.json")!;
+    await ctx.db.insert("packageReleases", {
+      ...release,
+      version: "0.9.0",
+      createdAt: release.createdAt + 1,
+      files: [{ ...root, sha256: "wrong" }],
+    });
+    await ctx.db.insert("packageReleases", {
+      ...release,
+      version: "0.8.0",
+      createdAt: release.createdAt + 2,
+      files: [{ ...root, path: "nested/plugin.json" }],
+    });
+  });
+  const first = await f.t.action(run, { limit: 1 });
+  expect(first).toMatchObject({
+    dryRun: true,
+    scanned: 1,
+    candidates: 1,
+    matched: 1,
+    patched: 0,
+    isDone: false,
+  });
+  expect(await f.t.action(run, { cursor: first.continueCursor })).toMatchObject({
+    scanned: 2,
+    matched: 0,
+    candidates: 1,
+    missingOrMismatched: 1,
+    isDone: true,
+  });
+  await expect(f.t.action(run, { dryRun: false })).rejects.toThrow("confirm");
+  const before = await f.t.run((ctx) => ctx.db.get(releaseId));
+  expect(before?.agentPluginSchema).toBeUndefined();
+  const apply = { dryRun: false, confirm: "backfill-agent-plugins" };
+  expect(await f.t.action(run, apply)).toMatchObject({ matched: 1, patched: 1, isDone: true });
+  expect(await f.t.run((ctx) => ctx.db.get(releaseId))).toEqual({
+    ...before,
+    agentPluginSchema: agentSchemaV11,
+  });
+  expect(await f.t.action(run, apply)).toMatchObject({ matched: 0, patched: 0 });
+});
+
 it("wraps a competing package/ companion so the installer and scanner share a single root", async () => {
   const files = { ...contents, "package/notes.txt": strToU8("unchanged companion") };
   const f = await fixture(zipSync(files));

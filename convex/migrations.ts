@@ -1,5 +1,9 @@
 import { Migrations, runToCompletion } from "@convex-dev/migrations";
 import {
+  MAX_AGENT_PLUGIN_MANIFEST_BYTES,
+  parseAgentPluginManifest,
+} from "clawhub-schema/agentPluginManifest";
+import {
   normalizeInferredCatalogTopics,
   normalizePluginCategories,
   normalizeSkillCategories,
@@ -14,9 +18,11 @@ import {
   syncPackageSearchDigestForPackageId,
 } from "./functions";
 import { adjustGlobalPublicSkillsCount } from "./lib/globalStats";
+import { sha256Hex } from "./lib/hash";
 import { withThemeBackgrounds } from "./lib/packageIcons";
 import { derivePluginManifestSummary, normalizePackageName } from "./lib/packageRegistry";
 import { bundleManifestFormatValidator } from "./lib/packageReleaseValidators";
+import { isPublishedPackageRelease } from "./lib/packageReleaseVisibility";
 import {
   declaredThemeSourcePaths,
   MAX_THEME_SOURCE_BYTES,
@@ -1602,6 +1608,145 @@ export const runPluginManifestSummaryBackfillPage = internalAction({
       continueCursor: page.continueCursor,
       isDone: page.isDone,
       ...progress,
+    };
+  },
+});
+
+// The migrations component runs mutations, which cannot read storage blobs.
+// Keep the storage step in a bounded action; operators resume from continueCursor.
+const agentPluginCandidate = v.object({
+  releaseId: v.id("packageReleases"),
+  storageId: v.id("_storage"),
+  sha256: v.string(),
+});
+
+async function agentPluginCandidateForRelease(
+  ctx: Pick<QueryCtx, "db">,
+  release: Doc<"packageReleases"> | null,
+) {
+  if (!isPublishedPackageRelease(release) || release.agentPluginSchema !== undefined) return null;
+  const roots = release.files.filter(({ path }) => path === "plugin.json");
+  if (roots.length !== 1 || roots[0].size > MAX_AGENT_PLUGIN_MANIFEST_BYTES) return null;
+  const pkg = await ctx.db.get(release.packageId);
+  if (
+    !pkg ||
+    pkg.softDeletedAt !== undefined ||
+    (pkg.family !== "bundle-plugin" && pkg.family !== "code-plugin")
+  )
+    return null;
+  return { releaseId: release._id, storageId: roots[0].storageId, sha256: roots[0].sha256 };
+}
+
+export const listAgentPluginBackfillCandidates = internalQuery({
+  args: { cursor: v.union(v.string(), v.null()), limit: v.number() },
+  returns: v.object({
+    candidates: v.array(agentPluginCandidate),
+    scanned: v.number(),
+    continueCursor: v.string(),
+    isDone: v.boolean(),
+  }),
+  handler: async (ctx, { cursor, limit }) => {
+    // Leave room for parent lookups (up to 1 MiB each) in the same read budget.
+    const page = await ctx.db
+      .query("packageReleases")
+      .withIndex("by_active_created", (q) => q.eq("softDeletedAt", undefined))
+      .paginate({
+        cursor,
+        numItems: Math.max(1, Math.min(10, Math.floor(limit))),
+        maximumBytesRead: 4 * 1024 * 1024,
+      });
+    const candidates = await Promise.all(
+      page.page.map((release) => agentPluginCandidateForRelease(ctx, release)),
+    );
+    return {
+      candidates: candidates.filter((candidate) => candidate !== null),
+      scanned: page.page.length,
+      continueCursor: page.continueCursor,
+      isDone: page.isDone,
+    };
+  },
+});
+
+export const applyAgentPluginBackfillPatch = internalMutationWithTriggers({
+  args: { ...agentPluginCandidate.fields, agentPluginSchema: v.string() },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const current = await agentPluginCandidateForRelease(ctx, await ctx.db.get(args.releaseId));
+    if (!current || current.storageId !== args.storageId || current.sha256 !== args.sha256)
+      return false;
+    await ctx.db.patch(args.releaseId, { agentPluginSchema: args.agentPluginSchema });
+    return true;
+  },
+});
+
+const agentPluginBackfillResult = v.object({
+  dryRun: v.boolean(),
+  scanned: v.number(),
+  candidates: v.number(),
+  invalid: v.number(),
+  missingOrMismatched: v.number(),
+  matched: v.number(),
+  patched: v.number(),
+  continueCursor: v.string(),
+  isDone: v.boolean(),
+});
+
+export const runAgentPluginBackfillPage = internalAction({
+  args: {
+    dryRun: v.optional(v.boolean()),
+    confirm: v.optional(v.string()),
+    cursor: v.optional(v.union(v.string(), v.null())),
+    limit: v.optional(v.number()),
+  },
+  returns: agentPluginBackfillResult,
+  handler: async (ctx, args): Promise<Infer<typeof agentPluginBackfillResult>> => {
+    const dryRun = args.dryRun !== false;
+    if (!dryRun && args.confirm !== "backfill-agent-plugins") {
+      throw new ConvexError('Pass confirm="backfill-agent-plugins" to apply.');
+    }
+    const page = await ctx.runQuery(internal.migrations.listAgentPluginBackfillCandidates, {
+      cursor: args.cursor ?? null,
+      limit: args.limit ?? 10,
+    });
+    let invalid = 0;
+    let missingOrMismatched = 0;
+    let matched = 0;
+    let patched = 0;
+    for (const candidate of page.candidates) {
+      const blob = await ctx.storage.get(candidate.storageId);
+      const bytes =
+        blob && blob.size <= MAX_AGENT_PLUGIN_MANIFEST_BYTES
+          ? new Uint8Array(await blob.arrayBuffer())
+          : null;
+      if (!bytes || (await sha256Hex(bytes)) !== candidate.sha256) {
+        missingOrMismatched++;
+        continue;
+      }
+      const manifest = parseAgentPluginManifest(bytes);
+      if (!manifest) {
+        invalid++;
+        continue;
+      }
+      matched++;
+      if (
+        !dryRun &&
+        (await ctx.runMutation(internal.migrations.applyAgentPluginBackfillPatch, {
+          ...candidate,
+          agentPluginSchema: manifest.$schema,
+        }))
+      )
+        patched++;
+    }
+    return {
+      dryRun,
+      scanned: page.scanned,
+      candidates: page.candidates.length,
+      invalid,
+      missingOrMismatched,
+      matched,
+      patched,
+      continueCursor: page.continueCursor,
+      isDone: page.isDone,
     };
   },
 });

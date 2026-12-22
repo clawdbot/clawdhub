@@ -32,6 +32,7 @@ const mocks = vi.hoisted(() => {
     searchWeeklyTick: Symbol("search-weekly-tick"),
     searchWeeklyPrune: Symbol("search-weekly-prune"),
     searchReportsPrune: Symbol("search-reports-prune"),
+    aiCatalogPrune: Symbol("ai-catalog-snapshot-retention"),
     downloadAnalyticsRef: Symbol("template-download-analytics"),
     githubSkillSyncRef,
     installTelemetryDedupePruneRef,
@@ -68,6 +69,7 @@ vi.mock("convex/server", () => ({
 
 vi.mock("./_generated/api", () => ({
   internal: {
+    aiCatalogSnapshots: { pruneExpiredInternal: mocks.aiCatalogPrune },
     searchWeeklyDigest: {
       tickInternal: mocks.searchWeeklyTick,
       pruneExpiredInternal: mocks.searchWeeklyPrune,
@@ -156,6 +158,15 @@ vi.mock("./_generated/api", () => ({
 }));
 
 describe("crons", () => {
+  it("prunes AI Catalog membership snapshots hourly through bounded cleanup", async () => {
+    await import("./crons");
+    expect(mocks.interval).toHaveBeenCalledWith(
+      "ai-catalog-snapshot-retention",
+      { hours: 1 },
+      mocks.aiCatalogPrune,
+      {},
+    );
+  });
   beforeEach(() => {
     vi.resetModules();
     mocks.interval.mockReset();

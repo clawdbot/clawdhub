@@ -27,7 +27,11 @@ import {
   getPluginDiscoveryExclusion,
   resolveStoredPluginCategories,
 } from "clawhub-schema/pluginCategories";
-import { findPluginBundleManifest, selectPluginManifest } from "clawhub-schema/pluginInput";
+import {
+  findPluginBundleManifest,
+  isAgentPluginV11,
+  selectPluginManifest,
+} from "clawhub-schema/pluginInput";
 import { getPage, type IndexKey } from "convex-helpers/server/pagination";
 import { paginationOptsValidator, type PaginationOptions } from "convex/server";
 import { ConvexError, v } from "convex/values";
@@ -8139,6 +8143,7 @@ async function publishPackageImpl(
   // function in this module, including public package reads, from evaluating it.
   const {
     ServerPackagePublishRequestSchema,
+    parseAgentPluginManifest,
     parseArk,
     templateBundledMetadataPaths,
     validateTemplatePackageContents,
@@ -8413,6 +8418,17 @@ async function publishPackageImpl(
     }
   })();
   const detectedBundleFormat = selectedManifest?.format;
+  // Compatibility comes only from the verified inventory, never metadata claims.
+  // An unrelated or invalid companion must not block existing plugin formats.
+  const agentRoots =
+    family === "claw" ? [] : legacyZipEntries.filter(({ path }) => path === "plugin.json");
+  const agentPlugin =
+    agentRoots.length === 1 ? parseAgentPluginManifest(agentRoots[0].bytes) : undefined;
+  // Legacy 1.0 bundles retain their existing publication path; only fully validated
+  // releases receive the separate AI Catalog compatibility marker.
+  if (detectedBundleFormat === "agent" && isAgentPluginV11(rootPluginJson) && !agentPlugin) {
+    throw new ConvexError("plugin.json must match a supported Agent Plugins schema");
+  }
   const bundleManifestEntry =
     family === "bundle-plugin" && selectedManifest && detectedBundleFormat !== "agent"
       ? await readOptionalTextFile(
@@ -8726,6 +8742,7 @@ async function publishPackageImpl(
     extractedPluginManifest: storedPluginManifest,
     normalizedBundleManifest: family === "bundle-plugin" ? storedBundleManifest : undefined,
     bundleManifestFormat: detectedBundleFormat,
+    agentPluginSchema: agentPlugin?.$schema,
     pluginManifestSummary,
     categoryClassification,
     clawManifestSummary: validatedTemplate?.summary,
@@ -11533,6 +11550,7 @@ export const insertReleaseInternal = internalMutation({
     extractedPluginManifest: v.optional(v.any()),
     normalizedBundleManifest: v.optional(v.any()),
     bundleManifestFormat: bundleManifestFormatValidator,
+    agentPluginSchema: v.optional(v.string()),
     pluginManifestSummary: v.optional(v.any()),
     categoryClassification: v.optional(pluginCategoryClassificationValidator),
     clawManifestSummary: v.optional(v.any()),
@@ -11882,6 +11900,7 @@ export const insertReleaseInternal = internalMutation({
       extractedPluginManifest: args.extractedPluginManifest,
       normalizedBundleManifest: args.normalizedBundleManifest,
       bundleManifestFormat: args.bundleManifestFormat,
+      agentPluginSchema: args.agentPluginSchema,
       pluginManifestSummary: args.pluginManifestSummary,
       categoryClassification: args.categoryClassification,
       clawManifestSummary: args.clawManifestSummary,

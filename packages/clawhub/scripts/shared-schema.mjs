@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 const schemaRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../schema");
 const schemaDist = resolve(schemaRoot, "dist");
 const sharedSchemaModules = [
+  "agentPluginManifest",
   "ark",
   "arkConfig",
   "catalogMetadata",

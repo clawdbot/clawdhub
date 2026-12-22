@@ -21,6 +21,35 @@ Web slug shortcuts resolve across registry families, but API clients should use
 the canonical URLs returned by read endpoints instead of reconstructing route
 precedence.
 
+### AI Catalog
+
+Fetch `GET /.well-known/ai-catalog.json` for the directory or `GET /{handle}/ai-catalog.json` for one
+publisher. Both support anonymous GET and HEAD and return
+`application/ai-catalog+json` ([AI Catalog 0.9](https://ai-catalog.io/specification/)).
+The homepage and publisher profiles advertise their catalog with an HTTP
+`Link` header using `rel="ai-catalog"`. Revalidate saved responses with
+`If-None-Match`. An unknown or inactive publisher returns 404.
+
+Follow nested `application/ai-catalog+json` URLs: root directory, publisher-directory
+shards, per-publisher directories, and artifact shards. All shard links are siblings,
+not a chain of continuation pages. Treat generation IDs as opaque. Cold directories
+return 503 with `Retry-After` while their membership snapshot is built. Membership
+refreshes on demand after five minutes; metadata and access checks remain live. Clients should deduplicate
+by identifier and version while crawling a changing registry.
+
+- Skills use `application/agent-skills+zip`, pinned to a hosted version or a GitHub commit and content hash.
+- Agent Plugins use `application/agent-plugins+zip`. A root `plugin.json` must validate against a supported
+  [Agent Plugins](https://agent-plugins.org/specification) manifest schema (1.0.0 or 1.1.0).
+  The package download option `format=agent-plugin` puts the manifest at the archive root;
+  other package ZIP downloads retain the `package/` wrapper.
+- Other entries use `application/vnd.clawhub.{kind}+zip` or `+gzip` for tarballs.
+  Kinds include `openclaw-plugin`, `codex-plugin`, `claude-plugin`, `cursor-plugin`,
+  and `bundle-plugin` (legacy unknown format). Templates are not included in AI Catalog.
+
+A release can have multiple formats. Check the entry's `type` before fetching its
+`url`. Discovery is not a trust or installation decision. Downloads still enforce
+current access and moderation policy.
+
 ### Hosted plugin feed
 
 `GET /v1/feeds/plugins` returns an anonymous, cacheable snapshot of official plugins.
