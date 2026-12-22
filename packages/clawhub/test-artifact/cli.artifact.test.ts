@@ -129,7 +129,28 @@ const trustedPublisherFixture = {
   environment: "release",
 };
 
-async function startLocalRegistry(catalogItems?: unknown[]) {
+const publisherStatsFixture = {
+  handle: "example",
+  from: "2025-05-01",
+  to: "2025-05-03",
+  items: [
+    {
+      kind: "plugin",
+      artifact: "@example/demo",
+      days: [
+        { date: "2025-05-01", downloads: null, labeledDownloads: [] },
+        { date: "2025-05-02", downloads: 0, labeledDownloads: [] },
+        { date: "2025-05-03", downloads: 4, labeledDownloads: [{ source: "cli", downloads: 1 }] },
+      ],
+    },
+  ],
+  nextCursor: "next-page",
+};
+
+async function startLocalRegistry(
+  catalogItems?: unknown[],
+  statsResponse: unknown = publisherStatsFixture,
+) {
   const requests: RecordedRequest[] = [];
   const skillZip = zipSync({
     "SKILL.md": strToU8("# Demo\n\nA local registry fixture.\n"),
@@ -145,6 +166,11 @@ async function startLocalRegistry(catalogItems?: unknown[]) {
     };
     if (bodyText) recorded.body = JSON.parse(bodyText) as unknown;
     requests.push(recorded);
+
+    if (request.method === "GET" && url.pathname === "/api/v1/publishers/example/stats") {
+      writeJson(response, 200, statsResponse);
+      return;
+    }
 
     if (url.pathname === "/api/v1/stars/demo") {
       if (request.method === "POST") {
@@ -281,6 +307,25 @@ async function writeConfigWithToken(root: string, registry: string) {
   const configPath = join(root, "config.json");
   await writeFile(configPath, JSON.stringify({ registry, token: "test-token" }), "utf8");
   return configPath;
+}
+
+async function runPublisherStats(registry: string, args: string[], savedRegistry = registry) {
+  const workdir = await makeTmpDir("clawhub-artifact-stats-");
+  const configPath = await writeConfigWithToken(workdir, savedRegistry);
+  return runNodeAsync(
+    [
+      binPath,
+      "--workdir",
+      workdir,
+      "--registry",
+      registry,
+      "publisher",
+      "stats",
+      "@Example",
+      ...args,
+    ],
+    { CLAWHUB_CONFIG_PATH: configPath },
+  );
 }
 
 describe("built CLI artifact", () => {
@@ -426,6 +471,105 @@ describe("built CLI artifact", () => {
       authorization: "Bearer test-token",
     });
   });
+
+  it("reads one publisher stats page as JSON with the registry's saved token", async () => {
+    const { registry, requests } = await startLocalRegistry();
+    const result = await runPublisherStats(registry, [
+      "--from",
+      "2025-05-01",
+      "--to",
+      "2025-05-03",
+      "--kind",
+      "plugin",
+      "--artifact",
+      "@example/demo",
+      "--limit",
+      "1",
+      "--cursor",
+      "page+/=",
+      "--json",
+    ]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual(publisherStatsFixture);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ method: "GET", authorization: "Bearer test-token" });
+    const url = new URL(requests[0].path, registry);
+    expect(url.pathname).toBe("/api/v1/publishers/example/stats");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      from: "2025-05-01",
+      to: "2025-05-03",
+      kind: "plugin",
+      artifact: "@example/demo",
+      limit: "1",
+      cursor: "page+/=",
+    });
+  });
+
+  it("prints sparse publisher stats without treating unobserved days as zero or totaling pages", async () => {
+    const { registry, requests } = await startLocalRegistry();
+    const result = await runPublisherStats(registry, []);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.trim().split("\n")).toEqual([
+      "Daily downloads for @example: 2025-05-01 to 2025-05-03 (UTC)",
+      "plugin @example/demo",
+      "  2025-05-01  not observed",
+      "  2025-05-02  0",
+      "  2025-05-03  4",
+      "    Labeled downloads: cli=1",
+      "Next page: pass --cursor next-page with the same filters.",
+    ]);
+    expect(requests.map((r) => r.path)).toEqual(["/api/v1/publishers/example/stats"]);
+  });
+
+  it("keeps publisher stats JSON to report fields and source labels to plugins", async () => {
+    const expected = {
+      handle: "example",
+      from: "2025-05-01",
+      to: "2025-05-01",
+      nextCursor: null,
+      items: ["skill", "template"].map((kind) => ({
+        kind,
+        artifact: "demo",
+        days: [{ date: "2025-05-01", downloads: null }],
+      })),
+    };
+    const { registry } = await startLocalRegistry(undefined, {
+      ...expected,
+      internal: "not a report field",
+      items: expected.items.map((item) => ({
+        ...item,
+        days: [{ ...item.days[0], labeledDownloads: [{ source: "cli", downloads: 1 }] }],
+      })),
+    });
+    const result = await runPublisherStats(registry, ["--json"]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual(expected);
+  });
+
+  it("does not request publisher stats with a token saved for a different registry", async () => {
+    const { registry, requests } = await startLocalRegistry();
+    const result = await runPublisherStats(registry, ["--json"], "https://other.example.invalid");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Not logged in to this registry");
+    expect(result.stdout).toBe("");
+    expect(requests).toEqual([]);
+  });
+
+  it.each([
+    { args: ["--artifact", "demo"], error: "--artifact requires --kind" },
+    { args: ["--limit", "11"], error: "--limit must be an integer from 1 to 10" },
+    { args: ["--limit", "1.5"], error: "--limit must be an integer from 1 to 10" },
+    { args: ["--version", "anything"], error: "unknown option '--version'" },
+  ])(
+    "rejects unsupported publisher stats flags before making a request: $args",
+    async ({ args, error }) => {
+      const { registry, requests } = await startLocalRegistry();
+      const result = await runPublisherStats(registry, args);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(error);
+      expect(requests).toEqual([]);
+    },
+  );
 
   it("dispatches public trusted-publisher set and delete commands from built output", async () => {
     const { registry, requests } = await startLocalRegistry();

@@ -31,6 +31,19 @@ Two optional fields on each plugin entry support filtering and ranking locally:
 
 Older snapshots can omit both fields. The feed normally refreshes every six hours, not on each download. Check `generatedAt` for the snapshot’s age: missed publications, cached copies, or unprocessed download events can make a count older.
 
+## Publisher stats
+
+`GET /api/v1/publishers/{handle}/stats` returns one page of the selected publisher’s currently owned artifacts and their recorded daily downloads. Send a ClawHub API bearer token. A personal publisher is readable only by its linked account; an organization is readable by its current publisher, admin, or owner members. Platform staff do not get access by role alone. Responses are private and must not be cached.
+
+| Parameter         | Meaning                                                                                                                                                                         |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `from`, `to`      | Inclusive UTC dates (`YYYY-MM-DD`), at most 30 closed days. Defaults to the last seven complete UTC days.                                                                       |
+| `kind`            | Optional: `skill`, `plugin`, or `template`.                                                                                                                                     |
+| `artifact`        | One skill slug or package name. Requires `kind`.                                                                                                                                |
+| `limit`, `cursor` | Maximum items per page (default 5, max 10) and an opaque continuation. Repeat the same filters and dates until `nextCursor` is null; a short or empty page need not be the end. |
+
+The response contains `{handle, from, to, items, nextCursor}`. Each item contains `{kind, artifact, days}`. Each day contains a UTC `date` and `downloads`: an existing daily row can record zero; null means no daily row was found, not zero demand. For plugins only, `labeledDownloads` lists recorded `{source, downloads}` counts. An empty list means no labeled downloads were observed. Labels describe where a plugin download started, not installation success. Sources are deduplicated independently: do not add them to, or subtract them from, the total downloads to infer other traffic. The report does not include searches, people, versions, or conversion rates.
+
 ## Rate limits
 
 Enforcement model:

@@ -40,6 +40,10 @@ If a legacy-only rollback is unavoidable:
 3. Only then lift the pause. Verify the first fresh bucket and mark the full
    affected interval as incomplete. Never treat the gap as a zero-download day.
 
+## Publisher daily reports
+
+Publisher reports project existing artifact-level daily counters; they do not write events. The authenticated subject must have current access to the owning publisher on each page. Staff status does not substitute for membership. Only individually authorized owned artifacts may be selected: a matching skill slug or package name alone is not authority. The API must not read source dedupe records, identify a person, expose queries, or infer a successful install or conversion from a download. Label totals are independent counts and must not be presented as a partition of downloads.
+
 ## Committed Template download events
 
 A newly counted package download for a public, undeleted Template schedules an

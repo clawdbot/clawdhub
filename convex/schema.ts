@@ -1040,6 +1040,12 @@ const skills = defineTable({
   .index("by_owner_slug", ["ownerUserId", "slug"])
   .index("by_owner_publisher_slug", ["ownerPublisherId", "slug"])
   .index("by_owner_active_updated", ["ownerUserId", "softDeletedAt", "updatedAt"])
+  .index("by_owner_user_publisher_active_slug", [
+    "ownerUserId",
+    "ownerPublisherId",
+    "softDeletedAt",
+    "slug",
+  ])
   .index("by_owner_publisher_active_updated", ["ownerPublisherId", "softDeletedAt", "updatedAt"])
   .index("by_owner_publisher_active_downloads", [
     "ownerPublisherId",
@@ -4103,7 +4109,9 @@ const packageInstallSourceDailyStats = defineTable({
   packageId: v.id("packages"),
   downloads: v.number(),
   updatedAt: v.number(),
-}).index("by_source_day_package", ["source", "dayStart", "packageId"]);
+})
+  .index("by_source_day_package", ["source", "dayStart", "packageId"])
+  .index("by_package_day_source", ["packageId", "dayStart", "source"]);
 
 const packageInstallSourceTotals = defineTable({
   source: installSource,

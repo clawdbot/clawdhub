@@ -268,6 +268,28 @@ export const ApiV1PublisherCreateResponseSchema = type({
 });
 export type ApiV1PublisherCreateResponse = (typeof ApiV1PublisherCreateResponseSchema)[inferred];
 
+const publisherStatsDay = { date: "string", downloads: "number|null" } as const;
+const publisherStatsItem = type({
+  kind: '"skill"|"template"',
+  artifact: "string",
+  days: type(publisherStatsDay).array(),
+}).or({
+  kind: '"plugin"',
+  artifact: "string",
+  days: type({
+    ...publisherStatsDay,
+    "labeledDownloads?": type({ source: "string", downloads: "number" }).array(),
+  }).array(),
+});
+
+export const ApiV1PublisherStatsResponseSchema = type({
+  handle: "string",
+  from: "string",
+  to: "string",
+  items: publisherStatsItem.array(),
+  nextCursor: "string|null",
+}).onDeepUndeclaredKey("delete");
+
 export const ApiV1PublisherDeleteResponseSchema = type({
   ok: "true",
   publisherId: "string",
