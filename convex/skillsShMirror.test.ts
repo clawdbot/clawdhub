@@ -2051,3 +2051,281 @@ describe("skills.sh external mirror", () => {
     ).rejects.toThrow("limit must be an integer between 1 and 50");
   });
 });
+
+describe("skills.sh mirror version cooldown", () => {
+  const WEEK_MS = 7 * 24 * 60 * 60_000;
+  const FIRST_SYNC = Date.parse("2026-12-20T11:27:00.000Z");
+  // Earlier in the day than the first sync, as a jittered weekly schedule can be.
+  const SECOND_SYNC = Date.parse("2026-12-27T11:06:00.000Z");
+  const THIRD_SYNC = Date.parse("2027-01-03T11:09:00.000Z");
+  const updatedRow = {
+    ...exactGithubRow,
+    githubCommit: "d".repeat(40),
+    sourceContentHash: "e".repeat(64),
+    inferredCategories: ["security"],
+    detail: { ...exactGithubRow.detail, content: "# Find Skills v2", contentBytes: 16 },
+  };
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  // The test backend's clock never moves backwards, so it has to start before the first sync.
+  function startClock() {
+    vi.useFakeTimers({ toFake: ["Date"], now: FIRST_SYNC - 60_000 });
+  }
+
+  async function configureProduction(t: ReturnType<typeof convexTest>) {
+    await t.mutation(internal.skillsShMirror.configureInternal, {
+      actor: "codex-test",
+      reason: "version cooldown test",
+      confirm: "enable-skills-sh-mirror-production",
+      enabled: true,
+      maxRowsPerRun: 10_000,
+      maxRowsPerBatch: 50,
+      maxDetailBytes: 64 * 1024,
+    });
+  }
+
+  async function stored(t: ReturnType<typeof convexTest>) {
+    return await t.run(async (ctx) => {
+      const forSkill = <Row extends { externalId: string }>(rows: Row[]) =>
+        rows.filter((row) => row.externalId === exactGithubRow.externalId);
+      const digest = forSkill(await ctx.db.query("skillsShMirrorDigests").collect())[0] ?? null;
+      const detail = forSkill(await ctx.db.query("skillsShMirrorDetails").collect())[0] ?? null;
+      const facets = forSkill(await ctx.db.query("skillsShMirrorFacets").collect())
+        .filter((facet) => facet.active)
+        .map((facet) => `${facet.kind}:${facet.term}`)
+        .sort();
+      return { digest, detail, facets };
+    });
+  }
+
+  // Runs one complete sync and returns when the importer observed the skill.
+  async function sync(
+    t: ReturnType<typeof convexTest>,
+    at: number,
+    row: typeof exactGithubRow | null,
+  ) {
+    vi.setSystemTime(at);
+    const run = await startRun(t, `snapshot:${at}`, 1);
+    await processBatch(t, {
+      runId: run.runId,
+      // A run that no longer lists the skill still needs one accepted row.
+      rows: [row ?? wellKnownRow],
+    });
+    const reconciled = await t.mutation(internal.skillsShMirror.reconcileBatchInternal, {
+      runId: run.runId,
+      limit: 100,
+    });
+    const observedAt = (await stored(t)).digest?.lastObservedAt ?? Number.NaN;
+    expect(Math.abs(observedAt - at) < 1_000 || row === null).toBe(true);
+    return { reconciled, observedAt };
+  }
+
+  it("publishes on first observation outside production", async () => {
+    startClock();
+    useTestEnvironment();
+    const t = convexTest(schema, modules);
+    await configure(t);
+    const first = await sync(t, FIRST_SYNC, exactGithubRow);
+    expect((await stored(t)).digest).toMatchObject({
+      publicVisible: true,
+      installable: true,
+      versionFirstObservedAt: first.observedAt,
+      versionCooldownSatisfiedAt: first.observedAt,
+    });
+  });
+
+  it("publishes a new production skill only after a second sighting a week later", async () => {
+    startClock();
+    useProductionEnvironment();
+    const t = convexTest(schema, modules);
+    await configureProduction(t);
+
+    const first = await sync(t, FIRST_SYNC, exactGithubRow);
+    const unpublished = (await stored(t)).digest;
+    expect(unpublished).toMatchObject({
+      active: true,
+      publicVisible: false,
+      installable: false,
+      versionFirstObservedAt: first.observedAt,
+    });
+    expect(unpublished).not.toHaveProperty("versionCooldownSatisfiedAt");
+
+    const second = await sync(t, SECOND_SYNC, exactGithubRow);
+    expect(second.observedAt - first.observedAt).toBeLessThan(WEEK_MS);
+    expect((await stored(t)).digest).toMatchObject({
+      publicVisible: true,
+      installable: true,
+      versionFirstObservedAt: first.observedAt,
+      versionCooldownSatisfiedAt: second.observedAt,
+    });
+  });
+
+  it("restarts the wait when unpublished production content changes", async () => {
+    startClock();
+    useProductionEnvironment();
+    const t = convexTest(schema, modules);
+    await configureProduction(t);
+
+    await sync(t, FIRST_SYNC, exactGithubRow);
+    const second = await sync(t, SECOND_SYNC, updatedRow);
+    const changed = (await stored(t)).digest;
+    expect(changed).toMatchObject({
+      publicVisible: false,
+      installable: false,
+      sourceContentHash: updatedRow.sourceContentHash,
+      versionFirstObservedAt: second.observedAt,
+    });
+    expect(changed).not.toHaveProperty("versionCooldownSatisfiedAt");
+
+    const third = await sync(t, THIRD_SYNC, updatedRow);
+    expect((await stored(t)).digest).toMatchObject({
+      publicVisible: true,
+      installable: true,
+      sourceContentHash: updatedRow.sourceContentHash,
+      versionCooldownSatisfiedAt: third.observedAt,
+    });
+  });
+
+  it("keeps serving the published version while newer content waits, then promotes it", async () => {
+    startClock();
+    useProductionEnvironment();
+    const t = convexTest(schema, modules);
+    await configureProduction(t);
+    const first = await sync(t, FIRST_SYNC, exactGithubRow);
+    const second = await sync(t, SECOND_SYNC, exactGithubRow);
+
+    const held = await sync(t, THIRD_SYNC, { ...updatedRow, upstreamInstalls: 99 });
+    expect(held.reconciled).toMatchObject({
+      status: "completed",
+      counts: { updated: 1, detailsUnchanged: 1, detailsUpdated: 0, tombstoned: 0 },
+    });
+    const during = await stored(t);
+    expect(during.digest).toMatchObject({
+      active: true,
+      publicVisible: true,
+      installable: true,
+      githubCommit: exactGithubRow.githubCommit,
+      sourceContentHash: exactGithubRow.sourceContentHash,
+      inferredCategories: exactGithubRow.inferredCategories,
+      upstreamInstalls: 99,
+      versionFirstObservedAt: first.observedAt,
+      versionCooldownSatisfiedAt: second.observedAt,
+      pendingContentHash: updatedRow.sourceContentHash,
+      pendingFirstObservedAt: held.observedAt,
+    });
+    expect(during.detail).toMatchObject({
+      content: exactGithubRow.detail.content,
+      sourceContentHash: exactGithubRow.sourceContentHash,
+      lastObservedRunId: during.digest?.lastObservedRunId,
+    });
+    expect(during.facets).toEqual(["category:development", "topic:skill-discovery"]);
+
+    const promoted = await sync(t, THIRD_SYNC + WEEK_MS, updatedRow);
+    const after = await stored(t);
+    expect(after.digest).toMatchObject({
+      publicVisible: true,
+      installable: true,
+      githubCommit: updatedRow.githubCommit,
+      sourceContentHash: updatedRow.sourceContentHash,
+      versionFirstObservedAt: held.observedAt,
+      versionCooldownSatisfiedAt: promoted.observedAt,
+    });
+    expect(after.digest).not.toHaveProperty("pendingContentHash");
+    expect(after.digest).not.toHaveProperty("pendingFirstObservedAt");
+    expect(after.detail).toMatchObject({ content: updatedRow.detail.content });
+    expect(after.facets).toEqual(["category:security", "topic:skill-discovery"]);
+  });
+
+  it("keeps a held row consistent when the same run observes it twice", async () => {
+    startClock();
+    useProductionEnvironment();
+    const t = convexTest(schema, modules);
+    await configureProduction(t);
+    await sync(t, FIRST_SYNC, exactGithubRow);
+    await sync(t, SECOND_SYNC, exactGithubRow);
+
+    vi.setSystemTime(THIRD_SYNC);
+    const run = await startRun(t, "snapshot:duplicate", 2);
+    await processBatch(t, {
+      runId: run.runId,
+      pageLength: 2,
+      sourceTotal: 2,
+      rows: [updatedRow, updatedRow],
+    });
+    const twice = await stored(t);
+    expect(twice.digest).toMatchObject({
+      publicVisible: true,
+      sourceContentHash: exactGithubRow.sourceContentHash,
+      pendingContentHash: updatedRow.sourceContentHash,
+      pendingFirstObservedAt: twice.digest?.lastObservedAt,
+    });
+    expect(twice.detail).toMatchObject({ content: exactGithubRow.detail.content });
+    expect(twice.facets).toEqual(["category:development", "topic:skill-discovery"]);
+    expect(
+      await t.query(internal.skillsShMirror.getRunInternal, { runId: run.runId }),
+    ).toMatchObject({ counts: { observed: 2, updated: 1, unchanged: 1, detailsUnchanged: 2 } });
+  });
+
+  it("republishes the held version when a tombstoned skill returns with newer content", async () => {
+    startClock();
+    useProductionEnvironment();
+    const t = convexTest(schema, modules);
+    await configureProduction(t);
+    await sync(t, FIRST_SYNC, exactGithubRow);
+    await sync(t, SECOND_SYNC, exactGithubRow);
+    await sync(t, THIRD_SYNC, null);
+    expect((await stored(t)).digest).toMatchObject({ active: false, publicVisible: false });
+
+    const returned = await sync(t, THIRD_SYNC + WEEK_MS, updatedRow);
+    const after = await stored(t);
+    expect(after.digest).toMatchObject({
+      active: true,
+      publicVisible: true,
+      installable: true,
+      sourceContentHash: exactGithubRow.sourceContentHash,
+      pendingContentHash: updatedRow.sourceContentHash,
+      pendingFirstObservedAt: returned.observedAt,
+    });
+    expect(after.digest).not.toHaveProperty("tombstonedAt");
+    expect(after.facets).toEqual(["category:development", "topic:skill-discovery"]);
+  });
+
+  it("keeps listings published before the cooldown and holds their next version", async () => {
+    startClock();
+    useTestEnvironment();
+    const t = convexTest(schema, modules);
+    await configure(t);
+    const first = await sync(t, FIRST_SYNC, exactGithubRow);
+    // Rewrite the row as the pre-cooldown importer stored it.
+    await t.run(async (ctx) => {
+      const digest = (await ctx.db.query("skillsShMirrorDigests").collect()).find(
+        (row) => row.externalId === exactGithubRow.externalId,
+      );
+      await ctx.db.patch(digest!._id, {
+        versionFirstObservedAt: undefined,
+        versionCooldownSatisfiedAt: undefined,
+      });
+      for (const control of await ctx.db.query("skillsShMirrorControls").collect()) {
+        await ctx.db.delete(control._id);
+      }
+    });
+    vi.unstubAllEnvs();
+    useProductionEnvironment();
+    await configureProduction(t);
+
+    const second = await sync(t, SECOND_SYNC, updatedRow);
+    expect((await stored(t)).digest).toMatchObject({
+      publicVisible: true,
+      installable: true,
+      sourceContentHash: exactGithubRow.sourceContentHash,
+      versionFirstObservedAt: first.observedAt,
+      versionCooldownSatisfiedAt: second.observedAt,
+      pendingContentHash: updatedRow.sourceContentHash,
+      pendingFirstObservedAt: second.observedAt,
+    });
+  });
+});

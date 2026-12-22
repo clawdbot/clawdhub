@@ -53,6 +53,10 @@ export type SkillsShMirrorDigest = {
   active: boolean;
   publicVisible: boolean;
   installable: boolean;
+  versionFirstObservedAt?: number;
+  versionCooldownSatisfiedAt?: number;
+  pendingContentHash?: string;
+  pendingFirstObservedAt?: number;
   claimStatus?: "pending" | "failed" | "promoted";
   claimAttempt?: number;
   tombstonedAt?: number;

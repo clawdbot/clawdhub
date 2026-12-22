@@ -55,6 +55,9 @@ function digest(
     active: true,
     publicVisible: false,
     installable: false,
+    // Fixture rows have already passed the version cooldown unless a test says otherwise.
+    versionFirstObservedAt: 1,
+    versionCooldownSatisfiedAt: 1,
     firstObservedAt: 1,
     lastObservedAt: 1,
     createdAt: 1,
@@ -123,6 +126,31 @@ describe("skills.sh public visibility eligibility", () => {
     { sourceContentHash: undefined },
   ])("rejects an unsafe or incomplete source: %o", (overrides) => {
     expect(isSkillsShMirrorDigestEligible(digest(overrides))).toBe(false);
+  });
+
+  it("keeps a version unpublished until its cooldown is satisfied", () => {
+    const waiting = digest({ versionCooldownSatisfiedAt: undefined });
+    expect(isSkillsShMirrorDigestEligible(waiting)).toBe(true);
+    expect(skillsShMirrorPublicationFlags(waiting)).toEqual({
+      publicVisible: false,
+      installable: false,
+    });
+    expect(skillsShMirrorFreshObservationFlags(waiting)).toEqual({
+      active: true,
+      publicVisible: false,
+      installable: false,
+    });
+  });
+
+  it("keeps rows published before the cooldown and leaves hidden legacy rows hidden", () => {
+    const legacy = { versionFirstObservedAt: undefined, versionCooldownSatisfiedAt: undefined };
+    expect(
+      skillsShMirrorPublicationFlags(digest({ ...legacy, publicVisible: true, installable: true })),
+    ).toEqual({ publicVisible: true, installable: true });
+    expect(skillsShMirrorPublicationFlags(digest(legacy))).toEqual({
+      publicVisible: false,
+      installable: false,
+    });
   });
 
   it("keeps only the first pending claim visible", () => {

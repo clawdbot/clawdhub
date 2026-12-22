@@ -138,6 +138,36 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
   and install surfaces; canonical search requires both flags and fails closed
   when either is absent. Mirror ingestion never creates native skills,
   publisher attachment, claims, scan plans, or scan jobs.
+- Production publishes a version only after a cooldown. A version is the
+  skill's folder content hash. It becomes eligible when the importer has seen
+  the same hash on skills.sh on two UTC calendar days at least seven days apart
+  (`convex/lib/skillsShMirrorCooldown.ts`). The purpose is to keep freshly
+  published upstream content, including a malicious update to an established
+  source, away from ClawHub search and install resolution until it has survived
+  upstream for a week. Preserve these rules:
+  - Age is measured from the importer's own first observation, because
+    skills.sh exposes no trustworthy first-seen date. The measure is whole UTC
+    days, not elapsed milliseconds, so scheduler jitter on the weekly sync
+    cannot turn a seven-day wait into fourteen.
+  - A first sighting stores the row unpublished. If the content changes before
+    it is published, the wait restarts.
+  - Once a version is published, newer upstream content is held: the digest,
+    detail, and facets keep the published version, and only observation
+    bookkeeping and the install count move. `pendingContentHash` and
+    `pendingFirstObservedAt` track the waiting content, which is never stored.
+    The newer version replaces the published one on the first sync that sees
+    it again after the cooldown.
+  - The decision is made once, at ingestion, and stored in
+    `versionCooldownSatisfiedAt`. Publication flags are a pure function of the
+    stored row, so activation reconcile and audit cannot disagree about time.
+  - Rows written before the cooldown carry no version state. Those already
+    public stay public and hold their next version; hidden ones start the wait
+    from their last observation.
+  - A row without a content hash has no version and is never held.
+  - Test and local use a zero-day cooldown so fixture and proof flows publish
+    in one run. Activation audit reports `cooldownPending` (source-eligible
+    rows still waiting) and `cooldownHeld` (published rows with newer content
+    waiting).
 - The digest stores normalized slug/display-name fields, a bounded content
   summary, and lean `searchText`. Exact, prefix, first-token, freshness, and
   full-text indexes feed canonical relevance-first search. Upstream popularity
