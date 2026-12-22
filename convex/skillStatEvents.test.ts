@@ -235,6 +235,7 @@ describe("skill stat events", () => {
       limit: 500,
     });
     expect(runMutation).toHaveBeenCalledWith(apiRefs.applyAggregatedStatsAndUpdateCursor, {
+      expectedCursor: expect.objectContaining({ cursorCreationTime: null, paginationCursor: null }),
       skillDeltas: [
         {
           skillId: "skills:1",
@@ -363,6 +364,10 @@ describe("skill stat events", () => {
     });
 
     expect(runMutation).toHaveBeenCalledWith(apiRefs.applyAggregatedStatsAndUpdateCursor, {
+      expectedCursor: expect.objectContaining({
+        cursorCreationTime: 10,
+        paginationCursor: "page-2",
+      }),
       skillDeltas: [],
       newCursor: committedCreationTime,
       clearPaginationCursor: true,
