@@ -4212,6 +4212,7 @@ export async function packagesGetRouterV1Handler(ctx: ActionCtx, request: Reques
       zip = buildDeterministicPackageZip(entries);
     }
     const [zipSha256, zipSha256Base64] = await Promise.all([sha256Hex(zip), sha256Base64(zip)]);
+    const downloadTime = Date.now();
     try {
       const identity = getDownloadIdentity(request, viewerUserId ? String(viewerUserId) : null);
       if (identity && !areDownloadMetricsPaused()) {
@@ -4221,14 +4222,20 @@ export async function packagesGetRouterV1Handler(ctx: ActionCtx, request: Reques
           await buildDownloadMetricArgs({
             target: { kind: "package", id: publicPackage!._id },
             identity,
-            now: Date.now(),
+            now: downloadTime,
           }),
         );
       }
     } catch {
       // Best-effort metric path; never fail package downloads.
     }
-    await recordInstallSourceMetric(ctx, request, publicPackage!, viewerUserId ?? null);
+    await recordInstallSourceMetric(
+      ctx,
+      request,
+      publicPackage!,
+      viewerUserId ?? null,
+      downloadTime,
+    );
     return new Response(streamPackageZip(zip), {
       status: 200,
       headers: mergeHeaders(

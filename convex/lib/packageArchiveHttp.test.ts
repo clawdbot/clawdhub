@@ -19,7 +19,9 @@ function fixture(overrides: Partial<ReleaseLike> = {}) {
     ...overrides,
   } as ReleaseLike;
   const get = vi.fn(async () => new Blob(["unaltered archive bytes"]));
-  const runMutation = vi.fn(async () => null);
+  const runMutation = vi.fn(
+    async (_fn: FunctionReference<"mutation">, _args: Record<string, unknown>) => null,
+  );
   const ctx = { storage: { get }, runMutation } as unknown as ActionCtx;
   return { ctx, release, get, runMutation };
 }
@@ -76,6 +78,35 @@ describe("shared package archive stream", () => {
     expect(response.headers.get("X-Quota-Test")).toBe("kept");
     expect(response.headers.get("Content-Disposition")).toContain("brief-1.0.0.tgz");
   });
+  it("keeps a labeled tarball on one UTC day when the download write crosses midnight", async () => {
+    const f = fixture();
+    const dayStart = Date.UTC(2026, 11, 10);
+    const midnight = dayStart + 86_400_000;
+    const occurredAt = midnight - 1;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(occurredAt);
+    f.runMutation.mockImplementationOnce(async () => {
+      clock.mockReturnValue(midnight);
+      return null;
+    });
+    try {
+      const response = await streamClawPackRelease(
+        f.ctx,
+        new Request(`${request().url}?installSource=openclaw-cli`),
+        {},
+        { ...pkg, family: "code-plugin" },
+        f.release,
+        "viewer" as Id<"users">,
+      );
+      expect(response.status).toBe(200);
+      expect(f.runMutation).toHaveBeenCalledTimes(2);
+      const [download, label] = f.runMutation.mock.calls;
+      expect(download?.[1]).toMatchObject({ dayStart, occurredAt });
+      expect(label?.[1]).toMatchObject({ dayStart, occurredAt, source: "openclaw-cli" });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("serves the mirror archive even when download recording fails", async () => {
     const f = fixture();
     f.runMutation.mockRejectedValue(new Error("metrics failed"));

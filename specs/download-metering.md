@@ -87,7 +87,8 @@ counts; legacy mirror dedupe rows expire under the existing retention policy.
 
 Source counts are a separate measurement, not a breakdown of the existing counters.
 The label never reaches `recordDownloadMetricInternal`: labelled and unlabelled requests
-write identical download dedupe and stat rows. The source mutation runs afterwards
+write identical download dedupe and stat rows. Both writes use the same request timestamp, even when the first write finishes on the
+next UTC day. The source mutation runs afterwards
 in its own transaction, so a failure or write conflict cannot roll back a download.
 
 `packageInstallSourceMetricDedupes` holds one row per source, package, identity kind, identity
