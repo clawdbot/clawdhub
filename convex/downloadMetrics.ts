@@ -7,6 +7,7 @@ import { internalMutation, internalQuery } from "./functions";
 import { areDownloadMetricsPaused } from "./lib/downloadMetricsSwitch";
 import { installSource, installSources } from "./lib/installSource";
 import { RETENTION_STANDARD_BATCH_SIZE } from "./lib/retentionPolicy";
+import { hashToken } from "./lib/tokens";
 import { insertStatEvent } from "./skillStatEvents";
 
 const DAY_MS = 86_400_000;
@@ -43,25 +44,39 @@ export const recordDownloadMetricInternal = internalMutation({
     // Queued jobs become no-ops while metrics are paused for write pressure.
     if (areDownloadMetricsPaused()) return;
     const targetId = args.target.id;
-    const existing = await ctx.db
-      .query("downloadMetricDedupes")
-      .withIndex("by_target_identity_day", (q) =>
-        q
-          .eq("targetKind", args.target.kind)
-          .eq("targetId", targetId)
-          .eq("identityKind", args.identityKind)
-          .eq("identityHash", args.identityHash)
-          .eq("dayStart", args.dayStart),
-      )
-      .unique();
-    if (existing) return;
+    // Older jobs and signed handoffs carry the original digest. Scope it before
+    // storage so a retry follows the same rule regardless of who queued it.
+    const identityHash = await hashToken(
+      JSON.stringify([
+        "download:v2",
+        args.dayStart,
+        args.target.kind,
+        targetId,
+        args.identityKind,
+        args.identityHash,
+      ]),
+    );
+    const existing = (key: string) =>
+      ctx.db
+        .query("downloadMetricDedupes")
+        .withIndex("by_target_identity_day", (q) =>
+          q
+            .eq("targetKind", args.target.kind)
+            .eq("targetId", targetId)
+            .eq("identityKind", args.identityKind)
+            .eq("identityHash", key)
+            .eq("dayStart", args.dayStart),
+        )
+        .unique();
+    // A request before and after the rollout still shares one bucket.
+    if ((await existing(identityHash)) || (await existing(args.identityHash))) return;
 
     const now = Date.now();
     await ctx.db.insert("downloadMetricDedupes", {
       targetKind: args.target.kind,
       targetId,
       identityKind: args.identityKind,
-      identityHash: args.identityHash,
+      identityHash,
       dayStart: args.dayStart,
       createdAt: now,
     });
@@ -113,27 +128,37 @@ export const recordInstallSourceMetricInternal = internalMutation({
   handler: async (ctx, args) => {
     if (areDownloadMetricsPaused()) return null;
     const { source, packageId, dayStart } = args;
-    const dedupes = (forPackage?: Id<"packages">) =>
+    // The source total groups packages within this one surface and UTC day.
+    // Never reuse a download key, or a key from another surface or day.
+    const identityHash = await hashToken(
+      JSON.stringify(["source:v2", dayStart, source, args.identityKind, args.identityHash]),
+    );
+    const dedupes = (key: string, forPackage?: Id<"packages">) =>
       ctx.db
         .query("packageInstallSourceMetricDedupes")
         .withIndex("by_source_identity_day_package", (q) => {
           const identityToday = q
             .eq("source", source)
             .eq("identityKind", args.identityKind)
-            .eq("identityHash", args.identityHash)
+            .eq("identityHash", key)
             .eq("dayStart", dayStart);
           return forPackage ? identityToday.eq("packageId", forPackage) : identityToday;
         });
-    if (await dedupes(packageId).unique()) return null;
+    if (
+      (await dedupes(identityHash, packageId).unique()) ||
+      (await dedupes(args.identityHash, packageId).unique())
+    )
+      return null;
     // Any earlier package today means the source already counted this identity.
-    const identities = (await dedupes().first()) ? 0 : 1;
+    const identities =
+      (await dedupes(identityHash).first()) || (await dedupes(args.identityHash).first()) ? 0 : 1;
 
     const updatedAt = Date.now();
     await ctx.db.insert("packageInstallSourceMetricDedupes", {
       source,
       packageId,
       identityKind: args.identityKind,
-      identityHash: args.identityHash,
+      identityHash,
       dayStart,
       createdAt: updatedAt,
     });

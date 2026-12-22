@@ -124,7 +124,11 @@ describe("download metric helpers", () => {
     expect(indexCalls[0]?.builder.eq).toHaveBeenCalledWith("targetKind", "skill");
     expect(indexCalls[0]?.builder.eq).toHaveBeenCalledWith("targetId", "skills:one");
     expect(indexCalls[0]?.builder.eq).toHaveBeenCalledWith("identityKind", "user");
-    expect(indexCalls[0]?.builder.eq).toHaveBeenCalledWith("identityHash", "hash-user");
+    expect(indexCalls[0]?.builder.eq).toHaveBeenCalledWith(
+      "identityHash",
+      expect.stringMatching(/^[a-f0-9]{64}$/),
+    );
+    expect(indexCalls[1]?.builder.eq).toHaveBeenCalledWith("identityHash", "hash-user");
     expect(indexCalls[0]?.builder.eq).toHaveBeenCalledWith("dayStart", 86_400_000);
     expect(insert).toHaveBeenCalledWith(
       "downloadMetricDedupes",
@@ -132,7 +136,7 @@ describe("download metric helpers", () => {
         targetKind: "skill",
         targetId: "skills:one",
         identityKind: "user",
-        identityHash: "hash-user",
+        identityHash: expect.stringMatching(/^[a-f0-9]{64}$/),
         dayStart: 86_400_000,
       }),
     );
@@ -167,7 +171,7 @@ describe("download metric helpers", () => {
         targetKind: "package",
         targetId: "packages:one",
         identityKind: "ip",
-        identityHash: "hash-ip",
+        identityHash: expect.stringMatching(/^[a-f0-9]{64}$/),
         dayStart: 86_400_000,
       }),
     );

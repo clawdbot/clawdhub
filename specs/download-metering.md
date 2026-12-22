@@ -8,6 +8,15 @@ rewriting historical download counts.
 New skill and package downloads use one shared metering path. The path records
 one counted download per target, identity kind, identity hash, and UTC day.
 
+The two dedupe tables use separate digest namespaces. At the mutation boundary,
+derive the stored key from the existing input digest, its kind and UTC day plus
+artifact kind and ID for downloads, or the fixed label for source counts. The
+latter must group packages on that surface for that day. This reduces equality
+across stored rows; it is not anonymization. The transient argument in existing
+queue and archive handoff paths is unchanged. Do not publish keys or use them to
+join journeys. Check the old indexed key on a miss so a same-day rollout does not
+recount old rows. Old rows age out normally without a migration.
+
 ## Committed Template download events
 
 A newly counted package download for a public, undeleted Template schedules an
@@ -59,7 +68,7 @@ write identical download dedupe and stat rows. The source mutation runs afterwar
 in its own transaction, so a failure or write conflict cannot roll back a download.
 
 `packageInstallSourceMetricDedupes` holds one row per source, package, identity kind, identity
-hash, and UTC day. It reuses the download identity hash and is pruned by the same job on the same
+hash, and UTC day. It uses a distinct source/day key and is pruned by the same job on the same
 14-day window; source counting must not retain an identity hash any longer than download counting
 does. It is the only install source table that holds an identity.
 

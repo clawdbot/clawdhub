@@ -215,6 +215,61 @@ describe("install source counts through real package downloads", () => {
     expect(await t.run((ctx) => ctx.db.query("packageInstallMetricDedupes").first())).toBeNull();
   });
 
+  it("limits stored download keys to one artifact/day and source keys to one surface/day", async () => {
+    vi.useFakeTimers({ now: day + HOUR_MS, toFake: ["Date"] });
+    const t = runtime();
+    await seedPlugins(t);
+    await download(t, "gmail", "openclaw-chat");
+    await download(t, "gmail", "openclaw-chat");
+    await download(t, "calendar", "openclaw-chat");
+    await download(t, "gmail", "openclaw-cli");
+    vi.setSystemTime(day + DAY_MS + HOUR_MS);
+    await download(t, "gmail", "openclaw-chat");
+    const { files, labels } = await t.run(async (ctx) => ({
+      files: await ctx.db.query("downloadMetricDedupes").collect(),
+      labels: await ctx.db.query("packageInstallSourceMetricDedupes").collect(),
+    }));
+    expect(files).toHaveLength(3);
+    expect(labels).toHaveLength(4);
+    const keys = (rows: { identityHash: string }[]) => new Set(rows.map((r) => r.identityHash));
+    expect(keys(files).size).toBe(3);
+    expect(keys(labels).size).toBe(3);
+    expect(keys([...files, ...labels]).size).toBe(6);
+    expect(await sourceReport(t, "openclaw-chat", day, day + DAY_MS)).toMatchObject({
+      identities: 2,
+      downloads: 3,
+    });
+  });
+
+  it("honors pre-rollout keys on retry without linking the next package to old rows", async () => {
+    vi.useFakeTimers({ now: day + HOUR_MS, toFake: ["Date"] });
+    const t = runtime();
+    await seedPlugins(t);
+    await download(t, "gmail", "openclaw-chat");
+    // Model a day's existing counters and old rows at the instant of deployment.
+    const legacy = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(`ip:${client.ip}`),
+    );
+    const identityHash = Array.from(new Uint8Array(legacy), (v) =>
+      v.toString(16).padStart(2, "0"),
+    ).join("");
+    await t.run(async (ctx) => {
+      for (const table of ["downloadMetricDedupes", "packageInstallSourceMetricDedupes"] as const) {
+        const row = await ctx.db.query(table).unique();
+        if (!row) throw new Error("Missing baseline row");
+        await ctx.db.patch(row._id, { identityHash });
+      }
+    });
+    await download(t, "gmail", "openclaw-chat");
+    await download(t, "calendar", "openclaw-chat");
+    await download(t, "calendar", "openclaw-chat");
+    expect(await sourceReport(t, "openclaw-chat")).toMatchObject({ identities: 1, downloads: 2 });
+    const rows = await t.run((ctx) => ctx.db.query("downloadMetricDedupes").collect());
+    expect(rows).toHaveLength(2);
+    expect(rows.filter((r) => r.identityHash === identityHash)).toHaveLength(1);
+  });
+
   it("keeps sources, identities and UTC days apart", async () => {
     vi.useFakeTimers({ now: day + 9 * 60 * 60 * 1000, toFake: ["Date"] });
     const t = runtime();
