@@ -78,10 +78,10 @@ it("never projects blocked published package categories or lets them displace th
     handle,
     paginationOpts: { cursor: null, numItems: 24 },
   });
-  expect(combined.page.map((item) => item.slug).sort()).toEqual([
-    "@fixture-studio/claw-visible",
-    "@fixture-studio/code-plugin-visible",
-  ]);
+  expect(combined.page).toHaveLength(2);
+  expect(new Set(combined.page.map((item) => item.slug))).toEqual(
+    new Set(["@fixture-studio/claw-visible", "@fixture-studio/code-plugin-visible"]),
+  );
 });
 
 it("does not rank removed template URL filters against the unfiltered directory", async () => {
