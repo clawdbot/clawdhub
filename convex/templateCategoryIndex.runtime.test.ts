@@ -74,6 +74,42 @@ async function fixture() {
 }
 
 describe("ranked public Template pages", () => {
+  it("only projects profile standings metadata for a live directory-eligible Template", async () => {
+    const { t, publish } = await fixture();
+    const pending = await publish("1.0.0", ["travel"], "staged");
+    const withdrawn = await publish("1.0.0", ["travel"], "withdrawn");
+    const foreign = await publish("1.0.0", ["travel"], "foreign");
+    const visible = await publish("1.0.0", ["travel"], "visible");
+    await t.run(async (ctx) => {
+      await ctx.db.patch(pending.releaseId, { publicationStatus: "pending" });
+      await ctx.db.patch(withdrawn.releaseId, { ownerDeletedAt: 1 });
+      await ctx.db.patch(foreign.packageId, {
+        name: "@another-studio/foreign",
+        normalizedName: "@another-studio/foreign",
+      });
+    });
+    const browse = await t.query(api.templateCatalogPage.get, { category: "travel", limit: 20 });
+    expect(browse.items.map((item) => item.name)).toEqual(["@template-maker/visible"]);
+    for (const opts of [
+      {},
+      { kind: "template" as const },
+      { kind: "template" as const, cursor: "preindex:0" },
+      { kind: "template" as const, cursor: "legacy:0" },
+    ]) {
+      const { page } = await t.query(api.publishers.listPublishedPage, {
+        handle: "template-maker",
+        kind: opts.kind,
+        paginationOpts: { cursor: opts.cursor ?? null, numItems: 24 },
+      });
+      expect(page.filter((item) => item.publicCategoryListing).map((item) => item._id)).toEqual([
+        visible.packageId,
+      ]);
+      for (const item of page.filter((row) => row._id !== visible.packageId)) {
+        expect(item.slug).toBeUndefined();
+        expect(item.categories).toBeUndefined();
+      }
+    }
+  });
   it.each(["ranked", "package"])(
     "finds category-only Template matches in %s search",
     async (mode) => {
@@ -107,6 +143,14 @@ describe("ranked public Template pages", () => {
         });
       }
     });
+    // A publisher profile must not initiate the unbounded catalog traversal or
+    // report the projected needle as #1 before ruling out higher legacy entries.
+    expect(
+      await t.query(api.categoryStandings.getPublicCategoryStanding, {
+        kind: "template",
+        category: "travel",
+      }),
+    ).toMatchObject({ items: [], complete: false });
     const response = await t.fetch("/api/v1/templates/catalog-page?q=needle");
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({
@@ -175,6 +219,20 @@ describe("ranked public Template pages", () => {
     };
     await installs(d.packageId, 9);
     await installs(c.packageId, 8);
+    // The two zero-install Templates use the browse reader's canonical-name tie-break.
+    expect(
+      (
+        await t.query(api.categoryStandings.getPublicCategoryStanding, {
+          kind: "template",
+          category: "travel",
+        })
+      ).items,
+    ).toEqual([
+      { key: "@template-maker/trip-d", position: 1 },
+      { key: "@template-maker/trip-c", position: 2 },
+      { key: "@template-maker/trip-a", position: 3 },
+      { key: "@template-maker/trip-b", position: 4 },
+    ]);
     const get = async (cursor?: string, q = "trip", category = "travel", limit = 1) => {
       const params = new URLSearchParams({ q, category, limit: String(limit) });
       if (cursor !== undefined) params.set("cursor", cursor);

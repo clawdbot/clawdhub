@@ -19,6 +19,7 @@ import type * as catalogClassification from "../catalogClassification.js";
 import type * as catalogClassificationNode from "../catalogClassificationNode.js";
 import type * as catalogFeed from "../catalogFeed.js";
 import type * as catalogTopics from "../catalogTopics.js";
+import type * as categoryStandings from "../categoryStandings.js";
 import type * as cliDeviceAuth from "../cliDeviceAuth.js";
 import type * as connectionCatalogNode from "../connectionCatalogNode.js";
 import type * as crons from "../crons.js";
@@ -439,6 +440,7 @@ declare const fullApi: ApiFromModules<{
   catalogClassificationNode: typeof catalogClassificationNode;
   catalogFeed: typeof catalogFeed;
   catalogTopics: typeof catalogTopics;
+  categoryStandings: typeof categoryStandings;
   cliDeviceAuth: typeof cliDeviceAuth;
   connectionCatalogNode: typeof connectionCatalogNode;
   crons: typeof crons;

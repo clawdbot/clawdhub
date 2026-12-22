@@ -6,7 +6,7 @@ import { ApiV1PluginOverviewResponseSchema, parseArk } from "clawhub-schema";
 import { convexTest } from "convex-test";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 vi.mock("./lib/verifiedClientIp", () => ({ getVerifiedClientIp: async () => "203.0.113.1" }));
-import { internal } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import { upsertPackageSearchDigest } from "./lib/packageSearchDigest";
 import { extractPackageDigestFields } from "./lib/packageSearchDigestProjection";
 import { isEnglishPluginListing } from "./lib/pluginDiscovery";
@@ -107,6 +107,60 @@ async function setup(fixtures: Fixture[], defaultCategory = "memory") {
 }
 
 describe("curated plugin discovery", () => {
+  it("uses the merged anonymous download feed, not curated tiers, for Other", async () => {
+    const t = await setup(
+      [
+        { name: "small-official", downloads: 1, official: true },
+        { name: "large-bundle", downloads: 10, family: "bundle-plugin" },
+        { name: "code", downloads: 5 },
+      ],
+      "other",
+    );
+    const browse = await t.fetch("/api/v1/plugins?category=other&sort=downloads&limit=25");
+    expect((await browse.json()).items.map((item: { name: string }) => item.name)).toEqual([
+      "large-bundle",
+      "code",
+      "small-official",
+    ]);
+    expect(
+      await t.query(api.categoryStandings.getPublicCategoryStanding, {
+        kind: "plugin",
+        category: "other",
+      }),
+    ).toMatchObject({
+      items: [
+        { key: "large-bundle", position: 1 },
+        { key: "code", position: 2 },
+        { key: "small-official", position: 3 },
+      ],
+      complete: true,
+    });
+  });
+  it("dates anonymous category positions in browse order, not shared download ranks", async () => {
+    const t = await setup(
+      [
+        { name: "hidden", downloads: 999, private: true },
+        { name: "blocked-first", downloads: 998, blocked: true },
+        { name: "z-tied", downloads: 30 },
+        { name: "a-tied", downloads: 30, family: "bundle-plugin" },
+        { name: "official-first", downloads: 1, official: true },
+      ],
+      "research",
+    );
+    const positions = await t.query(api.categoryStandings.getPublicCategoryStanding, {
+      kind: "plugin",
+      category: "research",
+    });
+    expect(positions).toEqual({
+      asOf: expect.any(Number),
+      complete: true,
+      items: [
+        { key: "official-first", position: 1 },
+        { key: "a-tied", position: 2 },
+        { key: "z-tied", position: 3 },
+      ],
+    });
+  });
   it.each(["plugins", "code-plugins", "bundle-plugins"])(
     "makes anonymous curated %s pages cacheable without exposing private or blocked entries",
     async (route) => {
@@ -476,6 +530,12 @@ describe("curated plugin discovery", () => {
     const payload = await first.json();
     expect(payload.items).toEqual([]);
     expect(payload.nextCursor).toEqual(expect.any(String));
+    expect(
+      await t.query(api.categoryStandings.getPublicCategoryStanding, {
+        kind: "plugin",
+        category: "memory",
+      }),
+    ).toMatchObject({ items: [], complete: false });
     const second = await t.fetch(url + "&cursor=" + encodeURIComponent(payload.nextCursor));
     expect(second.status).toBe(200);
     const next = await second.json();

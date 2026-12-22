@@ -140,6 +140,156 @@ async function live(
   };
 }
 type Live = NonNullable<Awaited<ReturnType<typeof live>>>;
+type CatalogPageArgs = { q?: string; category?: string; limit: number; cursor?: string };
+async function readCatalogPage(ctx: QueryCtx, args: CatalogPageArgs, remaining = Infinity) {
+  const filters = {
+    q: args.q?.trim().toLowerCase() ?? "",
+    category: args.category ?? "",
+    limit: args.limit,
+  };
+  if (
+    (!filters.q && !filters.category) ||
+    filters.q.length > 256 ||
+    (args.category !== undefined && !isTemplateCategoryFilterSlug(args.category)) ||
+    !Number.isInteger(args.limit) ||
+    args.limit < 1 ||
+    args.limit > 100
+  )
+    return badPage();
+  const readCache = createPackageListReadCache();
+  const owners = readCache.publishers;
+  const known = new Map<RankedRef, Id<"packages">>();
+  const authorized = new Map<RankedRef, Live>();
+  let refs: RankedRef[];
+  if (args.cursor !== undefined) {
+    refs = decodeRankedCursor(args.cursor, filters);
+    // A deployed v1 cursor, or a mixed-rollout page, can still contain names.
+    // Never echo an unverified name in a new cursor, even if the client supplied it.
+    const legacy = refs.filter((ref): ref is string => typeof ref === "string");
+    for (let i = 0; i < legacy.length; i += BATCH) {
+      await Promise.all(
+        legacy.slice(i, i + BATCH).map(async (name) => {
+          const pkg = await ctx.db
+            .query("packages")
+            .withIndex("by_name", (q) => q.eq("normalizedName", name))
+            .unique();
+          const item = await live(ctx, pkg, filters, owners);
+          if (item) authorized.set(name, item);
+        }),
+      );
+    }
+    refs = refs.filter((ref) => typeof ref === "number" || authorized.has(ref));
+  } else {
+    const ranked: { order: Rank; ref: RankedRef }[] = [];
+    // Only currently certified public rank rows have positive tickets. Chunk a native
+    // index by its unique monotone key, not by a ceiling on the entire Template family.
+    let after = 0;
+    while (true) {
+      const batchSize = Math.min(INDEX_BATCH, remaining + 1);
+      const rows = await ctx.db
+        .query("packageSearchDigest")
+        .withIndex("by_template_rank_ticket", (q) => q.gt("templateRankTicket", after))
+        .take(batchSize);
+      if (rows.length > remaining) return null;
+      remaining -= rows.length;
+      for (let i = 0; i < rows.length; i += BATCH) {
+        await Promise.all(
+          rows.slice(i, i + BATCH).map(async (row) => {
+            const ticket = row.templateRankTicket!;
+            const order = await rank(
+              ctx,
+              row,
+              filters,
+              owners,
+              row.templateFeaturedAt !== undefined,
+            );
+            if (order) {
+              ranked.push({ order, ref: ticket });
+              known.set(ticket, row.packageId);
+            }
+          }),
+        );
+      }
+      if (rows.length < batchSize) break;
+      after = rows[rows.length - 1].templateRankTicket!;
+    }
+    // Mixed-version rollouts and imports without a digest remain complete. This range
+    // becomes empty after the optional bounded backfill; never infer publication from a version summary.
+    const gaps = ctx.db
+      .query("packages")
+      .withIndex("by_family_rank_coverage", (q) =>
+        q.eq("family", "claw").eq("templateRankIndexed", undefined).eq("softDeletedAt", undefined),
+      );
+    for await (const pkg of gaps) {
+      if (remaining-- <= 0) return null;
+      const item = await live(ctx, pkg, filters, owners);
+      if (item) {
+        const ref = pkg.normalizedName;
+        ranked.push({ order: item.order, ref });
+        authorized.set(ref, item);
+      }
+    }
+    ranked.sort((a, b) => compare(a.order, b.order, filters.category));
+    refs = ranked.map((entry) => entry.ref);
+  }
+  const selected: Live[] = [];
+  let pos = 0;
+  while (pos < refs.length && selected.length < args.limit) {
+    if (pos >= MAX_PAGE_LOOKUPS) return tooBroad();
+    const batch = refs.slice(
+      pos,
+      pos + Math.min(BATCH, args.limit - selected.length, MAX_PAGE_LOOKUPS - pos),
+    );
+    pos += batch.length;
+    const results = await Promise.all(
+      batch.map(async (ref) => {
+        const cached = authorized.get(ref);
+        if (cached) return cached;
+        let pkg: Doc<"packages"> | null;
+        if (typeof ref === "string")
+          pkg = await ctx.db
+            .query("packages")
+            .withIndex("by_name", (q) => q.eq("normalizedName", ref))
+            .unique();
+        else {
+          const id =
+            known.get(ref) ??
+            (
+              await ctx.db
+                .query("packageSearchDigest")
+                .withIndex("by_template_rank_ticket", (q) => q.eq("templateRankTicket", ref))
+                .unique()
+            )?.packageId;
+          pkg = id ? await ctx.db.get(id) : null;
+        }
+        return live(ctx, pkg, filters, owners);
+      }),
+    );
+    for (const item of results) if (item) selected.push(item);
+  }
+  const items = [];
+  for (let i = 0; i < selected.length; i += BATCH) {
+    items.push(
+      ...(await Promise.all(
+        selected.slice(i, i + BATCH).map(async (c) => ({
+          ...(await toPublicPackageListItemFromPackage(ctx, c.pkg, readCache)),
+          latestVersion: c.latestVersion,
+          categories: c.categories,
+          topics: c.topics,
+          ...(c.featuredAt === undefined ? {} : { featuredAt: c.featuredAt }),
+        })),
+      )),
+    );
+  }
+  return { items, nextCursor: encodeRankedCursor(refs.slice(pos), filters) };
+}
+
+/** A category uses a global sort over certified tickets AND legacy gaps. A truncated
+ * candidate set cannot certify even its first position. Never traverse it on a profile read. */
+export function readBoundedTemplateCategoryPage(ctx: QueryCtx, category: string) {
+  return readCatalogPage(ctx, { category, limit: 20 }, 128);
+}
+
 export const get = query({
   args: {
     q: v.optional(v.string()),
@@ -147,145 +297,5 @@ export const get = query({
     limit: v.number(),
     cursor: v.optional(v.string()),
   },
-  handler: async (ctx, args) => {
-    const filters = {
-      q: args.q?.trim().toLowerCase() ?? "",
-      category: args.category ?? "",
-      limit: args.limit,
-    };
-    if (
-      (!filters.q && !filters.category) ||
-      filters.q.length > 256 ||
-      (args.category !== undefined && !isTemplateCategoryFilterSlug(args.category)) ||
-      !Number.isInteger(args.limit) ||
-      args.limit < 1 ||
-      args.limit > 100
-    )
-      return badPage();
-    const readCache = createPackageListReadCache();
-    const owners = readCache.publishers;
-    const known = new Map<RankedRef, Id<"packages">>();
-    const authorized = new Map<RankedRef, Live>();
-    let refs: RankedRef[];
-    if (args.cursor !== undefined) {
-      refs = decodeRankedCursor(args.cursor, filters);
-      // A deployed v1 cursor, or a mixed-rollout page, can still contain names.
-      // Never echo an unverified name in a new cursor, even if the client supplied it.
-      const legacy = refs.filter((ref): ref is string => typeof ref === "string");
-      for (let i = 0; i < legacy.length; i += BATCH) {
-        await Promise.all(
-          legacy.slice(i, i + BATCH).map(async (name) => {
-            const pkg = await ctx.db
-              .query("packages")
-              .withIndex("by_name", (q) => q.eq("normalizedName", name))
-              .unique();
-            const item = await live(ctx, pkg, filters, owners);
-            if (item) authorized.set(name, item);
-          }),
-        );
-      }
-      refs = refs.filter((ref) => typeof ref === "number" || authorized.has(ref));
-    } else {
-      const ranked: { order: Rank; ref: RankedRef }[] = [];
-      // Only currently certified public rank rows have positive tickets. Chunk a native
-      // index by its unique monotone key, not by a ceiling on the entire Template family.
-      let after = 0;
-      while (true) {
-        const rows = await ctx.db
-          .query("packageSearchDigest")
-          .withIndex("by_template_rank_ticket", (q) => q.gt("templateRankTicket", after))
-          .take(INDEX_BATCH);
-        for (let i = 0; i < rows.length; i += BATCH) {
-          await Promise.all(
-            rows.slice(i, i + BATCH).map(async (row) => {
-              const ticket = row.templateRankTicket!;
-              const order = await rank(
-                ctx,
-                row,
-                filters,
-                owners,
-                row.templateFeaturedAt !== undefined,
-              );
-              if (order) {
-                ranked.push({ order, ref: ticket });
-                known.set(ticket, row.packageId);
-              }
-            }),
-          );
-        }
-        if (rows.length < INDEX_BATCH) break;
-        after = rows[rows.length - 1].templateRankTicket!;
-      }
-      // Mixed-version rollouts and imports without a digest remain complete. This range
-      // becomes empty after the optional bounded backfill; never infer publication from a version summary.
-      const gaps = ctx.db
-        .query("packages")
-        .withIndex("by_family_rank_coverage", (q) =>
-          q
-            .eq("family", "claw")
-            .eq("templateRankIndexed", undefined)
-            .eq("softDeletedAt", undefined),
-        );
-      for await (const pkg of gaps) {
-        const item = await live(ctx, pkg, filters, owners);
-        if (item) {
-          const ref = pkg.normalizedName;
-          ranked.push({ order: item.order, ref });
-          authorized.set(ref, item);
-        }
-      }
-      ranked.sort((a, b) => compare(a.order, b.order, filters.category));
-      refs = ranked.map((entry) => entry.ref);
-    }
-    const selected: Live[] = [];
-    let pos = 0;
-    while (pos < refs.length && selected.length < args.limit) {
-      if (pos >= MAX_PAGE_LOOKUPS) return tooBroad();
-      const batch = refs.slice(
-        pos,
-        pos + Math.min(BATCH, args.limit - selected.length, MAX_PAGE_LOOKUPS - pos),
-      );
-      pos += batch.length;
-      const results = await Promise.all(
-        batch.map(async (ref) => {
-          const cached = authorized.get(ref);
-          if (cached) return cached;
-          let pkg: Doc<"packages"> | null;
-          if (typeof ref === "string")
-            pkg = await ctx.db
-              .query("packages")
-              .withIndex("by_name", (q) => q.eq("normalizedName", ref))
-              .unique();
-          else {
-            const id =
-              known.get(ref) ??
-              (
-                await ctx.db
-                  .query("packageSearchDigest")
-                  .withIndex("by_template_rank_ticket", (q) => q.eq("templateRankTicket", ref))
-                  .unique()
-              )?.packageId;
-            pkg = id ? await ctx.db.get(id) : null;
-          }
-          return live(ctx, pkg, filters, owners);
-        }),
-      );
-      for (const item of results) if (item) selected.push(item);
-    }
-    const items = [];
-    for (let i = 0; i < selected.length; i += BATCH) {
-      items.push(
-        ...(await Promise.all(
-          selected.slice(i, i + BATCH).map(async (c) => ({
-            ...(await toPublicPackageListItemFromPackage(ctx, c.pkg, readCache)),
-            latestVersion: c.latestVersion,
-            categories: c.categories,
-            topics: c.topics,
-            ...(c.featuredAt === undefined ? {} : { featuredAt: c.featuredAt }),
-          })),
-        )),
-      );
-    }
-    return { items, nextCursor: encodeRankedCursor(refs.slice(pos), filters) };
-  },
+  handler: async (ctx, args) => (await readCatalogPage(ctx, args)) ?? tooBroad(),
 });

@@ -11,14 +11,18 @@ import {
   shouldShowPublisherCatalogLoadMore,
 } from "../routes/user/$handle";
 
-const { authStatusMock, loaderDataMock, paginatedQueryMock, queryMock } = vi.hoisted(() => ({
-  authStatusMock: vi.fn(),
-  loaderDataMock: vi.fn(),
-  paginatedQueryMock: vi.fn(),
-  queryMock: vi.fn(),
-}));
+const { authStatusMock, loaderDataMock, paginatedQueryMock, queryMock, oneShotClient } = vi.hoisted(
+  () => ({
+    oneShotClient: { query: vi.fn() },
+    authStatusMock: vi.fn(),
+    loaderDataMock: vi.fn(),
+    paginatedQueryMock: vi.fn(),
+    queryMock: vi.fn(),
+  }),
+);
 
 vi.mock("convex/react", () => ({
+  useConvex: () => oneShotClient,
   usePaginatedQuery: (...args: unknown[]) => paginatedQueryMock(...args),
   useQuery: (...args: unknown[]) => queryMock(...args),
 }));
@@ -121,6 +125,7 @@ describe("user profile route", () => {
       results: [],
       status: "Exhausted",
     });
+    oneShotClient.query.mockReset().mockResolvedValue({ asOf: 1, items: [], complete: true });
     queryMock.mockReset();
     queryMock.mockImplementation((_query, args: Record<string, unknown> | "skip") => {
       if (args === "skip") return undefined;
@@ -147,6 +152,376 @@ describe("user profile route", () => {
     expect(within(stats).getByText(/downloads/i)).toBeTruthy();
     expect(within(stats).queryByText("installs")).toBeNull();
     expect(within(stats).queryByText(/bookmarks/i)).toBeNull();
+  });
+
+  it("shows a visible skill's position in its public category, even in a partial result", async () => {
+    const skill = {
+      ...createPublishedItemDefaults(),
+      _id: "skills:planner",
+      publicCategoryListing: true,
+      kind: "skill",
+      slug: "day-planner",
+      displayName: "Day Planner",
+      href: "/studio/day-planner",
+      inferredCategories: ["automation"],
+      latestVersionId: "v1",
+      inferredFromVersionId: "v1",
+    };
+    paginatedQueryMock.mockReturnValue({
+      results: [skill],
+      status: "Exhausted",
+      loadMore: vi.fn(),
+    });
+    oneShotClient.query.mockResolvedValue({
+      asOf: Date.UTC(2026, 11, 15, 23, 30),
+      complete: false,
+      items: [
+        { key: "day-planner", position: 1 },
+        { key: "skills:planner", position: 4 },
+      ],
+    });
+    const Component = (await loadRoute()).__config.component as ComponentType;
+    render(<Component />);
+
+    const standings = within(await screen.findByRole("region", { name: "Category standings" }));
+    expect(standings.getByText("Day Planner")).toBeTruthy();
+    expect(standings.getByText("#4")).toBeTruthy();
+    expect(standings.getByText(/As of/).querySelector("time")?.dateTime).toBe(
+      "2026-12-15T23:30:00.000Z",
+    );
+    expect(standings.getByRole("link", { name: /Automation/ }).getAttribute("href")).toBe(
+      "/skills?category=automation",
+    );
+    expect(standings.queryByText("#1")).toBeNull();
+    expect(standings.queryByText(/of [0-9]/)).toBeNull();
+    const [[fn, args]] = oneShotClient.query.mock.calls;
+    expect(getFunctionName(fn)).toBe("categoryStandings:getPublicCategoryStanding");
+    expect(args).toEqual({ kind: "skill", category: "automation" });
+  });
+
+  it("exposes each verified visible listing in the same category without another read", async () => {
+    const items = ["Morning Planner", "Weekly Planner"].map((title, i) => ({
+      ...createPublishedItemDefaults(),
+      kind: "skill",
+      _id: "skills:" + i,
+      publicCategoryListing: true,
+      slug: "planner-" + i,
+      displayName: title,
+      categories: ["automation"],
+      href: "/studio/planner-" + i,
+    }));
+    paginatedQueryMock.mockReturnValue({ results: items, status: "Exhausted", loadMore: vi.fn() });
+    oneShotClient.query.mockResolvedValue({
+      asOf: 1,
+      complete: false,
+      items: [
+        { key: "skills:0", position: 2 },
+        { key: "skills:1", position: 5 },
+      ],
+    });
+    const Component = (await loadRoute()).__config.component as ComponentType;
+    render(<Component />);
+    const standings = within(await screen.findByRole("region", { name: "Category standings" }));
+    expect(standings.getByText("#2")).toBeTruthy();
+    fireEvent.click(standings.getByText("1 more listing"));
+    expect(standings.getByText("Weekly Planner")).toBeTruthy();
+    expect(standings.getByText("#5")).toBeTruthy();
+    expect(oneShotClient.query).toHaveBeenCalledTimes(1);
+  });
+
+  it("switches standings between scoped packages without borrowing a matching suffix or category", async () => {
+    const studio = {
+      ...publisher,
+      handle: "studio",
+      displayName: "Studio",
+      stats: { ...publisher.stats, skills: 0, plugins: 1, templates: 1 },
+    };
+    loaderDataMock.mockReturnValue({ publisher: studio });
+    const fallback = queryMock.getMockImplementation();
+    queryMock.mockImplementation((query, args) =>
+      getFunctionName(query) === "publishers:getProfileByHandle" ? studio : fallback?.(query, args),
+    );
+    paginatedQueryMock.mockImplementation((_query, args) => ({
+      status: "Exhausted",
+      loadMore: vi.fn(),
+      results: [
+        {
+          ...createPublishedItemDefaults(),
+          _id: "packages:lens",
+          kind: args.kind,
+          slug: "@studio/lens",
+          publicCategoryListing: true,
+          displayName: args.kind === "plugin" ? "Research Lens" : "Research Notebook",
+          categories: ["research"],
+          href: "/studio/" + args.kind + "s/lens",
+        },
+      ],
+    }));
+    oneShotClient.query.mockImplementation(async (_fn, { kind }) => ({
+      asOf: 1,
+      complete: true,
+      items: [
+        { key: "@other/lens", position: 1 },
+        { key: "lens", position: 2 },
+        { key: "@studio/lens", position: kind === "plugin" ? 3 : 7 },
+      ],
+    }));
+    const Component = (await loadRoute()).__config.component as ComponentType;
+    render(<Component />);
+    let standings = within(await screen.findByRole("region", { name: "Category standings" }));
+    expect(standings.getByText("#3")).toBeTruthy();
+    expect(standings.getByText("Research Lens")).toBeTruthy();
+    expect(standings.getByRole("link", { name: /Research/ }).getAttribute("href")).toBe(
+      "/plugins?category=research",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /templates 1/i }));
+    expect(screen.queryByText("#3")).toBeNull();
+    await screen.findByText("#7");
+    standings = within(screen.getByRole("region", { name: "Category standings" }));
+    expect(standings.getByText("Research Notebook")).toBeTruthy();
+    expect(standings.getByRole("link", { name: /Research/ }).getAttribute("href")).toBe(
+      "/templates?category=research",
+    );
+    expect(standings.queryByText(/^#[12]$/)).toBeNull();
+  });
+
+  it("updates the best visible placement when a visitor selects a publisher-arranged group", async () => {
+    const section = (key: string, title: string) => ({
+      key,
+      title,
+      items: [
+        {
+          ...createPublishedItemDefaults(),
+          _id: "skills:" + key,
+          kind: "skill",
+          slug: key,
+          displayName: title + " Planner",
+          categories: ["automation"],
+          href: "/studio/" + key,
+        },
+      ],
+    });
+    const sections = [section("home", "Home"), section("work", "Work")];
+    paginatedQueryMock.mockReturnValue({
+      results: sections.flatMap(({ items }) =>
+        items.map((item) => ({ ...item, publicCategoryListing: true })),
+      ),
+      status: "Exhausted",
+      loadMore: vi.fn(),
+    });
+    const fallback = queryMock.getMockImplementation();
+    queryMock.mockImplementation((query, args) =>
+      getFunctionName(query) === "publishers:getPublishedDisplayManifest"
+        ? {
+            mode: "grouped",
+            sourceRepos: [],
+            sections,
+          }
+        : fallback?.(query, args),
+    );
+    oneShotClient.query.mockResolvedValue({
+      asOf: 1,
+      complete: false,
+      items: [
+        { key: "skills:work", position: 8 },
+        { key: "skills:home", position: 2 },
+      ],
+    });
+    const Component = (await loadRoute()).__config.component as ComponentType;
+    render(<Component />);
+    const standings = within(await screen.findByRole("region", { name: "Category standings" }));
+    expect(standings.getByText("Home Planner")).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: /work 1/i }));
+    expect(standings.queryByText("Home Planner")).toBeNull();
+    expect(standings.getByText("Work Planner")).toBeTruthy();
+    expect(standings.getByText("#8")).toBeTruthy();
+    expect(oneShotClient.query).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])(
+    "does not spend standings reads on an unreleased hosted skill (grouped: %s)",
+    async (grouped) => {
+      const staged = {
+        ...createPublishedItemDefaults(),
+        kind: "skill",
+        _id: "skills:staged",
+        slug: "staged",
+        displayName: "Staged Planner",
+        href: "/studio/staged",
+        categories: ["automation", "development", "operations"],
+      };
+      const eligible = {
+        ...staged,
+        _id: "skills:source",
+        slug: "source",
+        displayName: "Source Planner",
+        href: "/studio/source",
+        sourceBacked: true,
+        categories: ["research"],
+      };
+      const fallback = queryMock.getMockImplementation();
+      queryMock.mockImplementation((query, args) =>
+        grouped && getFunctionName(query) === "publishers:getPublishedDisplayManifest"
+          ? {
+              mode: "grouped",
+              sourceRepos: [],
+              sections: [
+                { key: "other-skills", title: "Other skills", items: [staged] },
+                { key: "source", title: "From source", items: [eligible] },
+              ],
+            }
+          : fallback?.(query, args),
+      );
+      paginatedQueryMock.mockReturnValue({
+        results: [staged, { ...eligible, publicCategoryListing: true }],
+        status: "Exhausted",
+        loadMore: vi.fn(),
+      });
+      oneShotClient.query.mockResolvedValue({
+        asOf: 1,
+        complete: true,
+        items: [{ key: eligible._id, position: 4 }],
+      });
+      const Component = (await loadRoute()).__config.component as ComponentType;
+      render(<Component />);
+      expect(
+        within(screen.getByLabelText("Publisher catalog")).getByText("Staged Planner"),
+      ).toBeTruthy();
+      const standings = within(await screen.findByRole("region", { name: "Category standings" }));
+      expect(standings.getByText("Source Planner")).toBeTruthy();
+      expect(standings.getByText("#4")).toBeTruthy();
+      expect(oneShotClient.query.mock.calls.map(([, args]) => args)).toEqual([
+        { kind: "skill", category: "research" },
+      ]);
+    },
+  );
+
+  it("hides an earlier position when the category is revisited and the new read fails", async () => {
+    const skills = ["automation", "research"].map((category) => ({
+      ...createPublishedItemDefaults(),
+      publicCategoryListing: true,
+      _id: "skills:" + category,
+      kind: "skill",
+      slug: category,
+      displayName: category + " listing",
+      href: "/studio/" + category,
+      categories: [category],
+    }));
+    paginatedQueryMock.mockReturnValue({ results: skills, status: "Exhausted", loadMore: vi.fn() });
+    let available = true;
+    oneShotClient.query.mockImplementation(async (_fn, { category }) => {
+      if (available && category === "automation")
+        return { asOf: 1, complete: true, items: [{ key: "skills:automation", position: 3 }] };
+      throw new Error("Category unavailable");
+    });
+    const Component = (await loadRoute()).__config.component as ComponentType;
+    render(<Component />);
+    await screen.findByText("#3");
+    available = false;
+    fireEvent.click(screen.getByRole("button", { name: "Filter catalog" }));
+    const search = screen.getByRole("searchbox", { name: "catalog search" });
+    fireEvent.change(search, { target: { value: "research" } });
+    expect(screen.queryByRole("region", { name: "Category standings" })).toBeNull();
+    fireEvent.change(search, { target: { value: "automation" } });
+    expect(screen.getByLabelText("Publisher catalog").textContent).toContain("automation listing");
+    expect(screen.queryByRole("region", { name: "Category standings" })).toBeNull();
+  });
+
+  it("limits category reads, rejects cross-category matches, and never ranks bookmarked work as the publisher's", async () => {
+    const person = { ...publisher, handle: "maker", kind: "user", starredCount: 1 };
+    loaderDataMock.mockReturnValue({ publisher: person });
+    const fallback = queryMock.getMockImplementation();
+    queryMock.mockImplementation((query, args) =>
+      getFunctionName(query) === "publishers:getProfileByHandle" ? person : fallback?.(query, args),
+    );
+    const rows = ["automation", "research", "development", "operations"].map((category) => ({
+      ...createPublishedItemDefaults(),
+      publicCategoryListing: true,
+      _id: "skills:" + category,
+      kind: "skill",
+      slug: category,
+      displayName: category + " listing",
+      href: "/maker/" + category,
+      categories: [category],
+    }));
+    paginatedQueryMock.mockImplementation((query) => ({
+      results:
+        getFunctionName(query) === "publishers:listStarredPage"
+          ? [{ ...rows[0], displayName: "Bookmarked listing" }]
+          : rows,
+      status: "Exhausted",
+      loadMore: vi.fn(),
+    }));
+    oneShotClient.query.mockImplementation(async (_fn, { category }) => ({
+      asOf: 1,
+      complete: false,
+      items: [{ key: "skills:development", position: category === "development" ? 8 : 1 }],
+    }));
+    const Component = (await loadRoute()).__config.component as ComponentType;
+    render(<Component />);
+    const standings = within(await screen.findByRole("region", { name: "Category standings" }));
+    expect(standings.getByText("#8")).toBeTruthy();
+    expect(standings.queryByText("#1")).toBeNull();
+    expect(oneShotClient.query).toHaveBeenCalledTimes(3);
+    fireEvent.click(screen.getByRole("button", { name: /bookmarks 1/i }));
+    expect(screen.getByText("Bookmarked listing")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Category standings" })).toBeNull();
+    expect(oneShotClient.query).toHaveBeenCalledTimes(3);
+  });
+
+  it("links an explicitly categorized Other plugin without guessing an identity from a legacy URL", async () => {
+    const studio = { ...publisher, handle: "maker", stats: { ...publisher.stats, plugins: 2 } };
+    loaderDataMock.mockReturnValue({ publisher: studio });
+    const fallback = queryMock.getMockImplementation();
+    queryMock.mockImplementation((query, args) =>
+      getFunctionName(query) === "publishers:getProfileByHandle" ? studio : fallback?.(query, args),
+    );
+    const other = {
+      ...createPublishedItemDefaults(),
+      kind: "plugin",
+      categories: ["other"],
+      href: "/maker/plugins/other-tool",
+    };
+    paginatedQueryMock.mockReturnValue({
+      results: [
+        { ...other, _id: "packages:legacy", displayName: "Legacy row" },
+        // An older DTO can include a blocked package's name/categories without
+        // a server eligibility decision. It must not consume all three slots.
+        {
+          ...other,
+          _id: "packages:unverified",
+          slug: "unverified",
+          displayName: "Unverified listing",
+          categories: ["web", "research", "memory"],
+        },
+        {
+          ...other,
+          _id: "packages:categorized",
+          publicCategoryListing: true,
+          slug: "personal-tool",
+          displayName: "Personal tool",
+          href: "/maker/plugins/personal-tool",
+        },
+      ],
+      status: "Exhausted",
+      loadMore: vi.fn(),
+    });
+    oneShotClient.query.mockResolvedValue({
+      asOf: 1,
+      complete: false,
+      items: [
+        { key: "other-tool", position: 1 },
+        { key: "personal-tool", position: 9 },
+      ],
+    });
+    const Component = (await loadRoute()).__config.component as ComponentType;
+    render(<Component />);
+    const standings = within(await screen.findByRole("region", { name: "Category standings" }));
+    expect(standings.getByRole("link", { name: "Other plugins" }).getAttribute("href")).toBe(
+      "/plugins?category=other",
+    );
+    expect(standings.getByText("#9")).toBeTruthy();
+    expect(standings.queryByText("Legacy row")).toBeNull();
   });
 
   it("shows member identities and official badges without exposing roles to visitors", async () => {

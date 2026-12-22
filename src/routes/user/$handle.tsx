@@ -37,6 +37,7 @@ import { Container } from "../../components/layout/Container";
 import { MarketplaceIcon } from "../../components/MarketplaceIcon";
 import { OfficialBadge, OfficialTag } from "../../components/OfficialBadge";
 import { PluginListItem } from "../../components/PluginListItem";
+import { PublisherCategoryStandings } from "../../components/PublisherCategoryStandings";
 import { BrowseResultsSkeleton } from "../../components/skeletons/BrowseResultsSkeleton";
 import { SkillListItem } from "../../components/SkillListItem";
 import { SkillReportDialog } from "../../components/SkillReportDialog";
@@ -782,6 +783,17 @@ export function PublisherProfilePage({
         : catalogTab === "templates"
           ? (publisher.stats.templates ?? 0)
           : publisher.stats.skills;
+  let standingItems = filteredItems;
+  if (catalogGroups.length > 1) {
+    // The manifest arranges the catalog, including hosted skills with no public release.
+    // Use only the verified page rows (and their public version's categories) for standings.
+    const eligibleById = new Map(
+      publishedItems.filter((item) => item.publicCategoryListing).map((item) => [item._id, item]),
+    );
+    standingItems = catalogGroups
+      .filter((group) => selectedCatalogGroup === "all" || group.key === selectedCatalogGroup)
+      .flatMap((group) => group.items.flatMap(({ _id }) => eligibleById.get(_id) ?? []));
+  }
   const showCatalogSearch = catalogCount >= CATALOG_SEARCH_THRESHOLD;
   const catalogTabOptions = buildCatalogTabOptions(publisher);
 
@@ -910,6 +922,10 @@ export function PublisherProfilePage({
               </div>
             </div>
           </section>
+
+          {catalogTab !== "stars" && !isLoadingCatalog ? (
+            <PublisherCategoryStandings kind={PUBLISHED_KIND[catalogTab]} items={standingItems} />
+          ) : null}
 
           <div className="publisher-profile-tab-bar">
             <BrowseControls>

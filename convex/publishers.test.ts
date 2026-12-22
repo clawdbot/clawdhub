@@ -2880,7 +2880,7 @@ describe("publishers membership controls", () => {
     const page = await listPublicPageHandler(ctx as never, {
       paginationOpts: { cursor: null, numItems: 25 },
     });
-    const expectedNames = ["Public Plugin", "Blocked Plugin"];
+    const expectedNames = ["Public Plugin"];
     const expectedStats = {
       skills: 0,
       packages: 3,
@@ -3268,8 +3268,15 @@ describe("publishers membership controls", () => {
       },
     ]);
     expect(packagePage.order).toHaveBeenCalledWith("desc");
-    expect(packagePage.paginate).toHaveBeenNthCalledWith(1, { cursor: null, numItems: 1 });
-    expect(packagePage.paginate).toHaveBeenNthCalledWith(2, { cursor: "1", numItems: 1 });
+    const limits = { numItems: 1, maximumRowsRead: 128, maximumBytesRead: 2 * 1024 * 1024 };
+    expect(packagePage.paginate).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ cursor: null, ...limits }),
+    );
+    expect(packagePage.paginate).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ cursor: "1", ...limits }),
+    );
     expect(firstPage.continueCursor).toBe("indexed:1");
     expect(firstPage.isDone).toBe(false);
     expect(secondPage.isDone).toBe(true);
@@ -4222,17 +4229,14 @@ describe("publishers membership controls", () => {
       slug: "@openclaw/example-plugin",
       icon: "https://cdn.simpleicons.org/github/111111",
     });
-    // Blocked plugin icon URLs also stay out of public publisher profiles.
-    expect(byName["Blocked Plugin"]).toMatchObject({ kind: "plugin", icon: null });
+    // Suppressing an icon alone still leaks the rest of a blocked listing.
+    expect(byName["Blocked Plugin"]).toBeUndefined();
     // A private package must not appear on the public profile at all.
     // Nulling its icon still left the name, summary, topics, and href.
     expect(byName["Private Plugin"]).toBeUndefined();
     // A staged first publish has no public release.
     expect(byName["Pending Plugin"]).toBeUndefined();
-    expect(pluginResult.page.map((item) => item.displayName)).toEqual([
-      "Example Plugin",
-      "Blocked Plugin",
-    ]);
+    expect(pluginResult.page.map((item) => item.displayName)).toEqual(["Example Plugin"]);
     expect(pluginResult.page.map((item) => item.href)).not.toEqual(
       expect.arrayContaining([expect.stringContaining("private-plugin")]),
     );
@@ -4326,11 +4330,8 @@ describe("publishers membership controls", () => {
       expect(rendered).not.toContain("internal codename");
       expect(rendered).not.toContain("secret-package");
       expect(rendered).not.toContain("unreleased");
-      expect(page.map((item) => item.displayName)).toEqual(["Public Plugin", "Blocked Plugin"]);
+      expect(page.map((item) => item.displayName)).toEqual(["Public Plugin"]);
     }
-    expect(legacy.page.find((item) => item.displayName === "Blocked Plugin")).toMatchObject({
-      icon: null,
-    });
   });
 
   it("returns complete GitHub-backed skill groups without reading packages", async () => {
