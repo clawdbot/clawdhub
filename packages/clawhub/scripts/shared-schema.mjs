@@ -9,6 +9,7 @@ const schemaDist = resolve(schemaRoot, "dist");
 const sharedSchemaModules = [
   "ark",
   "arkConfig",
+  "catalogMetadata",
   "openclawContract",
   "packageShared",
   "packageUploadLimits",

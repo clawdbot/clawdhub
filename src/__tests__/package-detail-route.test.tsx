@@ -303,6 +303,36 @@ describe("plugin detail route", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
+  it.each([
+    ["bundle-plugin", "Detailed release description", "Detailed release description"],
+    ["bundle-plugin", undefined, "Demo summary"],
+    ["code-plugin", "Detailed release description", "Demo summary"],
+  ] as const)(
+    "uses the release description only for bundle details (%s, %s)",
+    (family, longDescription, expected) => {
+      loaderDataMock.detail.package!.family = family;
+      loaderDataMock.detail.package!.latestVersion = "1.0.0";
+      loaderDataMock.version = {
+        package: null,
+        version: {
+          version: "1.0.0",
+          createdAt: 1,
+          changelog: "",
+          files: [],
+          pluginManifestSummary: {
+            schemaVersion: 1,
+            presentation: { longDescription },
+            configFields: [],
+            mcpServers: [],
+            bundledSkills: [],
+          },
+        },
+      };
+      render(<DetailPage />);
+      expect(screen.getByText(expected)).toBeTruthy();
+    },
+  );
+
   it("keeps the README and release metadata without a duplicate install card", async () => {
     loaderDataMock.detail.package!.latestVersion = "1.0.0";
     loaderDataMock.readme = "Getting started with Demo";

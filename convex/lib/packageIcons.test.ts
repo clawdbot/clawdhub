@@ -55,6 +55,40 @@ describe("package icons", () => {
     ).toBe(`/api/v1/skill-icons/${await sha256Hex(png)}`);
     expect(ctx.storage.store.mock.calls[0]?.[0]).toHaveProperty("type", "image/png");
   });
+  it("uses a decodable declared local PNG only as a fallback and never fetches a manifest URL", async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    const ctx = context();
+    const fallback = await file(png, "assets/brand.png");
+    const candidates = [
+      "https://example.com/logo.png",
+      "../logo.png",
+      "assets/icon.svg",
+      fallback.path,
+    ];
+    const icon = await resolvePackageIcon(ctx as never, {
+      files: [fallback],
+      bundleIconPaths: candidates,
+      trustedSource: source,
+    });
+    expect(icon).toBe(`/api/v1/skill-icons/${await sha256Hex(png)}`);
+    expect(ctx.storage.get).toHaveBeenCalledTimes(1);
+    expect(fetcher).not.toHaveBeenCalled();
+    ctx.storage.get.mockClear();
+    await resolvePackageIcon(ctx as never, {
+      files: [await file(), fallback],
+      bundleIconPaths: candidates,
+      dryRun: true,
+    });
+    expect(ctx.storage.get).toHaveBeenCalledTimes(1);
+    const invalid = new Uint8Array([1, 2, 3]);
+    expect(
+      await resolvePackageIcon(context(invalid) as never, {
+        files: [await file(invalid, fallback.path)],
+        bundleIconPaths: [fallback.path],
+      }),
+    ).toBeUndefined();
+  });
   it("checks a Template's fixed PNG first and does not fetch or write in a dry run", async () => {
     const fetcher = vi.fn();
     vi.stubGlobal("fetch", fetcher);

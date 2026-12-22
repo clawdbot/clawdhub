@@ -8,11 +8,15 @@ import { convexToJson, ConvexError, type Infer, v } from "convex/values";
 import { components, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
-import { internalAction, internalMutation, internalQuery } from "./_generated/server";
-import { syncPackageSearchDigestForPackageId } from "./functions";
+import { internalAction, internalQuery } from "./_generated/server";
+import {
+  internalMutation as internalMutationWithTriggers,
+  syncPackageSearchDigestForPackageId,
+} from "./functions";
 import { adjustGlobalPublicSkillsCount } from "./lib/globalStats";
 import { withThemeBackgrounds } from "./lib/packageIcons";
 import { derivePluginManifestSummary, normalizePackageName } from "./lib/packageRegistry";
+import { bundleManifestFormatValidator } from "./lib/packageReleaseValidators";
 import {
   declaredThemeSourcePaths,
   MAX_THEME_SOURCE_BYTES,
@@ -42,7 +46,9 @@ import {
 import { getPublicSkillVisibilityDelta } from "./lib/skillSafety";
 import { syncSkillSearchDigestForSkill } from "./lib/skillSearchDigest";
 import { readCanonicalStat } from "./lib/skillStats";
+import { readStorageText } from "./lib/storageText";
 import { adjustUserSkillStatsForSkillChange } from "./lib/userSkillStats";
+import { readStoredBundleSummaryFiles, readStoredPluginManifests } from "./pluginCategoryRefresh";
 import schema, { pluginManifestSummaryValidator } from "./schema";
 import { buildScannerModerationPatchFromVersion, setSkillEmbeddingsSoftDeleted } from "./skills";
 
@@ -1149,6 +1155,7 @@ const pluginManifestSummaryBackfillResultValidator = v.object({
   unchangedReleases: v.number(),
   skippedMissingRelease: v.number(),
   skippedMissingManifest: v.number(),
+  skippedBundleSummaryReadErrorReleases: v.number(),
   skippedSkillMarkdownReadErrorReleases: v.number(),
   skillMarkdownReadErrors: v.number(),
   samples: v.array(
@@ -1160,6 +1167,9 @@ const pluginManifestSummaryBackfillResultValidator = v.object({
       configFieldCount: v.number(),
       mcpServerCount: v.number(),
       bundledSkillCount: v.number(),
+      bundleFormat: bundleManifestFormatValidator,
+      presentationFields: v.optional(v.array(v.string())),
+      recommendedPromptCount: v.optional(v.number()),
     }),
   ),
 });
@@ -1168,46 +1178,9 @@ type PluginManifestSummaryBackfillResult = Infer<
   typeof pluginManifestSummaryBackfillResultValidator
 >;
 
-function isJsonRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
 function isSkillMarkdownPath(path: string) {
   const lowerPath = path.toLowerCase();
   return lowerPath === "skill.md" || lowerPath.endsWith("/skill.md");
-}
-
-function isPluginManifestPath(path: string) {
-  return path.toLowerCase() === "openclaw.plugin.json";
-}
-
-async function readStorageText(ctx: Pick<ActionCtx, "storage">, storageId: string) {
-  const blob = await ctx.storage.get(storageId as never);
-  if (!blob) throw new ConvexError("Uploaded file no longer exists");
-  return await blob.text();
-}
-
-async function readStoredPluginManifestForBackfill(
-  ctx: Pick<ActionCtx, "storage">,
-  files: Doc<"packageReleases">["files"],
-) {
-  const manifestFile = files.find((file) => isPluginManifestPath(file.path));
-  if (!manifestFile) return null;
-  try {
-    const text = await readStorageText(ctx, manifestFile.storageId);
-    const parsed: unknown = JSON.parse(text);
-    return isJsonRecord(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-async function resolvePluginManifestForSummaryBackfill(
-  ctx: Pick<ActionCtx, "storage">,
-  release: Doc<"packageReleases">,
-) {
-  if (isJsonRecord(release.extractedPluginManifest)) return release.extractedPluginManifest;
-  return await readStoredPluginManifestForBackfill(ctx, release.files);
 }
 
 async function withSkillMarkdownTextsForPluginManifestSummaryBackfill(
@@ -1240,10 +1213,14 @@ function retainPluginSummaryPresentation(
   summary: NonNullable<Doc<"packageReleases">["pluginManifestSummary"]>,
   previous: Doc<"packageReleases">["pluginManifestSummary"],
 ) {
-  // Icon repair and category classification own these fields, not manifest derivation.
-  const { icon: _icon, categories: _categories, ...derived } = summary;
+  // Icon repair and category classification own these fields. Existing presentation may
+  // also include explicit publishing choices that have no separate provenance on disk.
+  const { icon: _icon, categories: _categories, presentation, ...derived } = summary;
   return {
     ...derived,
+    ...(previous?.presentation || presentation
+      ? { presentation: { ...presentation, ...previous?.presentation } }
+      : {}),
     ...(previous?.icon !== undefined ? { icon: previous.icon } : {}),
     ...(previous?.categories !== undefined ? { categories: previous.categories } : {}),
   };
@@ -1299,7 +1276,7 @@ export const listLatestPluginManifestSummaryBackfillCandidates = internalQuery({
   },
 });
 
-export const applyPluginManifestSummaryBackfillPatch = internalMutation({
+export const applyPluginManifestSummaryBackfillPatch = internalMutationWithTriggers({
   args: {
     releaseId: v.id("packageReleases"),
     pluginManifestSummary: pluginManifestSummaryValidator,
@@ -1307,27 +1284,34 @@ export const applyPluginManifestSummaryBackfillPatch = internalMutation({
   returns: v.boolean(),
   handler: async (ctx, args) => {
     const release = await ctx.db.get(args.releaseId);
-    if (!release || release.softDeletedAt !== undefined) return false;
-    await ctx.db.patch(args.releaseId, {
-      pluginManifestSummary: retainPluginSummaryPresentation(
-        args.pluginManifestSummary,
-        release.pluginManifestSummary,
-      ),
-    });
-    // Catalog cards read the theme chip from the package's latest-version summary.
+    if (!isActiveSummaryRelease(release)) return false;
     const pkg = await ctx.db.get(release.packageId);
-    if (pkg?.latestReleaseId === release._id && pkg.latestVersionSummary) {
+    if (!pkg || pkg.softDeletedAt !== undefined || pkg.latestReleaseId !== release._id)
+      return false;
+    const summary = retainPluginSummaryPresentation(
+      args.pluginManifestSummary,
+      release.pluginManifestSummary,
+    );
+    if (hasSamePluginManifestSummary(release, summary)) return false;
+    await ctx.db.patch(args.releaseId, { pluginManifestSummary: summary });
+    // Catalog cards read the theme chip from the package's latest-version summary.
+    if (pkg.latestVersionSummary) {
       const {
         themePreview: _previous,
         themeChips: _previousChips,
         ...latestVersionSummary
       } = pkg.latestVersionSummary;
-      await ctx.db.patch(pkg._id, {
-        latestVersionSummary: {
-          ...latestVersionSummary,
-          ...packageThemePreviewFields(args.pluginManifestSummary),
-        },
-      });
+      const preview = packageThemePreviewFields(summary);
+      if (
+        JSON.stringify(convexToJson(_previous ?? null)) !==
+          JSON.stringify(convexToJson(preview.themePreview ?? null)) ||
+        JSON.stringify(convexToJson(_previousChips ?? null)) !==
+          JSON.stringify(convexToJson(preview.themeChips ?? null))
+      ) {
+        await ctx.db.patch(pkg._id, {
+          latestVersionSummary: { ...latestVersionSummary, ...preview },
+        });
+      }
     }
     return true;
   },
@@ -1345,47 +1329,80 @@ function createPluginManifestSummaryBackfillProgress(): Omit<
     unchangedReleases: 0,
     skippedMissingRelease: 0,
     skippedMissingManifest: 0,
+    skippedBundleSummaryReadErrorReleases: 0,
     skippedSkillMarkdownReadErrorReleases: 0,
     skillMarkdownReadErrors: 0,
     samples: [],
   };
 }
 
+function isActiveSummaryRelease(
+  release: Doc<"packageReleases"> | null,
+): release is Doc<"packageReleases"> {
+  return Boolean(
+    release &&
+    release.softDeletedAt === undefined &&
+    release.ownerDeletedAt === undefined &&
+    (release.publicationStatus === undefined || release.publicationStatus === "published"),
+  );
+}
+
 async function processPluginManifestSummaryBackfillCandidates(
   ctx: Pick<ActionCtx, "runAction" | "runMutation" | "runQuery" | "storage">,
   candidates: LatestPluginManifestSummaryCandidate[],
+  family: PluginPackageFamily,
   dryRun: boolean,
   progress: ReturnType<typeof createPluginManifestSummaryBackfillProgress>,
 ) {
   for (const candidate of candidates) {
     progress.scannedPackages += 1;
-    if (!candidate.release || candidate.release.softDeletedAt !== undefined) {
+    if (!isActiveSummaryRelease(candidate.release)) {
       progress.skippedMissingRelease += 1;
       continue;
     }
 
-    const pluginManifest = await resolvePluginManifestForSummaryBackfill(ctx, candidate.release);
-    if (!isJsonRecord(pluginManifest)) {
+    const manifests = await readStoredPluginManifests(ctx, family, candidate.release, true).catch(
+      () => null,
+    );
+    const pluginManifest =
+      manifests?.pluginManifest ?? (manifests?.bundleFormat ? manifests.bundleManifest : undefined);
+    if (!manifests || !pluginManifest) {
       progress.skippedMissingManifest += 1;
       continue;
     }
 
     progress.eligibleReleases += 1;
-    const filesResult = await withSkillMarkdownTextsForPluginManifestSummaryBackfill(
-      ctx,
-      candidate.release.files,
+    const { bundleManifest: skillManifest, bundleFormat } = manifests;
+    const inputs = {
       pluginManifest,
-    );
+      skillManifest,
+      bundleFormat,
+      bundlePresentation: manifests.bundlePresentation,
+    };
+    const filesResult = bundleFormat
+      ? await readStoredBundleSummaryFiles(ctx, candidate.release.files, {
+          ...inputs,
+          bundleFormat,
+        }).then(
+          (files) => ({ files, readErrors: 0 }),
+          () => null,
+        )
+      : await withSkillMarkdownTextsForPluginManifestSummaryBackfill(
+          ctx,
+          candidate.release.files,
+          pluginManifest,
+        );
+    if (!filesResult) {
+      progress.skippedBundleSummaryReadErrorReleases++;
+      continue;
+    }
     progress.skillMarkdownReadErrors += filesResult.readErrors;
     if (filesResult.readErrors > 0) {
       progress.skippedSkillMarkdownReadErrorReleases += 1;
       continue;
     }
     const derived = derivePluginManifestSummary({
-      pluginManifest,
-      ...(isJsonRecord(candidate.release.normalizedBundleManifest)
-        ? { skillManifest: candidate.release.normalizedBundleManifest }
-        : {}),
+      ...inputs,
       compatibility: candidate.release.compatibility,
       files: filesResult.files,
     });
@@ -1425,6 +1442,11 @@ async function processPluginManifestSummaryBackfillCandidates(
         configFieldCount: summary.configFields.length,
         mcpServerCount: summary.mcpServers.length,
         bundledSkillCount: summary.bundledSkills.length,
+        ...(bundleFormat && {
+          bundleFormat,
+          presentationFields: Object.keys(summary.presentation ?? {}).sort(),
+          recommendedPromptCount: summary.recommendedPrompts?.length ?? 0,
+        }),
       });
     }
   }
@@ -1452,7 +1474,7 @@ async function backfillLatestPluginManifestSummariesForFamily(
       },
     );
 
-    await processPluginManifestSummaryBackfillCandidates(ctx, page.page, dryRun, progress);
+    await processPluginManifestSummaryBackfillCandidates(ctx, page.page, family, dryRun, progress);
 
     if (page.isDone || progress.scannedPackages >= maxPackages) break;
     cursor = page.continueCursor;
@@ -1494,6 +1516,7 @@ export const runPluginManifestSummaryBackfill = internalAction({
       unchangedReleases: 0,
       skippedMissingRelease: 0,
       skippedMissingManifest: 0,
+      skippedBundleSummaryReadErrorReleases: 0,
       skippedSkillMarkdownReadErrorReleases: 0,
       skillMarkdownReadErrors: 0,
       samples: [],
@@ -1513,6 +1536,7 @@ export const runPluginManifestSummaryBackfill = internalAction({
       totals.unchangedReleases += result.unchangedReleases;
       totals.skippedMissingRelease += result.skippedMissingRelease;
       totals.skippedMissingManifest += result.skippedMissingManifest;
+      totals.skippedBundleSummaryReadErrorReleases += result.skippedBundleSummaryReadErrorReleases;
       totals.skippedSkillMarkdownReadErrorReleases += result.skippedSkillMarkdownReadErrorReleases;
       totals.skillMarkdownReadErrors += result.skillMarkdownReadErrors;
       totals.samples.push(...result.samples.slice(0, 10 - totals.samples.length));
@@ -1562,7 +1586,13 @@ export const runPluginManifestSummaryBackfillPage = internalAction({
 
     const progress = createPluginManifestSummaryBackfillProgress();
 
-    await processPluginManifestSummaryBackfillCandidates(ctx, page.page, dryRun, progress);
+    await processPluginManifestSummaryBackfillCandidates(
+      ctx,
+      page.page,
+      args.family,
+      dryRun,
+      progress,
+    );
 
     return {
       ok: true as const,

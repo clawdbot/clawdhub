@@ -4064,6 +4064,106 @@ describe("package commands", () => {
     }
   });
 
+  it("rejects native entrypoints without an OpenClaw manifest during bundle preview", async () => {
+    const workdir = await makeTmpWorkdir();
+    try {
+      const folder = join(workdir, "geo-bundle");
+      await mkdir(folder);
+      await writeFile(
+        join(folder, "plugin.json"),
+        JSON.stringify({
+          $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+          name: "geo-bundle",
+          version: "1.2.0",
+        }),
+      );
+      await writeFile(
+        join(folder, "package.json"),
+        JSON.stringify({
+          name: "geo-bundle",
+          openclaw: { extensions: ["index.js"] },
+        }),
+      );
+      await expect(
+        cmdPublishPackage(makeOpts(workdir), "geo-bundle", { dryRun: true }),
+      ).rejects.toThrow("openclaw.plugin.json is required");
+    } finally {
+      await rm(workdir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    { path: "plugin.json", format: "agent", explicit: false },
+    { path: ".codex-plugin/plugin.json", format: "codex", explicit: false },
+    { path: "plugin.json", format: "agent", explicit: true },
+  ])(
+    "publishes a standalone $format bundle with explicit overrides=$explicit",
+    async ({ path, format, explicit }) => {
+      const workdir = await makeTmpWorkdir();
+      try {
+        const folder = join(workdir, "geo-bundle");
+        await mkdir(join(folder, ".codex-plugin"), { recursive: true });
+        const ui = { interface: { displayName: "Geospatial Tools" } };
+        await writeFile(
+          join(folder, path),
+          JSON.stringify({
+            name: "runtime-id",
+            version: "1.2.0",
+            ...(format === "agent"
+              ? {
+                  $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+                  extensions: { "com.openai": ui },
+                }
+              : ui),
+          }),
+        );
+        httpMocks.apiRequestForm.mockResolvedValueOnce({
+          ok: true,
+          packageId: "bundle",
+          releaseId: "release",
+        });
+        await cmdPublishPackage(
+          makeOpts(workdir),
+          "geo-bundle",
+          explicit
+            ? {
+                name: "registry-id",
+                displayName: "Custom",
+                version: "2.0.0",
+                topics: "Custom topics",
+              }
+            : {},
+        );
+        expect(getPublishPayload()).toMatchObject({
+          name: explicit ? "registry-id" : "geo-bundle",
+          displayName: explicit ? "Custom" : "Geospatial Tools",
+          version: explicit ? "2.0.0" : "1.2.0",
+          family: "bundle-plugin",
+          bundle: { format },
+          ...(explicit ? { topics: ["Custom topics"] } : {}),
+        });
+      } finally {
+        await rm(workdir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("does not publish an unrelated root plugin.json as an Agent bundle", async () => {
+    const workdir = await makeTmpWorkdir();
+    try {
+      await writeFile(
+        join(workdir, "plugin.json"),
+        JSON.stringify({ name: "not-a-plugin", version: "1.0.0" }),
+      );
+      await expect(
+        cmdPublishPackage(makeOpts(workdir), workdir, { family: "bundle-plugin" }),
+      ).rejects.toThrow("supported bundle manifest");
+      expect(httpMocks.apiRequestForm).not.toHaveBeenCalled();
+    } finally {
+      await rm(workdir, { recursive: true, force: true });
+    }
+  });
+
   it.each([true, false])(
     "publishes canonical bundle bytes with native envelope=%s",
     async (nativeEnvelope) => {
@@ -4076,7 +4176,7 @@ describe("package commands", () => {
           join(folder, "package.json"),
           JSON.stringify({
             name: "demo-bundle",
-            displayName: "Demo Bundle",
+            displayName: "Package title",
             version: "0.4.0",
           }),
           "utf8",
@@ -4084,7 +4184,7 @@ describe("package commands", () => {
         if (nativeEnvelope) {
           await writeFile(
             join(folder, "openclaw.plugin.json"),
-            JSON.stringify({ id: "demo.bundle" }),
+            JSON.stringify({ id: "demo.bundle", name: "Native title" }),
             "utf8",
           );
         }
@@ -4111,7 +4211,7 @@ describe("package commands", () => {
 
         expect(getPublishPayload()).toEqual({
           name: "demo-bundle",
-          displayName: "Demo Bundle",
+          displayName: nativeEnvelope ? "Native title" : "Package title",
           family: "bundle-plugin",
           version: "0.4.0",
           changelog: "",

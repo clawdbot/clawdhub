@@ -1095,6 +1095,10 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
 
   const compatibility = latestRelease?.compatibility ?? pkg.compatibility;
   const pluginManifestSummary = latestRelease?.pluginManifestSummary ?? null;
+  const detailDescription =
+    pkg.family === "bundle-plugin"
+      ? pluginManifestSummary?.presentation?.longDescription?.trim() || pkg.summary
+      : pkg.summary;
   const themePreviews = pluginManifestSummary?.themes?.length ? pluginManifestSummary.themes : null;
   const recommendedPrompts =
     isPlugin && !isDownloadBlocked ? pluginManifestSummary?.recommendedPrompts : undefined;
@@ -1406,9 +1410,9 @@ function PluginDetailPageContent({ name, loaderData, pendingNotice }: PluginDeta
           ) : undefined
         }
         summary={
-          pkg.summary ? (
+          detailDescription ? (
             <p data-analytics-public-detail="">
-              <InlineMarkdownSummary>{pkg.summary}</InlineMarkdownSummary>
+              <InlineMarkdownSummary>{detailDescription}</InlineMarkdownSummary>
             </p>
           ) : undefined
         }

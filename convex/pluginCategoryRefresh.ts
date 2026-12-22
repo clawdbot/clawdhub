@@ -2,6 +2,7 @@ import {
   getDeclaredPluginCategoriesFromManifest,
   isCurrentPluginCategoryAssignment,
 } from "clawhub-schema/pluginCategories";
+import { findPluginBundleManifest, type PluginBundleFormat } from "clawhub-schema/pluginInput";
 import { paginationOptsValidator } from "convex/server";
 import { convexToJson, ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
@@ -11,10 +12,13 @@ import { internalMutation } from "./functions";
 import bundledInventory from "./lib/bundledPluginCategoryAssignments.json";
 import { sha256Hex } from "./lib/hash";
 import {
+  bundleMcpInventoryPath,
   derivePluginManifestSummary,
+  MAX_BUNDLE_MCP_INVENTORY_BYTES,
   maybeParseJson,
-  REAL_BUNDLE_MANIFESTS,
+  resolveBundleReleasePresentation,
 } from "./lib/packageRegistry";
+import { resolvePackageReleaseFamily } from "./lib/packageReleaseFamily";
 import {
   classifyPluginCategories,
   readPluginCategoryDocumentation,
@@ -30,6 +34,7 @@ import {
   validateCategoryCorrections,
   validateCategoryPackageNames,
 } from "./lib/pluginCategoryReview";
+import { declaredThemeSourcePaths, MAX_THEME_SOURCE_BYTES } from "./lib/pluginThemes";
 import { readStorageText } from "./lib/storageText";
 import { pluginManifestSummaryValidator } from "./schema";
 
@@ -282,42 +287,126 @@ function isManifestRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-async function readRefreshManifests(
+const MAX_STORED_MANIFEST_BYTES = 512_000;
+
+async function readStoredManifest(
+  ctx: Pick<ActionCtx, "storage">,
+  file: Doc<"packageReleases">["files"][number],
+) {
+  if (file.size > MAX_STORED_MANIFEST_BYTES) throw new Error("Manifest exceeds byte limit");
+  return maybeParseJson(
+    await readStorageText(ctx, file.storageId, {
+      maxBytes: MAX_STORED_MANIFEST_BYTES,
+      strictUtf8: true,
+    }),
+  );
+}
+
+export async function readStoredPluginManifests(
   ctx: Pick<ActionCtx, "storage">,
   family: Doc<"packages">["family"],
   release: Doc<"packageReleases">,
+  allowLegacyNativeCasing = false,
 ) {
-  const readManifest = async (file: Doc<"packageReleases">["files"][number]) => {
-    if (file.size > 512_000) return undefined;
-    return maybeParseJson(await readStorageText(ctx, file.storageId, { maxBytes: 512_000 }));
-  };
   let pluginManifest: unknown = release.extractedPluginManifest;
   if (pluginManifest == null) {
-    const file = release.files.find((candidate) => candidate.path === "openclaw.plugin.json");
+    const file = release.files.find(
+      ({ path }) =>
+        (allowLegacyNativeCasing ? path.toLowerCase() : path) === "openclaw.plugin.json",
+    );
     if (file) {
-      pluginManifest = await readManifest(file);
+      pluginManifest = await readStoredManifest(ctx, file);
       // An unreadable root may contain an explicit declaration; never bypass it with bundle data.
       if (!isManifestRecord(pluginManifest)) return null;
     }
   } else if (!isManifestRecord(pluginManifest)) {
     return null;
   }
-  let bundleManifest: unknown = release.normalizedBundleManifest;
-  if (isManifestRecord(pluginManifest)) return { pluginManifest, bundleManifest };
-  if (family !== "bundle-plugin") return null;
+  const native = isManifestRecord(pluginManifest) ? pluginManifest : undefined;
+  let bundleManifest: Record<string, unknown> | undefined = isManifestRecord(
+    release.normalizedBundleManifest,
+  )
+    ? release.normalizedBundleManifest
+    : undefined;
+  if (resolvePackageReleaseFamily(family, release) !== "bundle-plugin")
+    return native ? { pluginManifest: native, bundleManifest } : null;
 
-  // Historical bundles predate the required OpenClaw root. Their foreign manifest is evidence,
-  // not an OpenClaw category declaration, and follows the same marker order as publication.
-  if (!isManifestRecord(bundleManifest)) {
-    for (const marker of REAL_BUNDLE_MANIFESTS) {
-      const file = release.files.find((candidate) => candidate.path === marker.path);
-      if (!file) continue;
-      bundleManifest = await readManifest(file);
-      break;
+  const paths = release.files.map(({ path }) => path);
+  let marker = findPluginBundleManifest(paths);
+  if (!marker && !native) {
+    const root = release.files.find(({ path }) => path === "plugin.json");
+    if (root) {
+      // Convex-safe metadata rewrites $schema. Only the actual root bytes distinguish
+      // an Agent Plugins manifest from an unrelated plugin.json.
+      const raw = await readStoredManifest(ctx, root);
+      marker = findPluginBundleManifest(paths, raw);
+      if (!marker) return null;
+      bundleManifest = raw;
     }
   }
-  if (!isManifestRecord(bundleManifest) || Object.keys(bundleManifest).length === 0) return null;
-  return { pluginManifest: undefined, bundleManifest };
+  if (release.bundleManifestFormat === "agent" && marker?.format !== "agent") return null;
+  if (marker && release.bundleManifestFormat && marker.format !== release.bundleManifestFormat)
+    return null;
+  // An old unlabelled extraction may be from another marker in a multi-format bundle.
+  if (marker && marker.format !== "agent" && (!bundleManifest || !release.bundleManifestFormat)) {
+    const file = release.files.find(({ path }) => path === marker.path);
+    bundleManifest = file ? await readStoredManifest(ctx, file) : undefined;
+    if (!bundleManifest) return null;
+  }
+  if (!native && (!bundleManifest || !Object.keys(bundleManifest).length)) return null;
+  // Some historical rows retain the extracted manifest/format but not its inventory entry.
+  const bundleFormat = bundleManifest
+    ? (marker?.format ?? release.bundleManifestFormat)
+    : undefined;
+  return {
+    pluginManifest: native,
+    bundleManifest,
+    bundleFormat,
+    bundlePresentation: resolveBundleReleasePresentation(bundleFormat, bundleManifest, native),
+  };
+}
+
+/** Only read signed inventory entries that contribute to the public summary. A failed or
+ * over-budget read must not replace a previously complete summary with a partial one. */
+export async function readStoredBundleSummaryFiles(
+  ctx: Pick<ActionCtx, "storage">,
+  files: Doc<"packageReleases">["files"],
+  inputs: {
+    pluginManifest: Record<string, unknown>;
+    skillManifest?: Record<string, unknown>;
+    bundleFormat: PluginBundleFormat;
+  },
+) {
+  const skills = new Set(
+    derivePluginManifestSummary({ ...inputs, files }).bundledSkills.map(
+      ({ skillMdPath }) => skillMdPath,
+    ),
+  );
+  const themes = new Set(declaredThemeSourcePaths(inputs.pluginManifest));
+  const mcp = bundleMcpInventoryPath(inputs.bundleFormat, inputs.skillManifest);
+  const result: Array<(typeof files)[number] & { text?: string }> = [];
+  let remaining = 2 * 1024 * 1024;
+  let reads = 0;
+  for (const file of files) {
+    const limit =
+      file.path === mcp
+        ? MAX_BUNDLE_MCP_INVENTORY_BYTES
+        : skills.has(file.path)
+          ? 256 * 1024
+          : themes.has(file.path)
+            ? MAX_THEME_SOURCE_BYTES
+            : undefined;
+    if (limit === undefined) {
+      result.push(file);
+      continue;
+    }
+    const maxBytes = Math.min(remaining, limit);
+    if (++reads > 64 || file.size > maxBytes) throw new Error("Bundle summary exceeds read budget");
+    const text = await readStorageText(ctx, file.storageId, { maxBytes, strictUtf8: true });
+    remaining -= new TextEncoder().encode(text).byteLength;
+    result.push({ ...file, text });
+  }
+  return result;
 }
 
 /** One bounded page per call; the returned cursor resumes without replacing reviewed rows. */
@@ -363,13 +452,13 @@ export const preview = internalAction({
         continue;
       }
       try {
-        const manifests = await readRefreshManifests(ctx, current.pkg.family, current.release);
+        const manifests = await readStoredPluginManifests(ctx, current.pkg.family, current.release);
         if (!manifests) {
           skipped++;
           diagnostics.push({ packageId, reason: "No bounded plugin manifest evidence." });
           continue;
         }
-        const { pluginManifest, bundleManifest } = manifests;
+        const { pluginManifest, bundleManifest, bundleFormat } = manifests;
         const documentation = await readPluginCategoryDocumentation(ctx, {
           files: current.release.files,
           pluginManifest,
@@ -408,6 +497,12 @@ export const preview = internalAction({
                 // Legacy declarations remain readable but no longer choose discovery purpose.
                 { allowLegacyDeclarations: true },
               ));
+        const summaryInputs = {
+          pluginManifest: pluginManifest ?? (bundleFormat ? bundleManifest : undefined) ?? {},
+          skillManifest: bundleManifest,
+          bundleFormat,
+          bundlePresentation: manifests.bundlePresentation,
+        };
         const id = await ctx.runMutation(internal.pluginCategoryRefresh.storePreview, {
           runId: args.runId,
           packageId,
@@ -417,9 +512,13 @@ export const preview = internalAction({
           classification: assignment.classification,
           ...(!current.release.pluginManifestSummary && {
             newReleaseSummary: derivePluginManifestSummary({
-              pluginManifest: pluginManifest ?? {},
-              skillManifest: isManifestRecord(bundleManifest) ? bundleManifest : undefined,
-              files: current.release.files,
+              ...summaryInputs,
+              files: bundleFormat
+                ? await readStoredBundleSummaryFiles(ctx, current.release.files, {
+                    ...summaryInputs,
+                    bundleFormat,
+                  })
+                : current.release.files,
               compatibility: current.release.compatibility,
             }),
           }),

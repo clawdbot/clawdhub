@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { buildGitHubFolderContentHash } from "../../packages/clawhub/src/fileInventory";
 import { tryNormalizePackageName } from "./packageReadName";
 import {
+  bundleMcpInventoryPath,
   derivePluginManifestSummary,
   ensurePluginNameMatchesPackage,
   extractBundlePluginArtifacts,
@@ -419,6 +420,66 @@ describe("packageRegistry", () => {
         sha256: file.sha256,
       })),
     );
+  });
+
+  it.each(["codex", "cursor", "claude", "agent"] as const)(
+    "inventories only the applicable %s skill directories",
+    (bundleFormat) => {
+      const files = [
+        "skills/places/SKILL.md",
+        "custom/routes/SKILL.md",
+        "docs/examples/SKILL.md",
+      ].map((path) => ({ path, size: 9, sha256: "a".repeat(64) }));
+      const roots = (skills?: string[]) =>
+        derivePluginManifestSummary({
+          pluginManifest: { name: "maps", skills },
+          bundleFormat,
+          files,
+        }).bundledSkills.map((s) => s.rootPath);
+      expect(roots()).toEqual(["skills/places"]);
+      expect(roots(["custom"])).toEqual(
+        bundleFormat === "agent"
+          ? ["skills/places"]
+          : bundleFormat === "codex"
+            ? ["custom/routes"]
+            : ["skills/places", "custom/routes"],
+      );
+    },
+  );
+
+  it("reads only safe, single-file MCP references and only projects named objects", () => {
+    for (const path of [
+      "https://example.invalid/mcp.json",
+      "../mcp.json",
+      "./../mcp.json",
+      "file:///secrets.json",
+      "/mcp.json",
+    ]) {
+      expect(bundleMcpInventoryPath("claude", { mcpServers: path })).toBeUndefined();
+    }
+    const manifest = { name: "maps", mcpServers: "./config/tools.json" };
+    const files = [
+      {
+        path: "config/tools.json",
+        size: 100,
+        sha256: "a".repeat(64),
+        text: JSON.stringify({
+          mcpServers: {
+            maps: { command: "private-command", args: ["private-argument"] },
+            invalid: "not-config",
+            disabled: { disabled: true },
+          },
+        }),
+      },
+    ];
+    expect(
+      derivePluginManifestSummary({ pluginManifest: manifest, bundleFormat: "claude", files })
+        .mcpServers,
+    ).toEqual([{ name: "maps" }]);
+    expect(
+      derivePluginManifestSummary({ pluginManifest: manifest, bundleFormat: "agent", files })
+        .mcpServers,
+    ).toEqual([]);
   });
 
   it("omits invalid plugin icons from the stored manifest summary", () => {

@@ -6,7 +6,9 @@ import {
 import { derivePluginCategoryTags } from "clawhub-schema/pluginCategories";
 import {
   bundlePluginRuntimeId,
-  PLUGIN_BUNDLE_MANIFESTS,
+  findPluginBundleManifest,
+  normalizeBundlePresentation,
+  type PluginBundleFormat,
   selectPluginManifest,
 } from "clawhub-schema/pluginInput";
 
@@ -18,7 +20,7 @@ type PluginPublishPrefill = {
   displayName?: string;
   version?: string;
   sourceRepo?: string;
-  bundleFormat?: string;
+  bundleFormat?: PluginBundleFormat;
   hostTargets?: string;
   compatibility?: PackageCompatibility;
   suggestedCategories?: string[];
@@ -47,6 +49,7 @@ function getStringList(value: unknown) {
 async function readJsonUploadFile(
   files: Array<{ file: File; path: string }>,
   expectedPath: string,
+  optionalSidecar = false,
 ): Promise<JsonRecord | null> {
   const entry = files.find((file) => file.path === expectedPath);
   if (!entry) return null;
@@ -59,6 +62,7 @@ async function readJsonUploadFile(
   } catch {
     // The selected manifest must be valid; never fall back to another host's metadata.
   }
+  if (optionalSidecar) return null;
   throw new Error(`${expectedPath} must contain a valid JSON object.`);
 }
 
@@ -107,29 +111,40 @@ export async function derivePluginPrefill(
   // A native package entrypoint must stay on the code-plugin validation path,
   // even when it ships optional host manifests alongside its OpenClaw manifest.
   const hasEntrypoints = Array.isArray(openclaw?.extensions) && openclaw.extensions.length > 0;
+  const hasNativeManifest = paths.includes("openclaw.plugin.json");
+  // An unrelated root JSON file need not even parse when a higher-precedence marker wins.
+  const rootPluginJson =
+    !hasEntrypoints && !hasNativeManifest && !findPluginBundleManifest(paths)
+      ? await readJsonUploadFile(files, "plugin.json")
+      : null;
   const family =
-    hasEntrypoints || !PLUGIN_BUNDLE_MANIFESTS.some(({ path }) => paths.includes(path))
+    hasEntrypoints || !findPluginBundleManifest(paths, rootPluginJson)
       ? "code-plugin"
       : "bundle-plugin";
-  if (!paths.includes("openclaw.plugin.json") && family === "code-plugin" && !hasEntrypoints) {
+  if (!hasNativeManifest && family === "code-plugin" && !hasEntrypoints) {
     throw new Error(
       "Choose a plugin with openclaw.plugin.json or a supported bundle manifest at its root.",
     );
   }
-  const selected = selectPluginManifest({ family, paths });
-  const manifest = await readJsonUploadFile(files, selected.path);
+  const selected = selectPluginManifest({ family, paths, rootPluginJson });
+  const manifest =
+    selected.format === "agent" ? rootPluginJson : await readJsonUploadFile(files, selected.path);
   if (!manifest) throw new Error(`Missing manifest: ${selected.path}`);
-  if (family === "bundle-plugin") {
+  if (selected.format) {
+    const presentation = normalizeBundlePresentation(selected.format, manifest);
+    const nativeSidecar = hasNativeManifest
+      ? await readJsonUploadFile(files, "openclaw.plugin.json", true)
+      : null;
     const runtimeId = bundlePluginRuntimeId(manifest);
     const hostTargets = [...new Set(getStringList(openclaw?.hostTargets))];
     return {
       family,
       name: getString(packageJson?.name) ?? runtimeId,
       displayName:
-        getString(manifest.displayName) ??
-        (isRecord(manifest.interface) ? getString(manifest.interface.displayName) : undefined) ??
-        getString(manifest.name),
-      version: getString(manifest.version) ?? getString(packageJson?.version),
+        getString(nativeSidecar?.name) ??
+        getString(packageJson?.displayName) ??
+        presentation.displayName,
+      version: presentation.version ?? getString(packageJson?.version),
       sourceRepo: extractSourceRepo(manifest) ?? extractSourceRepo(packageJson),
       bundleFormat: selected.format,
       hostTargets: hostTargets.length > 0 ? hostTargets.join(", ") : undefined,

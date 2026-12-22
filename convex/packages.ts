@@ -27,7 +27,7 @@ import {
   getPluginDiscoveryExclusion,
   resolveStoredPluginCategories,
 } from "clawhub-schema/pluginCategories";
-import { selectPluginManifest } from "clawhub-schema/pluginInput";
+import { findPluginBundleManifest, selectPluginManifest } from "clawhub-schema/pluginInput";
 import { getPage, type IndexKey } from "convex-helpers/server/pagination";
 import { paginationOptsValidator, type PaginationOptions } from "convex/server";
 import { ConvexError, v } from "convex/values";
@@ -152,6 +152,8 @@ import { tryNormalizePackageName } from "./lib/packageReadName";
 import { hasMissingPackageRecommendedScore } from "./lib/packageRecommendationRead";
 import {
   assertPackageVersion,
+  bundleMcpInventoryPath,
+  MAX_BUNDLE_MCP_INVENTORY_BYTES,
   derivePluginManifestSummary,
   ensurePluginNameMatchesPackage,
   extractBundlePluginArtifacts,
@@ -159,6 +161,7 @@ import {
   maybeParseJson,
   normalizePackageName,
   normalizePublishFiles,
+  resolveBundleReleasePresentation,
   summarizePackageForSearch,
   toConvexSafeJsonValue,
 } from "./lib/packageRegistry";
@@ -8138,6 +8141,7 @@ async function withSkillMarkdownTextsForManifestSummary(
   ctx: Pick<ActionCtx, "storage">,
   files: ReturnType<typeof normalizePublishFiles>,
   pluginManifest: unknown,
+  mcpInventoryPath?: string,
 ) {
   const themeSources = new Set(declaredThemeSourcePaths(pluginManifest));
   const summaryFiles: Array<
@@ -8147,7 +8151,14 @@ async function withSkillMarkdownTextsForManifestSummary(
   > = [];
   for (const file of files) {
     const lower = file.path.toLowerCase();
-    if (
+    if (file.path === mcpInventoryPath && file.size <= MAX_BUNDLE_MCP_INVENTORY_BYTES) {
+      // A referenced MCP config is optional inventory, not validation or runtime configuration.
+      const text = await readStorageText(ctx, file.storageId, {
+        maxBytes: MAX_BUNDLE_MCP_INVENTORY_BYTES,
+        strictUtf8: true,
+      }).catch(() => undefined);
+      summaryFiles.push(text ? { ...file, text } : file);
+    } else if (
       lower === "skill.md" ||
       lower.endsWith("/skill.md") ||
       (themeSources.has(file.path) && file.size <= MAX_THEME_SOURCE_BYTES)
@@ -8342,7 +8353,6 @@ async function publishPackageImpl(
     if (ownerMismatch) throw new ConvexError(ownerMismatch.message);
   }
 
-  const displayName = payload.displayName?.trim() || name;
   const { files, legacyZipEntries } = await verifyPublishFileStorageMetadata(
     ctx,
     normalizePublishFiles(payload.files),
@@ -8416,12 +8426,32 @@ async function publishPackageImpl(
     (path) => path === "openclaw.plugin.json",
     { exactPath: true, maxBytes: 256 * 1024, label: "Native plugin manifest", strictUtf8: true },
   );
+  const manifestPaths = files.map((file) => file.path);
+  const manifestReadOptions = {
+    exactPath: true,
+    maxBytes: 256 * 1024,
+    label: "Bundle plugin manifest",
+    strictUtf8: true,
+  };
+  // A bare plugin.json is an Agent marker only after inspecting the document. Don't parse an
+  // unrelated root companion in native or higher-precedence bundles.
+  const agentManifestEntry =
+    family === "bundle-plugin" && !pluginManifestEntry && !findPluginBundleManifest(manifestPaths)
+      ? await readOptionalTextFile(
+          ctx,
+          files,
+          (path) => path === "plugin.json",
+          manifestReadOptions,
+        )
+      : undefined;
+  const rootPluginJson = maybeParseJson(agentManifestEntry?.text);
   const selectedManifest = (() => {
     if (family === "claw") return undefined;
     try {
       return selectPluginManifest({
         family,
-        paths: files.map((file) => file.path),
+        paths: manifestPaths,
+        rootPluginJson,
         bundleFormat: payload.bundle?.format,
       });
     } catch (error) {
@@ -8430,13 +8460,13 @@ async function publishPackageImpl(
   })();
   const detectedBundleFormat = selectedManifest?.format;
   const bundleManifestEntry =
-    family === "bundle-plugin" && selectedManifest
-      ? await readOptionalTextFile(ctx, files, (path) => path === selectedManifest.path, {
-          exactPath: true,
-          maxBytes: 256 * 1024,
-          label: "Bundle plugin manifest",
-          strictUtf8: true,
-        })
+    family === "bundle-plugin" && selectedManifest && detectedBundleFormat !== "agent"
+      ? await readOptionalTextFile(
+          ctx,
+          files,
+          (path) => path === selectedManifest.path,
+          manifestReadOptions,
+        )
       : undefined;
   const readmeEntry = await readOptionalTextFile(
     ctx,
@@ -8463,7 +8493,15 @@ async function publishPackageImpl(
       })
     : null;
   const pluginManifest = maybeParseJson(pluginManifestEntry?.text);
-  const bundleManifest = maybeParseJson(bundleManifestEntry?.text);
+  const bundleManifest =
+    detectedBundleFormat === "agent" ? rootPluginJson : maybeParseJson(bundleManifestEntry?.text);
+  const bundlePresentation = resolveBundleReleasePresentation(
+    detectedBundleFormat,
+    bundleManifest,
+    pluginManifest,
+    payload.displayName,
+  );
+  const displayName = payload.displayName?.trim() || bundlePresentation?.displayName || name;
   const storedPackageJson = toConvexSafeJsonValue(packageJson, {
     maxDepth: MAX_STORED_PACKAGE_METADATA_DEPTH,
   });
@@ -8589,6 +8627,7 @@ async function publishPackageImpl(
   const summary =
     validatedTemplate?.summary.agent.description ||
     validatedTemplate?.summary.agent.name ||
+    bundlePresentation?.shortDescription ||
     summarizePackageForSearch({
       packageName: name,
       packageJson,
@@ -8624,7 +8663,9 @@ async function publishPackageImpl(
         payload.categories ?? normalizeStoredPluginCategoryOverride(existingPackage?.categories);
       categories = declaredCategories ?? [];
     }
-    normalizedTopics = normalizeCatalogTopics(payload.topics ?? existingPackage?.topics);
+    normalizedTopics = normalizeCatalogTopics(
+      payload.topics ?? existingPackage?.topics ?? bundlePresentation?.topics,
+    );
   } catch (error) {
     throw new ConvexError(error instanceof Error ? error.message : "Invalid catalog metadata");
   }
@@ -8655,6 +8696,7 @@ async function publishPackageImpl(
     ? await resolveTemplatePackageIcon(ctx, { files, manifest: validatedTemplate.manifest })
     : await resolvePackageIcon(ctx, {
         files,
+        bundleIconPaths: bundlePresentation?.iconPaths,
         ...(trustedOpenClawPlugin ? { trustedSource: verification } : {}),
       });
   const derivedManifestSummary =
@@ -8662,13 +8704,20 @@ async function publishPackageImpl(
       ? undefined
       : derivePluginManifestSummary({
           pluginManifest: pluginManifest ?? bundleManifest ?? {},
-          ...(bundleManifest ? { skillManifest: bundleManifest } : {}),
+          ...(bundleManifest
+            ? {
+                skillManifest: bundleManifest,
+                bundleFormat: detectedBundleFormat,
+                bundlePresentation,
+              }
+            : {}),
           compatibility: codeArtifacts?.compatibility ?? bundleArtifacts?.compatibility,
           ...(family === "code-plugin" || family === "bundle-plugin" ? { categories } : {}),
           files: await withSkillMarkdownTextsForManifestSummary(
             ctx,
             files,
             pluginManifest ?? bundleManifest,
+            bundleMcpInventoryPath(detectedBundleFormat, bundleManifest),
           ),
         });
   const themes = await withThemeBackgrounds(ctx, {
@@ -11920,7 +11969,10 @@ export const insertReleaseInternal = internalMutation({
     );
 
     await ctx.db.patch(pkgId, {
-      displayName: args.displayName,
+      displayName:
+        args.family === "bundle-plugin" && !shouldPromoteLatest
+          ? pkg.displayName
+          : args.displayName,
       ownerUserId: args.ownerUserId,
       ownerPublisherId: args.ownerPublisherId ?? pkg.ownerPublisherId,
       family: existingIsReservation ? args.family : pkg.family,

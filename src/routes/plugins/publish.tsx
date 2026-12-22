@@ -724,6 +724,7 @@ export function PublishPluginRoute() {
           disabled={isSubmitting}
           totalBytes={totalBytes}
           normalizedPaths={normalizedPaths}
+          bundleFormat={bundleFormat}
           selectedSourceKind={selection?.sourceKind ?? null}
           repackDownload={selection?.repackDownload ?? false}
           ignoredPaths={selection?.ignoredPaths ?? []}

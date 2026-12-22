@@ -79,6 +79,11 @@ jobs:
           OPENCLAW_TEMPLATES_CHECKOUT: ${{ github.workspace }}/.artifacts/openclaw-contract
         run: bunx vitest run scripts/templates-feed-openclaw-e2e.test.ts --maxWorkers=1
 
+      - name: Check plugin bundle metadata against the pinned OpenClaw readers
+        env:
+          OPENCLAW_BUNDLES_CHECKOUT: ${{ github.workspace }}/.artifacts/openclaw-contract
+        run: bunx vitest run scripts/plugin-bundle-openclaw-contract.test.ts --maxWorkers=1
+
       - name: Save the trusted OpenClaw package store
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.openclaw-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -284,6 +289,7 @@ jobs:
             specs: e2e/local-auth/skill-star-sync.pw.test.ts
           - name: inspector-version
             specs: |
+              e2e/local-auth/bundle-presentation.pw.test.ts
               e2e/local-auth/plugin-inspector-findings.pw.test.ts
               e2e/local-auth/plugin-portal-retry.pw.test.ts
               e2e/local-auth/plugin-api-retirements.pw.test.ts

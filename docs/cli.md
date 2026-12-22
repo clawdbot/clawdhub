@@ -815,7 +815,8 @@ clawhub publisher create opik --display-name "Opik"
   `--family template` to select it explicitly. The retired family name is not an alias.
 - Plugin metadata is auto-detected from `package.json`, `openclaw.plugin.json`, and
   real OpenClaw bundle markers such as `.codex-plugin/plugin.json`,
-  `.claude-plugin/plugin.json`, and `.cursor-plugin/plugin.json`.
+  `.claude-plugin/plugin.json`, `.cursor-plugin/plugin.json`, or an Agent Plugins
+  1.0.0 `plugin.json` at the package root.
 - `.tgz` sources are treated as ClawPack. The CLI uploads the exact npm-pack
   bytes and uses the extracted `package/` contents only for validation and
   metadata prefill.
@@ -827,7 +828,9 @@ clawhub publisher create opik --display-name "Opik"
   OpenClaw installs can verify the exact artifact. Bundle-plugin folders still
   use the extracted-file publish path.
 - A bundle can contain manifests for several hosts. ClawHub selects the first
-  present in OpenClaw's order: Codex, Cursor, then Claude. The selected manifest
+  present in OpenClaw's order: Codex, Cursor, then Claude. A root Agent Plugins
+  manifest is eligible when none of these or `openclaw.plugin.json` is present.
+  The selected manifest
   must declare a non-empty `name`, which determines the canonical runtime identity.
   No added `openclaw.plugin.json` envelope is required. If supplied,
   `--bundle-format` must match the selected manifest. Explicit

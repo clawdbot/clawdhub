@@ -461,6 +461,8 @@ describe("latest plugin category refresh", () => {
         const skillStorageId = await ctx.storage.store(new Blob(["Manage appointments."]));
         await ctx.db.patch(latest.packageId, { family: "bundle-plugin" });
         await ctx.db.patch(latest.releaseId, {
+          // Historical rows predate the immutable release-family marker.
+          pluginFamily: undefined,
           extractedPluginManifest: undefined,
           pluginManifestSummary: undefined,
           normalizedBundleManifest: source === "normalized" ? bundle : undefined,
@@ -538,6 +540,7 @@ describe("latest plugin category refresh", () => {
         family: scenario === "code-plugin" ? "code-plugin" : "bundle-plugin",
       });
       await ctx.db.patch(latest.releaseId, {
+        pluginFamily: undefined,
         extractedPluginManifest: undefined,
         normalizedBundleManifest:
           scenario === "empty-bundle"
@@ -581,6 +584,7 @@ describe("latest plugin category refresh", () => {
         const storageId = await ctx.storage.store(new Blob([text]));
         await ctx.db.patch(latest.packageId, { family: "bundle-plugin" });
         await ctx.db.patch(latest.releaseId, {
+          pluginFamily: "bundle-plugin",
           extractedPluginManifest: undefined,
           normalizedBundleManifest: { name: "Appointments", categories: ["scheduling"] },
           files: [{ path: "openclaw.plugin.json", size: text.length, sha256: "root", storageId }],

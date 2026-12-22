@@ -64,6 +64,7 @@ import {
   TEMPLATE_CATEGORY_BACKFILL_VERSION,
   type TemplateCategoryBackfillEntry,
 } from "./lib/templateCategoryBackfill";
+import { readStoredPluginManifests } from "./pluginCategoryRefresh";
 import { requestSkillEvaluationDispatch } from "./skillEvaluationDispatch";
 
 const DEFAULT_BATCH_SIZE = 50;
@@ -348,6 +349,19 @@ type PluginIconCandidate = {
   trustedSource: boolean;
 };
 
+function hasExistingBundleArtwork(pkg: Doc<"packages">, release: Doc<"packageReleases">) {
+  // Bundle backfills cannot distinguish a previous publisher choice from an inferred icon.
+  return (
+    pkg.family === "bundle-plugin" &&
+    [
+      pkg.icon,
+      pkg.latestVersionSummary?.icon,
+      release.icon,
+      release.pluginManifestSummary?.icon,
+    ].some((value) => value !== undefined)
+  );
+}
+
 export const listPluginIconRepairCandidatesInternal = internalQuery({
   args: {
     family: v.union(v.literal("code-plugin"), v.literal("bundle-plugin")),
@@ -368,6 +382,8 @@ export const listPluginIconRepairCandidatesInternal = internalQuery({
       if (
         !release ||
         release.softDeletedAt !== undefined ||
+        release.ownerDeletedAt !== undefined ||
+        hasExistingBundleArtwork(pkg, release) ||
         (release.publicationStatus && release.publicationStatus !== "published")
       )
         continue;
@@ -416,6 +432,8 @@ export const applyPluginIconRepairInternal = internalMutation({
       !release ||
       release.packageId !== pkg._id ||
       release.softDeletedAt !== undefined ||
+      release.ownerDeletedAt !== undefined ||
+      hasExistingBundleArtwork(pkg, release) ||
       (release.publicationStatus && release.publicationStatus !== "published")
     )
       return false;
@@ -465,10 +483,16 @@ export const repairPluginIconsInternal = internalAction({
     const samples: Array<{ name: string; icon: string }> = [];
     let patched = 0;
     for (const candidate of page.candidates) {
+      const manifests =
+        args.family === "bundle-plugin"
+          ? await readStoredPluginManifests(ctx, args.family, candidate.release).catch(() => null)
+          : null;
+      const bundleIconPaths = manifests?.bundlePresentation?.iconPaths;
       const icon = isHostedSkillPresentationIconPath(candidate.release.icon)
         ? candidate.release.icon
         : await resolvePackageIcon(ctx, {
             files: candidate.release.files,
+            bundleIconPaths,
             ...(candidate.trustedSource ? { trustedSource: candidate.release.verification } : {}),
             dryRun,
           });

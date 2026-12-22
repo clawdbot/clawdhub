@@ -403,6 +403,36 @@ describe("plugins publish route", () => {
     });
   });
 
+  it("prefills a wrapped Agent archive and publishes the uploader's explicit display name and version", async () => {
+    renderPublishRoute();
+    const manifest = {
+      name: "geo-tools",
+      version: "1.3.0",
+      $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+      extensions: { "com.openai": { interface: { displayName: "Geospatial Tools" } } },
+    };
+    const file = new File(
+      [Uint8Array.from(zipSync({ "release/plugin.json": strToU8(JSON.stringify(manifest)) }))],
+      "agent.zip",
+    );
+    fireEvent.change(getFileInputs()[0], { target: { files: [file] } });
+    const title = await screen.findByDisplayValue("Geospatial Tools");
+    expect(screen.getByDisplayValue("geo-tools")).toBeTruthy();
+    expect(screen.getByDisplayValue("agent")).toBeTruthy();
+    expect(screen.getByText("Agent metadata")).toBeTruthy();
+    fireEvent.change(title, { target: { value: "Custom listing" } });
+    fireEvent.change(screen.getByDisplayValue("1.3.0"), { target: { value: "1.3.1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Publish plugin" }));
+    await waitFor(() => expect(publishRelease).toHaveBeenCalledTimes(1));
+    expect(publishRelease.mock.calls[0][0].metadata).toMatchObject({
+      family: "bundle-plugin",
+      name: "geo-tools",
+      displayName: "Custom listing",
+      version: "1.3.1",
+      bundle: { format: "agent" },
+    });
+  });
+
   it("uploads the exact archive once and retries a failed release using the same staged ID", async () => {
     renderPublishRoute();
     const file = bundleZip();
@@ -410,6 +440,8 @@ describe("plugins publish route", () => {
     expect(await screen.findByDisplayValue("release-kit")).toBeTruthy();
     expect(screen.getByDisplayValue("0.4.2")).toBeTruthy();
     expect(screen.getByDisplayValue("codex")).toBeTruthy();
+    const unrelatedRootRow = screen.getByTitle("plugin.json").parentElement!;
+    expect(within(unrelatedRootRow).queryByText("Agent metadata")).toBeNull();
     expect(screen.getByText("Bundle plugin")).toBeTruthy();
     expect(screen.queryByText("Missing metadata")).toBeNull();
     publishRelease.mockRejectedValueOnce(new Error("Temporary release failure"));

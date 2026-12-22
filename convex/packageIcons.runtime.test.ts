@@ -15,6 +15,7 @@ vi.mock("./lib/verifiedClientIp", () => ({
 }));
 import { createPackageSeedDefaults } from "../src/__tests__/helpers/packageSeed";
 import { internal } from "./_generated/api";
+import { sha256Hex } from "./lib/hash";
 import { derivePluginManifestSummary } from "./lib/packageRegistry";
 import { upsertPackageSearchDigest } from "./lib/packageSearchDigest";
 import { extractPackageDigestFields } from "./lib/packageSearchDigestProjection";
@@ -239,6 +240,42 @@ describe("plugin icon repair", () => {
     expect(
       await t.mutation(internal.maintenance.applyPluginIconRepairInternal, { ...ids, icon }),
     ).toBe(false);
+  });
+  it("previews a missing local bundle icon and preserves a later publisher choice", async () => {
+    const { t, ...ids } = await fixture();
+    const png = Uint8Array.from(
+      atob(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      ),
+      (char) => char.charCodeAt(0),
+    );
+    const sha256 = await sha256Hex(png);
+    await t.run(async (ctx) => {
+      await ctx.db.patch(ids.packageId, { family: "bundle-plugin" });
+      const storageId = await ctx.storage.store(new Blob([png]));
+      await ctx.db.patch(ids.releaseId, {
+        bundleManifestFormat: "cursor",
+        normalizedBundleManifest: { name: "atlas", logo: "atlas.png" },
+        files: [{ path: "atlas.png", size: png.length, sha256, storageId }],
+      });
+    });
+    const args = { family: "bundle-plugin" as const };
+    expect(await t.action(internal.maintenance.repairPluginIconsInternal, args)).toMatchObject({
+      dryRun: true,
+      matched: 1,
+      patched: 0,
+    });
+    expect(await t.run((ctx) => ctx.db.query("skillPresentationAssets").first())).toBeNull();
+    await t.run((ctx) => ctx.db.patch(ids.releaseId, { icon: "/publisher-artwork" }));
+    expect(
+      await t.mutation(internal.maintenance.applyPluginIconRepairInternal, { ...ids, icon }),
+    ).toBe(false);
+    expect(
+      await t.action(internal.maintenance.repairPluginIconsInternal, { ...args, dryRun: false }),
+    ).toMatchObject({ matched: 0, patched: 0 });
+    expect(await t.run(async (ctx) => (await ctx.db.get(ids.releaseId))?.icon)).toBe(
+      "/publisher-artwork",
+    );
   });
   it("previews without writing, applies, and skips already repaired records", async () => {
     const { t, ...ids } = await fixture();

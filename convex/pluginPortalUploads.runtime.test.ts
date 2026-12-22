@@ -70,8 +70,291 @@ async function fixture(archive = zipSync(contents), format: "zip" | "tgz" = "zip
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllEnvs();
+});
+
+// Drive the real release finalizer with synthetic clean scanner results, without external workers.
+async function finalizeAndRead(
+  f: Awaited<ReturnType<typeof fixture>>,
+  receipt: Awaited<ReturnType<typeof f.publish>>,
+) {
+  const token = "portal-fixture-worker";
+  vi.stubEnv("SECURITY_SCAN_WORKER_TOKEN", token);
+  expect(receipt.attemptId).toBeDefined();
+  const claim = (await f.t.action(api.publishAttempts.claimPrePublicationChecks, {
+    token,
+    attemptId: receipt.attemptId,
+  })) as { claimId: string; artifactFingerprint: string };
+  await f.t.action(api.publishAttempts.completePrePublicationChecks, {
+    token,
+    attemptId: receipt.attemptId!,
+    claimId: claim.claimId,
+    artifactFingerprint: claim.artifactFingerprint,
+    trufflehog: { status: "clean" },
+    clawscan: { status: "clean" },
+    clawscanAnalysis: { status: "clean", verdict: "benign", checkedAt: Date.now() },
+    aigAnalysis: { status: "clean", issueCount: 0, findings: [], checkedAt: Date.now() },
+  });
+  const published = await f.t.query(api.packages.getVersionByName, {
+    name: receipt.packageName,
+    version: receipt.version,
+  });
+  if (!published || !("pluginManifestSummary" in published.version))
+    throw new Error("Expected public plugin release");
+  return { ...published, version: published.version };
+}
+
+const agentSchema = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
+const bundleIdentity = {
+  name: "atlas-tools",
+  version: metadata.version,
+  description: "Tools for building maps.",
+  keywords: ["maps", "geospatial"],
+};
+const mapInterface = {
+  displayName: "Atlas Studio",
+  shortDescription: "Build interactive maps.",
+  longDescription: "Use routing and geocoding to build location-aware applications.",
+  defaultPrompt: ["Find places near me.", "Plan a route."],
+};
+const richPresentation = {
+  displayName: "Atlas Studio",
+  shortDescription: "Build interactive maps.",
+  longDescription: "Use routing and geocoding to build location-aware applications.",
+};
+const jsonFile = (value: unknown) => strToU8(JSON.stringify(value));
+
+it.each([
+  {
+    format: "agent",
+    path: "plugin.json",
+    manifest: {
+      ...bundleIdentity,
+      $schema: agentSchema,
+      extensions: { "com.openai": { interface: mapInterface } },
+    },
+    presentation: richPresentation,
+    prompts: mapInterface.defaultPrompt,
+  },
+  {
+    format: "codex",
+    path: ".codex-plugin/plugin.json",
+    manifest: { ...bundleIdentity, interface: mapInterface },
+    presentation: richPresentation,
+    prompts: mapInterface.defaultPrompt,
+  },
+  {
+    format: "claude",
+    path: ".claude-plugin/plugin.json",
+    manifest: { ...bundleIdentity, displayName: "Atlas for Claude" },
+    presentation: { displayName: "Atlas for Claude", shortDescription: "Tools for building maps." },
+    prompts: undefined,
+  },
+  {
+    format: "cursor",
+    path: ".cursor-plugin/plugin.json",
+    manifest: bundleIdentity,
+    presentation: { displayName: "atlas-tools", shortDescription: "Tools for building maps." },
+    prompts: undefined,
+  },
+])(
+  "publishes $format presentation without changing release identity or archive bytes",
+  async ({ format, path, manifest, presentation, prompts }) => {
+    const f = await fixture(
+      zipSync({ [path]: jsonFile(manifest), "README.md": strToU8("# A different README title") }),
+    );
+    const receipt = await f.publish();
+    const published = await finalizeAndRead(f, receipt);
+    const archive = await f.t.run(async (ctx) => {
+      const release = (await ctx.db.get(receipt.releaseId))!;
+      const blob = (await ctx.storage.get(release.clawpackStorageId!))!;
+      return blob.arrayBuffer();
+    });
+    expect(published?.package).toMatchObject({
+      name: metadata.name,
+      displayName: presentation.displayName,
+      summary: presentation.shortDescription,
+      topics: ["maps", "geospatial"],
+      runtimeId: "atlas-tools",
+    });
+    expect(published.version).toMatchObject({
+      bundleManifestFormat: format,
+      summary: presentation.shortDescription,
+      runtimeId: "atlas-tools",
+      clawpackSha256: f.input.sha256,
+    });
+    expect(published?.version.pluginManifestSummary?.presentation).toEqual(presentation);
+    expect(published?.version.pluginManifestSummary?.recommendedPrompts).toEqual(prompts);
+    expect(new Uint8Array(archive)).toEqual(f.archive);
+  },
+);
+
+it("keeps explicit listing fields and native recommended prompts ahead of bundle defaults", async () => {
+  const f = await fixture(
+    zipSync({
+      ".codex-plugin/plugin.json": jsonFile({ ...bundleIdentity, interface: mapInterface }),
+      "openclaw.plugin.json": jsonFile({
+        id: "native-companion",
+        recommendedPrompts: ["Check map coverage."],
+      }),
+    }),
+  );
+  const { packageId, releaseId } = await f.publish(f.storageId, {
+    displayName: "Publisher's Atlas",
+    topics: ["cartography"],
+  });
+  const [pkg, release] = await f.t.run(
+    async (ctx) => [await ctx.db.get(packageId), await ctx.db.get(releaseId)] as const,
+  );
+  expect(pkg).toMatchObject({
+    displayName: "Publisher's Atlas",
+    topics: ["cartography"],
+    runtimeId: "atlas-tools",
+  });
+  expect(release?.pluginManifestSummary?.presentation).toEqual({
+    ...richPresentation,
+    displayName: "Publisher's Atlas",
+  });
+  expect(release?.pluginManifestSummary?.recommendedPrompts).toEqual(["Check map coverage."]);
+});
+
+it("does not import bundled presentation into a native code-plugin release", async () => {
+  const f = await fixture(
+    zipSync({
+      "package.json": jsonFile({
+        name: metadata.name,
+        version: metadata.version,
+        description: "Native package description.",
+        openclaw: {
+          extensions: ["./index.js"],
+          compat: { pluginApi: ">=2026.3.24" },
+          build: { openclawVersion: "2026.3.24" },
+        },
+      }),
+      "openclaw.plugin.json": jsonFile({
+        id: "native-atlas",
+        configSchema: { type: "object" },
+        recommendedPrompts: ["Use the native map tool."],
+      }),
+      "index.js": strToU8("export default {}"),
+      ".codex-plugin/plugin.json": jsonFile({ ...bundleIdentity, interface: mapInterface }),
+    }),
+  );
+  const { packageId, releaseId } = await f.publish(f.storageId, {
+    family: "code-plugin",
+    displayName: "Native Atlas",
+    source: {
+      kind: "github",
+      url: "https://github.com/example/atlas",
+      repo: "example/atlas",
+      ref: "refs/tags/v1.0.0",
+      commit: "a".repeat(40),
+      path: ".",
+      importedAt: Date.now(),
+    },
+  });
+  const [pkg, release] = await f.t.run(
+    async (ctx) => [await ctx.db.get(packageId), await ctx.db.get(releaseId)] as const,
+  );
+  expect(pkg).toMatchObject({
+    displayName: "Native Atlas",
+    summary: "Native package description.",
+    runtimeId: "native-atlas",
+  });
+  expect(pkg?.topics).toBeUndefined();
+  expect(release?.pluginManifestSummary?.presentation).toBeUndefined();
+  expect(release?.pluginManifestSummary?.recommendedPrompts).toEqual(["Use the native map tool."]);
+});
+
+it("inventories Agent's conventional skills and exposes only names from its root mcp.json", async () => {
+  const skill = strToU8(
+    "---\nname: route-planning\ndescription: Plan multi-stop routes.\n---\n# Route planning\n",
+  );
+  const f = await fixture(
+    zipSync({
+      "plugin.json": jsonFile({ $schema: agentSchema, ...bundleIdentity }),
+      "skills/route-planning/SKILL.md": skill,
+      "docs/example/SKILL.md": strToU8("# Not an installed skill"),
+      "mcp.json": jsonFile({
+        $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+        mcpServers: {
+          routes: {
+            type: "stdio",
+            command: "node",
+            args: ["private-script.mjs"],
+            env: { TOKEN: "private-test-value" },
+          },
+          places: {
+            type: "streamable-http",
+            url: "https://maps.example.test/mcp",
+            headers: { Authorization: "private-header-value" },
+          },
+        },
+      }),
+    }),
+  );
+  const published = await finalizeAndRead(f, await f.publish());
+  const summary = published?.version.pluginManifestSummary;
+  expect(summary?.bundledSkills).toEqual([
+    {
+      name: "route-planning",
+      description: "Plan multi-stop routes.",
+      rootPath: "skills/route-planning",
+      skillMdPath: "skills/route-planning/SKILL.md",
+      size: skill.length,
+      sha256: await sha256Hex(skill),
+    },
+  ]);
+  expect(summary?.mcpServers).toEqual([{ name: "places" }, { name: "routes" }]);
+  expect(JSON.stringify(published)).not.toMatch(
+    /private-(?:test|header)-value|private-script|maps\.example\.test/,
+  );
+});
+
+it.each([
+  { name: "atlas-tools" },
+  { $schema: "https://example.test/plugin.schema.json", name: "atlas-tools" },
+  { $schema: agentSchema, name: " " },
+])("rejects a root plugin.json without a valid Agent schema and name: %j", async (manifest) => {
+  const f = await fixture(zipSync({ "plugin.json": jsonFile(manifest) }));
+  await expect(f.publish()).rejects.toThrow("requires a supported bundle manifest");
+  expect(await f.t.run((ctx) => ctx.db.query("packageReleases").collect())).toEqual([]);
+});
+
+it("hosts a valid local PNG declared by a Codex interface without using a remote icon URL", async () => {
+  const fetcher = vi
+    .spyOn(globalThis, "fetch")
+    .mockRejectedValue(new Error("Unexpected network call"));
+  const png = Uint8Array.from(
+    atob(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    ),
+    (c) => c.charCodeAt(0),
+  );
+  const f = await fixture(
+    zipSync({
+      ".codex-plugin/plugin.json": jsonFile({
+        ...bundleIdentity,
+        interface: {
+          ...mapInterface,
+          composerIcon: "https://example.invalid/remote.png",
+          logo: "./media/atlas.png",
+        },
+      }),
+      "media/atlas.png": png,
+    }),
+  );
+  const { packageId, releaseId } = await f.publish();
+  const icon = "/api/v1/skill-icons/" + (await sha256Hex(png));
+  const [pkg, release] = await f.t.run(
+    async (ctx) => [await ctx.db.get(packageId), await ctx.db.get(releaseId)] as const,
+  );
+  expect(pkg?.icon).toBe(icon);
+  expect(release?.icon).toBe(icon);
+  expect(release?.pluginManifestSummary?.icon).toBe(icon);
+  expect(fetcher).not.toHaveBeenCalled();
 });
 
 it("publishes a no-package.json bundle from a single tagged blob; retry returns the same pending receipt and inventory", async () => {
