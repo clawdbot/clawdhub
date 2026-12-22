@@ -130,6 +130,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.clearAllMocks();
+  process.exitCode = undefined;
 });
 
 afterAll(() => {
@@ -1049,6 +1050,7 @@ describe("cmdUpdate", () => {
     expect(mockSpinner.fail).toHaveBeenCalledWith(
       "stale-github: stale-github changed upstream; waiting for ClawHub scan.",
     );
+    expect(process.exitCode).toBe(1);
     expect(mockDownloadZip).toHaveBeenCalledWith(
       "https://clawhub.ai",
       expect.objectContaining({ slug: "demo", version: "2.0.0" }),
@@ -1067,6 +1069,53 @@ describe("cmdUpdate", () => {
         acceptedStatuses: [403, 409, 410, 423],
       }),
     );
+  });
+
+  it.each([
+    {
+      reason: "the resolver blocks it",
+      options: {},
+      responses: [
+        { latestVersion: null, moderation: null },
+        {
+          ok: false,
+          slug: "demo",
+          reason: "github_verification_pending",
+          message: "waiting for ClawHub scan.",
+          status: 423,
+        },
+      ],
+      message: "demo: waiting for ClawHub scan.",
+    },
+    {
+      reason: "it is blocked as malicious",
+      options: {},
+      responses: [
+        {
+          latestVersion: { version: "2.0.0" },
+          moderation: { isSuspicious: false, isMalwareBlocked: true },
+        },
+      ],
+      message: "demo: blocked as malicious",
+    },
+    {
+      reason: "no version is found",
+      options: { version: "2.0.0" },
+      responses: [{ latestVersion: null, moderation: null }],
+      message: "demo: not found",
+    },
+  ])("exits 1 when a skill cannot be updated because $reason", async (testCase) => {
+    for (const response of testCase.responses) mockApiRequest.mockResolvedValueOnce(response);
+    vi.mocked(readLockfile).mockResolvedValue({
+      version: 1,
+      skills: { demo: { version: "1.0.0", installedAt: 123 } },
+    });
+
+    await cmdUpdate(makeOpts(), "demo", testCase.options, false);
+
+    expect(mockSpinner.fail).toHaveBeenCalledWith(testCase.message);
+    expect(mockDownloadZip).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(1);
   });
 
   it("passes force-install to source-backed update resolution", async () => {
