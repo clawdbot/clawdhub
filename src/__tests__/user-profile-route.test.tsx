@@ -154,6 +154,38 @@ describe("user profile route", () => {
     expect(within(stats).queryByText(/bookmarks/i)).toBeNull();
   });
 
+  it("keeps catalog tabs usable without inventing badges or a download total for incomplete inventory", async () => {
+    const incomplete = {
+      ...publisher,
+      handle: "plum-quarry",
+      displayName: "Plum Quarry",
+      stats: {
+        skills: 0,
+        packages: null,
+        plugins: null,
+        templates: null,
+        installs: null,
+        downloads: null,
+        stars: null,
+      },
+    };
+    loaderDataMock.mockReturnValue({ publisher: incomplete });
+    const fallback = queryMock.getMockImplementation();
+    queryMock.mockImplementation((query, args) =>
+      getFunctionName(query) === "publishers:getProfileByHandle"
+        ? incomplete
+        : fallback?.(query, args),
+    );
+    const Component = (await loadRoute()).__config.component as ComponentType;
+    render(<Component />);
+    const tabs = within(screen.getByRole("group", { name: "Catalog" }));
+    expect(tabs.getByRole("button", { name: /^Plugins$/i, pressed: true })).toBeTruthy();
+    expect(tabs.getByRole("button", { name: /Skills 0/i })).toBeTruthy();
+    fireEvent.click(tabs.getByRole("button", { name: /^Templates$/i }));
+    expect(tabs.getByRole("button", { name: /^Templates$/i, pressed: true })).toBeTruthy();
+    expect(within(screen.getByLabelText("Publisher stats")).getByText("Unavailable")).toBeTruthy();
+  });
+
   it("shows a visible skill's position in its public category, even in a partial result", async () => {
     const skill = {
       ...createPublishedItemDefaults(),

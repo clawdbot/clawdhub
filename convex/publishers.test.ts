@@ -3539,88 +3539,35 @@ describe("publishers membership controls", () => {
     expect(collect).toHaveBeenCalledTimes(2);
   });
 
-  it("uses complete profile counters without reading resource or star tables", async () => {
-    const publisher = makeOrgPublisher("openclaw", {
-      displayName: "OpenClaw",
-      publishedSkills: 3,
-      publishedPackages: 6,
-      totalInstalls: 50,
-      totalDownloads: 80,
-      totalStars: 7,
+  it("reads each active owner inventory index without collecting rows or trusting stored counters", async () => {
+    const publisher = makeOrgPublisher("plum-quarry", {
+      publishedPackages: 123,
+      totalDownloads: 500,
     });
-    const templateDigest = (overrides: Record<string, unknown>) => ({
-      family: "claw",
-      ownerHandle: "openclaw",
-      ownerPublisherId: publisher._id,
-      channel: "community",
-      latestVersion: "1.0.0",
-      stats: { downloads: 0, installs: 0, stars: 0, versions: 1 },
-      ...overrides,
-    });
-    const templateDigests = [
-      templateDigest({ packageId: "packages:listed-a" }),
-      templateDigest({ packageId: "packages:listed-b", channel: "official" }),
-      // Counted by `publishedPackages`, but never listed publicly.
-      templateDigest({ packageId: "packages:private", channel: "private" }),
-      // A staged first publish has no public version and was never counted.
-      templateDigest({
-        packageId: "packages:staged",
-        latestVersion: undefined,
-        stats: { downloads: 0, installs: 0, stars: 0, versions: 0 },
-      }),
-      // Another publisher's legacy row can share a handle-keyed digest range.
-      templateDigest({ packageId: "packages:other", ownerPublisherId: "publishers:other" }),
-    ];
-    const queriedTables: string[] = [];
-    const digestRanges: Array<Record<string, unknown>> = [];
+    const queries: string[] = [];
     const ctx = {
       db: {
-        query: vi.fn((table: string) => {
-          queriedTables.push(table);
-          return {
-            withIndex: vi.fn((indexName: string, buildQuery: (q: unknown) => unknown) => {
-              if (table === "publishers" && indexName === "by_handle") {
-                return { unique: vi.fn(async () => publisher) };
-              }
-              if (table === "officialPublishers" && indexName === "by_publisher") {
-                return { unique: vi.fn(async () => null) };
-              }
-              if (
-                table === "packageSearchDigest" &&
-                indexName === "by_active_family_owner_handle"
-              ) {
-                digestRanges.push(captureIndexFields(buildQuery));
-                return indexedRows(templateDigests);
-              }
-              throw new Error(`unexpected ${table} index ${indexName}`);
-            }),
-          };
+        query: (table: string) => ({
+          withIndex(index: string, build: (q: unknown) => unknown) {
+            if (table === "publishers" && index === "by_handle")
+              return { unique: async () => publisher };
+            if (table === "officialPublishers" && index === "by_publisher")
+              return { unique: async () => null };
+            expect(index).toBe("by_owner_publisher_active_updated");
+            expect(captureIndexFields(build)).toEqual({
+              ownerPublisherId: publisher._id,
+              softDeletedAt: undefined,
+            });
+            queries.push(table);
+            return indexedRows([]);
+          },
         }),
       },
     };
-
-    const result = await getProfileByHandleHandler(ctx as never, { handle: "openclaw" });
-
-    expect(result).toEqual(
-      expect.objectContaining({
-        stats: {
-          skills: 3,
-          packages: 6,
-          plugins: 3,
-          templates: 2,
-          installs: 50,
-          downloads: 80,
-          stars: 7,
-        },
-      }),
-    );
-    expect(digestRanges).toEqual([
-      { softDeletedAt: undefined, family: "claw", ownerHandle: "openclaw" },
-    ]);
-    expect(result).not.toHaveProperty("publishedItems");
-    expect(queriedTables).not.toContain("skills");
-    expect(queriedTables).not.toContain("packages");
-    expect(queriedTables).not.toContain("stars");
+    const profile = await getProfileByHandleHandler(ctx as never, { handle: publisher.handle });
+    expect(queries.sort()).toEqual(["packages", "skills"]);
+    expect(profile).toMatchObject({ stats: { plugins: 0, templates: 0, downloads: 0 } });
+    expect(profile).not.toHaveProperty("publishedItems");
   });
 
   it("lists templates on their own profile tab instead of among plugins", async () => {
@@ -3809,9 +3756,11 @@ describe("publishers membership controls", () => {
     expect(result?.stats).toEqual({
       skills: 1,
       packages: 1,
-      installs: 17,
-      downloads: 58,
-      stars: 4,
+      plugins: 1,
+      templates: 0,
+      installs: 12,
+      downloads: 50,
+      stars: 3,
     });
   });
 
@@ -3908,6 +3857,11 @@ describe("publishers membership controls", () => {
             if (table === "publisherMembers" && indexName === "by_user") {
               return indexedRows(fields.userId === user._id ? memberships : []);
             }
+            if (
+              (table === "packages" || table === "skills") &&
+              indexName === "by_owner_publisher_active_updated"
+            )
+              return indexedRows([]);
             throw new Error(`unexpected ${table} index ${indexName}`);
           }),
         })),
@@ -3982,6 +3936,11 @@ describe("publishers membership controls", () => {
             if (table === "publisherMembers" && indexName === "by_user") {
               return indexedRows(fields.userId === user._id ? memberships : []);
             }
+            if (
+              (table === "packages" || table === "skills") &&
+              indexName === "by_owner_publisher_active_updated"
+            )
+              return indexedRows([]);
             throw new Error(`unexpected ${table} index ${indexName}`);
           }),
         })),

@@ -1,6 +1,6 @@
 import { stream } from "convex-helpers/server/stream";
 import { paginationOptsValidator, type PaginationOptions } from "convex/server";
-import { ConvexError, v } from "convex/values";
+import { ConvexError, getDocumentSize, v } from "convex/values";
 import { buildPluginDetailHref } from "../src/lib/pluginRoutes";
 import { buildTemplateDetailHref } from "../src/lib/templateRoutes";
 import { internal } from "./_generated/api";
@@ -86,9 +86,10 @@ const PUBLISHER_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
 const PUBLISHER_IMAGE_CONTENT_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const PUBLISHER_INVITE_TTL_MS = 7 * 24 * 60 * 60_000;
 const MAX_PENDING_PUBLISHER_INVITES = 100;
-// Profile tab counts read one publisher's template digests. The cap keeps that
-// read bounded if a catalog grows far beyond today's largest publisher.
-const PUBLISHER_PROFILE_TEMPLATE_SCAN_LIMIT = 1000;
+// Per owner and table. Keep room for bounded pending-skill release lookups.
+const PROFILE_INVENTORY_ROW_LIMIT = 128;
+const PROFILE_INVENTORY_BYTE_LIMIT = 1024 * 1024;
+const PROFILE_INVENTORY_PENDING_LIMIT = 3;
 const PUBLISHER_OG_AFFILIATION_LIMIT = 5;
 const PUBLISHER_OG_MEMBERSHIP_PAGE_SIZE = 64;
 const PUBLISHER_OG_MEMBERSHIP_SCAN_LIMIT = 512;
@@ -449,10 +450,7 @@ async function getPublisherPublishedPreviewRows(
   };
 }
 
-function getIndexedPublisherStatsFromRows(
-  rows: PublisherPublishedRows,
-  { excludePrivatePackages = false } = {},
-): PublisherListStats {
+function getIndexedPublisherStatsFromRows(rows: PublisherPublishedRows): PublisherListStats {
   const stats = emptyPublisherListStats();
 
   for (const skill of rows.skills) {
@@ -463,7 +461,6 @@ function getIndexedPublisherStatsFromRows(
   }
 
   for (const pkg of rows.packages) {
-    if (excludePrivatePackages && pkg.channel === "private") continue;
     const contribution = getPackagePublisherContribution(pkg);
     stats.packages += contribution.publishedPackages;
     stats.installs += contribution.totalInstalls;
@@ -474,31 +471,62 @@ function getIndexedPublisherStatsFromRows(
   return stats;
 }
 
-/**
- * Counts one publisher's templates for the profile tabs. Search digests are
- * small rows, so the profile does not read every package the publisher owns.
- * `published` matches what `publishedPackages` already counted; `listed` matches
- * what the Templates tab can show.
- */
-async function getPublisherTemplateCounts(
-  ctx: Pick<QueryCtx, "db">,
-  publisher: Pick<Doc<"publishers">, "_id" | "handle">,
-) {
-  const digests = await ctx.db
-    .query("packageSearchDigest")
-    .withIndex("by_active_family_owner_handle", (q) =>
-      q.eq("softDeletedAt", undefined).eq("family", "claw").eq("ownerHandle", publisher.handle),
-    )
-    .take(PUBLISHER_PROFILE_TEMPLATE_SCAN_LIMIT);
-  let published = 0;
-  let listed = 0;
-  for (const digest of digests) {
-    if (digest.ownerPublisherId !== publisher._id) continue;
-    if (!digest.latestVersion && (digest.stats?.versions ?? 0) <= 0) continue;
-    published += 1;
-    if (digest.channel !== "private" && !isPackageBlockedFromPublic(digest.scanStatus)) listed += 1;
+/** An unfinished range has no exact total. Count bytes as well as rows: parents can be large. */
+async function readCompleteProfileInventory<T extends Doc<"packages"> | Doc<"skills">>(
+  range: AsyncIterable<T>,
+): Promise<T[] | null> {
+  const rows: T[] = [];
+  let bytes = 0;
+  for await (const row of range) {
+    bytes += getDocumentSize(row);
+    if (rows.length === PROFILE_INVENTORY_ROW_LIMIT || bytes > PROFILE_INVENTORY_BYTE_LIMIT)
+      return null;
+    rows.push(row);
   }
-  return { published, listed };
+  return rows;
+}
+
+async function getPublicProfileStats(ctx: Pick<QueryCtx, "db">, owner: Id<"publishers">) {
+  const [packageRows, skillRows] = await Promise.all([
+    readCompleteProfileInventory(
+      ctx.db
+        .query("packages")
+        .withIndex("by_owner_publisher_active_updated", (q) =>
+          q.eq("ownerPublisherId", owner).eq("softDeletedAt", undefined),
+        ),
+    ),
+    readCompleteProfileInventory(
+      ctx.db
+        .query("skills")
+        .withIndex("by_owner_publisher_active_updated", (q) =>
+          q.eq("ownerPublisherId", owner).eq("softDeletedAt", undefined),
+        ),
+    ),
+  ]);
+  const packages = packageRows?.filter(isPublicPublisherCatalogPackage);
+  const templates = packages?.filter((pkg) => pkg.family === "claw").length ?? null;
+  const publicCandidates = skillRows?.filter(isPublicPublishedSkill);
+  // Each pending update with a possible public predecessor can read two near-limit manifests.
+  const skills =
+    publicCandidates &&
+    publicCandidates.filter(
+      (skill) =>
+        isHostedSkillPendingPublicReview(skill) &&
+        skill.latestVersionId &&
+        (skill.stats.versions ?? 0) > 1,
+    ).length <= PROFILE_INVENTORY_PENDING_LIMIT
+      ? await publicPublishedSkills(ctx, publicCandidates)
+      : null;
+  const totals = skills && packages ? getIndexedPublisherStatsFromRows({ skills, packages }) : null;
+  return {
+    skills: skills?.length ?? null,
+    packages: packages?.length ?? null,
+    plugins: packages && templates !== null ? packages.length - templates : null,
+    templates,
+    downloads: totals?.downloads ?? null,
+    installs: totals?.installs ?? null,
+    stars: totals?.stars ?? null,
+  };
 }
 
 function getPublisherPublishedItems(
@@ -811,7 +839,6 @@ async function toPublisherListItem(
     forceComputedStats?: boolean;
     includePublishedItems?: boolean;
     includeAllPublishedItems?: boolean;
-    includeAffiliations?: boolean;
     includeStarredCount?: boolean;
     visibility?: PublicPublisherVisibility;
   } = {},
@@ -843,10 +870,6 @@ async function toPublisherListItem(
       )
     : [];
   const visibleUserId = publisher.kind === "user" ? linkedUser?._id : null;
-  const affiliations =
-    options.includeAffiliations && visibleUserId
-      ? await getUserPublisherAffiliations(ctx, visibleUserId, publisher._id)
-      : undefined;
   const starredCount =
     options.includeStarredCount && visibleUserId
       ? await getUserStarredCount(ctx, visibleUserId)
@@ -859,7 +882,6 @@ async function toPublisherListItem(
     stats,
     publishedItems,
     ...(starredCount !== undefined ? { starredCount } : {}),
-    ...(affiliations ? { affiliations } : {}),
   };
 }
 
@@ -2575,27 +2597,38 @@ export const getByHandle = query({
     await toPublicPublisherWithLinkedImage(ctx, await getPublisherByHandle(ctx, args.handle)),
 });
 
+async function getPublicProfile(ctx: QueryCtx, handle: string, mode: "profile" | "og") {
+  const visibility = await getPublicPublisherVisibility(
+    ctx,
+    await getPublisherByHandle(ctx, handle),
+  );
+  if (!visibility) return null;
+  const { publisher, linkedUser } = visibility;
+  const publicPublisher = await toPublicPublisherWithOfficial(ctx, publisher);
+  if (!publicPublisher) return null;
+  const [stats, affiliations] = await Promise.all([
+    getPublicProfileStats(ctx, publisher._id),
+    linkedUser
+      ? (mode === "og" ? getUserPublisherOgAffiliations : getUserPublisherAffiliations)(
+          ctx,
+          linkedUser._id,
+          publisher._id,
+        )
+      : [],
+  ]);
+  return {
+    ...publicPublisher,
+    displayName: resolvePublisherDisplayName(publisher, linkedUser),
+    image: publicPublisher.image ?? linkedUser?.image,
+    bio: publicPublisher.bio ?? linkedUser?.bio,
+    stats,
+    affiliations,
+  };
+}
+
 export const getProfileByHandle = query({
   args: { handle: v.string() },
-  handler: async (ctx, args) => {
-    const publisher = await getPublisherByHandle(ctx, args.handle);
-    if (!publisher || publisher.deletedAt || publisher.deactivatedAt) return null;
-    const item = await toPublisherListItem(ctx, publisher, {
-      includeAffiliations: true,
-    });
-    if (!item) return null;
-    const templates = await getPublisherTemplateCounts(ctx, publisher);
-    const summary = withoutPublishedItems(item);
-    return {
-      ...summary,
-      stats: {
-        ...summary.stats,
-        // `packages` keeps counting every package family for existing readers.
-        plugins: Math.max(0, summary.stats.packages - templates.published),
-        templates: templates.listed,
-      },
-    };
-  },
+  handler: (ctx, { handle }) => getPublicProfile(ctx, handle, "profile"),
 });
 
 export const getHomePublisherSummaries = query({
@@ -2689,32 +2722,7 @@ export const getHomeOfficialCreatorSummaries: ReturnType<typeof action> = action
 
 export const getOgMetaByHandle = query({
   args: { handle: v.string() },
-  handler: async (ctx, args) => {
-    const visibility = await getPublicPublisherVisibility(
-      ctx,
-      await getPublisherByHandle(ctx, args.handle),
-    );
-    if (!visibility) return null;
-    const publicPublisher = await toPublicPublisherWithOfficial(ctx, visibility.publisher);
-    if (!publicPublisher) return null;
-    const visibleUserId = visibility.publisher.kind === "user" ? visibility.linkedUser?._id : null;
-    const stats = publisherHasBaseStats(visibility.publisher)
-      ? getPublisherDenormalizedStats(visibility.publisher)
-      : getIndexedPublisherStatsFromRows(
-          await getPublisherPublishedRows(ctx, visibility.publisher._id),
-          { excludePrivatePackages: true },
-        );
-    return {
-      ...publicPublisher,
-      displayName: resolvePublisherDisplayName(visibility.publisher, visibility.linkedUser),
-      image: publicPublisher.image ?? visibility.linkedUser?.image,
-      bio: publicPublisher.bio ?? visibility.linkedUser?.bio,
-      stats,
-      affiliations: visibleUserId
-        ? await getUserPublisherOgAffiliations(ctx, visibleUserId, visibility.publisher._id)
-        : [],
-    };
-  },
+  handler: (ctx, { handle }) => getPublicProfile(ctx, handle, "og"),
 });
 
 export const listStarredPage = query({

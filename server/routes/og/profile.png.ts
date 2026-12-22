@@ -114,7 +114,10 @@ export default defineEventHandler(async (event) => {
     handleLabel,
     organizationCount,
     organizationLogos: organizationLogoDataUrls,
-    stats: [buildOgDownloadsStat(resolveOgDownloadsDisplay(statsQuery, meta?.stats.downloads))],
+    stats:
+      readOgDownloadsQuery(statsQuery) || typeof meta?.stats.downloads === "number"
+        ? [buildOgDownloadsStat(resolveOgDownloadsDisplay(statsQuery, meta?.stats.downloads))]
+        : [],
   });
 
   return pngResponse(svg, fontBuffers, "public, max-age=3600", { mode: "width", value: 1200 });
