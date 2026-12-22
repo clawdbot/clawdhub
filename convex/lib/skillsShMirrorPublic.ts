@@ -3,6 +3,10 @@ import {
   isSkillCategorySlug,
   normalizeSkillCategories,
 } from "clawhub-schema/catalogMetadata";
+import type { Doc } from "../_generated/dataModel";
+import { canUseSkillsShLocalScanFixture } from "./skillsShCatalogEnvironment";
+import { isSkillsShMirrorVersionCooldownSatisfied } from "./skillsShMirrorCooldown";
+import { getSkillsShSecurityHold } from "./skillsShSecurityHold";
 
 // Mirror inferences can use non-ClawHub labels. Only advertise an actual canonical match.
 export function getMirrorBrowseCategories(digest: { inferredCategories?: string[] }) {
@@ -13,8 +17,6 @@ export function getMirrorBrowseCategories(digest: { inferredCategories?: string[
   return categories.length ? categories : undefined;
 }
 
-export const SKILLS_SH_UNSCANNED_LABEL = "Not scanned by ClawHub";
-export const SKILLS_SH_UNSCANNED_STATE = "not-scanned-by-clawhub";
 export const SKILLS_SH_SCANNED_LABEL = "Scanned by ClawHub";
 
 const GITHUB_COMMIT_PATTERN = /^[a-f0-9]{40}$/;
@@ -39,7 +41,10 @@ export type SkillsShMirrorDigest = {
   canonicalRepoUrl?: string;
   githubPath?: string;
   githubCommit?: string;
+  githubTreeSha?: string;
   sourceContentHash?: string;
+  scan?: Doc<"skillsShMirrorDigests">["scan"];
+  securityHold?: "leaderboardcoup";
   upstreamInstalls: number;
   upstreamScanners: {
     genAgentTrustHub: UpstreamScanner;
@@ -55,7 +60,9 @@ export type SkillsShMirrorDigest = {
   installable: boolean;
   versionFirstObservedAt?: number;
   versionCooldownSatisfiedAt?: number;
+  versionGithubIdentity?: string;
   pendingContentHash?: string;
+  pendingGithubIdentity?: string;
   pendingFirstObservedAt?: number;
   claimStatus?: "pending" | "failed" | "promoted";
   claimAttempt?: number;
@@ -73,6 +80,7 @@ export type SkillsShMirrorDetail = {
   sourceFileCount: number;
   truncated: boolean;
   sourceContentHash?: string;
+  verifiedContent?: Doc<"skillsShMirrorDetails">["verifiedContent"];
   updatedAt: number;
 };
 
@@ -138,13 +146,121 @@ export function buildSkillsShCanonicalGitHubRepo(
   }
 }
 
-export function isPublicSkillsShMirrorDigest(digest: SkillsShMirrorDigest) {
+export type SkillsShNativeAliasIdentity = {
+  clawhubScan: { checkedAt: number; simulated?: true };
+  source: { repo: string; authorizationStatus?: string };
+  skill: {
+    githubPath?: string;
+    githubCurrentRepo?: string;
+    githubCurrentCommit?: string;
+    githubCurrentContentHash?: string;
+    githubCurrentStatus?: string;
+    githubScanStatus?: string;
+  };
+};
+
+export function isCurrentSkillsShNativeAlias(
+  digest: SkillsShMirrorDigest,
+  alias: SkillsShNativeAliasIdentity,
+) {
+  const repo = buildSkillsShCanonicalGitHubRepo(digest);
+  return Boolean(
+    repo &&
+    !digest.securityHold &&
+    !getSkillsShSecurityHold(digest) &&
+    alias.source.repo.toLowerCase() === repo &&
+    alias.source.authorizationStatus !== "revoked" &&
+    (alias.skill.githubCurrentRepo ?? alias.source.repo).toLowerCase() === repo &&
+    alias.skill.githubPath === normalizeGitHubPath(digest.githubPath) &&
+    alias.skill.githubCurrentStatus === "present" &&
+    alias.skill.githubScanStatus === "clean" &&
+    Number.isFinite(alias.clawhubScan?.checkedAt) &&
+    GITHUB_COMMIT_PATTERN.test(alias.skill.githubCurrentCommit ?? "") &&
+    CONTENT_HASH_PATTERN.test(alias.skill.githubCurrentContentHash ?? ""),
+  );
+}
+
+function getSkillsShMirrorPinnedSource(digest: SkillsShMirrorDigest) {
+  const repo = buildSkillsShCanonicalGitHubRepo(digest);
+  const path = normalizeGitHubPath(digest.githubPath);
+  const commit = digest.githubCommit?.trim().toLowerCase();
+  const sourceContentHash = digest.sourceContentHash?.trim().toLowerCase();
+  if (
+    !buildSkillsShMirrorIdentity(digest) ||
+    !repo ||
+    !path ||
+    path !== digest.githubPath ||
+    !commit ||
+    !GITHUB_COMMIT_PATTERN.test(commit) ||
+    !sourceContentHash ||
+    !CONTENT_HASH_PATTERN.test(sourceContentHash)
+  ) {
+    return null;
+  }
+  return { repo, path, commit, sourceContentHash };
+}
+
+export function getSkillsShMirrorScanTarget(digest: SkillsShMirrorDigest) {
+  if (
+    digest.securityHold ||
+    getSkillsShSecurityHold(digest) ||
+    digest.sourceFreshnessStatus !== "observed-only" ||
+    digest.tombstonedAt !== undefined ||
+    (!digest.active && digest.claimStatus !== "pending" && digest.claimStatus !== "failed")
+  ) {
+    return null;
+  }
+  return getSkillsShMirrorPinnedSource(digest);
+}
+
+export function isCurrentSkillsShMirrorScan(digest: SkillsShMirrorDigest) {
+  const scan = digest.scan;
+  const target = getSkillsShMirrorPinnedSource(digest);
+  return Boolean(
+    scan &&
+    target &&
+    scan.repo === target.repo &&
+    scan.path === target.path &&
+    scan.commit === target.commit &&
+    scan.sourceContentHash === target.sourceContentHash &&
+    CONTENT_HASH_PATTERN.test(scan.githubContentHash) &&
+    CONTENT_HASH_PATTERN.test(scan.markdownSha256) &&
+    scan.markdownPath.startsWith(`${scan.path}/`),
+  );
+}
+
+export function hasCleanSkillsShMirrorScan(digest: SkillsShMirrorDigest) {
+  return Boolean(
+    !digest.securityHold &&
+    !getSkillsShSecurityHold(digest) &&
+    isCurrentSkillsShMirrorScan(digest) &&
+    digest.scan?.status === "clean" &&
+    digest.scan.jobId &&
+    (digest.scan.kind === "clawscan" ||
+      (digest.scan.kind === "local-fixture" && canUseSkillsShLocalScanFixture())) &&
+    Number.isFinite(digest.scan.completedAt) &&
+    digest.displayName === digest.scan.displayName &&
+    digest.searchSummary === digest.scan.summary,
+  );
+}
+
+export function isSkillsShMirrorDigestEligible(digest: SkillsShMirrorDigest) {
   return (
+    hasCleanSkillsShMirrorScan(digest) &&
+    (digest.claimStatus === undefined ||
+      (digest.claimStatus === "pending" && digest.claimAttempt === 1)) &&
     digest.active &&
-    digest.publicVisible &&
-    digest.installable &&
     digest.sourceFreshnessStatus === "observed-only" &&
     digest.tombstonedAt === undefined
+  );
+}
+
+export function isPublicSkillsShMirrorDigest(digest: SkillsShMirrorDigest) {
+  return (
+    isSkillsShMirrorDigestEligible(digest) &&
+    isSkillsShMirrorVersionCooldownSatisfied(digest) &&
+    digest.publicVisible &&
+    digest.installable
   );
 }
 
@@ -184,18 +300,19 @@ export function buildSkillsShMirrorCatalogDetail(args: {
   const identity = buildSkillsShMirrorIdentity(args.digest);
   const canonicalGitHubRepo = buildSkillsShCanonicalGitHubRepo(args.digest);
   if (!identity || !canonicalGitHubRepo || !isPublicSkillsShMirrorDigest(args.digest)) return null;
-  const digestHash = args.digest.sourceContentHash?.trim().toLowerCase();
-  const detailHash = args.detail?.sourceContentHash?.trim().toLowerCase();
+  const scan = args.digest.scan!;
+  const verified = args.detail?.verifiedContent;
   const content =
     args.detail?.externalId.trim().toLowerCase() === identity.externalId &&
-    Boolean(digestHash) &&
-    detailHash === digestHash
+    verified?.requestId === scan.requestId &&
+    verified.path === scan.markdownPath &&
+    verified.sha256 === scan.markdownSha256
       ? {
-          kind: args.detail.contentKind,
-          path: args.detail.path,
-          markdown: args.detail.content,
-          bytes: args.detail.contentBytes,
-          truncated: args.detail.truncated,
+          kind: "skill-md" as const,
+          path: verified.path,
+          markdown: verified.markdown,
+          bytes: verified.bytes,
+          truncated: verified.truncated,
         }
       : null;
   return {
@@ -212,8 +329,12 @@ export function buildSkillsShMirrorCatalogDetail(args: {
     canonicalGitHubRepo,
     githubPath: args.digest.githubPath,
     githubCommit: args.digest.githubCommit,
-    // The permanent mirror stores the exact GitHub folder hash under this source field.
-    githubContentHash: args.digest.sourceContentHash,
+    githubContentHash: scan.githubContentHash,
+    clawhubScan: {
+      status: "clean" as const,
+      checkedAt: scan.completedAt!,
+      ...(scan.kind === "local-fixture" ? { simulated: true as const } : {}),
+    },
     sourceContentHash: args.digest.sourceContentHash,
     upstreamChecks: [
       buildUpstreamCheck(UPSTREAM_SCANNERS[0], args.digest.upstreamScanners.genAgentTrustHub),
@@ -251,7 +372,7 @@ export function buildUnclaimedSkillsShInstallResolution(digest: SkillsShMirrorDi
   const repo = buildSkillsShCanonicalGitHubRepo(digest);
   const path = normalizeGitHubPath(digest.githubPath);
   const commit = digest.githubCommit?.trim().toLowerCase();
-  const contentHash = digest.sourceContentHash?.trim().toLowerCase();
+  const contentHash = digest.scan?.githubContentHash;
   if (
     !identity ||
     !repo ||
@@ -280,9 +401,9 @@ export function buildUnclaimedSkillsShInstallResolution(digest: SkillsShMirrorDi
       reference: identity.reference,
     },
     trust: {
-      state: SKILLS_SH_UNSCANNED_STATE,
-      clawhubScan: "unscanned" as const,
-      label: SKILLS_SH_UNSCANNED_LABEL,
+      clawhubScan: "scanned" as const,
+      label: SKILLS_SH_SCANNED_LABEL,
+      ...(digest.scan?.kind === "local-fixture" ? { simulated: true as const } : {}),
     },
     canonicalRef: null,
   };
@@ -297,9 +418,9 @@ export function buildUnclaimedSkillsShVerifyResponse(args: {
   if (!install || !identity) return null;
   return {
     schema: "clawhub.skill.verify.v1" as const,
-    ok: false as const,
-    decision: "fail" as const,
-    reasons: [SKILLS_SH_UNSCANNED_LABEL],
+    ok: true as const,
+    decision: "pass" as const,
+    reasons: [],
     slug: identity.reference,
     displayName: args.digest.displayName,
     pageUrl: `${args.origin.replace(/\/+$/g, "")}${identity.route}`,
@@ -325,14 +446,15 @@ export function buildUnclaimedSkillsShVerifyResponse(args: {
     },
     provenance: { source: "skills.sh" as const, reference: identity.reference },
     security: {
-      status: "unscanned" as const,
-      passed: false as const,
-      rawStatus: "unscanned" as const,
-      verdict: "unscanned" as const,
-      source: "skills.sh" as const,
-      checkedAt: args.digest.lastObservedAt,
-      clawhubScan: "unscanned" as const,
-      label: SKILLS_SH_UNSCANNED_LABEL,
+      status: "clean" as const,
+      passed: true as const,
+      rawStatus: "clean" as const,
+      verdict: "clean" as const,
+      source: "clawhub" as const,
+      checkedAt: args.digest.scan!.completedAt!,
+      clawhubScan: "scanned" as const,
+      label: SKILLS_SH_SCANNED_LABEL,
+      ...(args.digest.scan?.kind === "local-fixture" ? { simulated: true as const } : {}),
     },
     signature: { status: "unsigned" as const },
   };

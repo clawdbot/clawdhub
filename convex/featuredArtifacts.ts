@@ -23,7 +23,7 @@ import { searchArtifactKind } from "./lib/searchInsights";
 import type { SearchCurrentResult } from "./lib/searchInsights";
 import { normalizeSecurityScanStatus } from "./lib/securityScanPolicy";
 import { isPublicSkillVersionAvailableForSkill } from "./lib/skillFileAccess";
-import { isPublicSkillDoc } from "./lib/skillSafety";
+import { isPublicSkillWithSource } from "./lib/skillSafety";
 import { isPublicSkillsShMirrorDigest } from "./lib/skillsShMirrorPublic";
 import { getSkillsShPublicCatalogEnabledHandler } from "./rolloutCapabilities";
 
@@ -106,7 +106,7 @@ async function readPlugin(
 async function readSkill(ctx: QueryCtx, id: string): Promise<SearchCurrentResult | null> {
   const skillId = ctx.db.normalizeId("skills", id.slice(8));
   const skill = skillId ? await ctx.db.get(skillId) : null;
-  if (!skill || !isPublicSkillDoc(skill)) return null;
+  if (!skill || !(await isPublicSkillWithSource(ctx, skill))) return null;
   const owner = await getOwnerPublisher(ctx, skill);
   if (!owner) return null;
   const badges = await getSkillBadgeMap(ctx, skill._id);

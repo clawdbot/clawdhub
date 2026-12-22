@@ -40,7 +40,7 @@ import {
   isPublicSkillVersionAvailableForSkill,
 } from "./lib/skillFileAccess";
 import { isHostedSkillPresentationIconPath, stripPresentationEmoji } from "./lib/skillPresentation";
-import { isPublicSkillDoc } from "./lib/skillSafety";
+import { isPublicSkillWithSource } from "./lib/skillSafety";
 import { TEMPLATE_FEED_STORAGE_ID } from "./lib/templateStorage";
 
 const CATALOG_FEED_DESCRIPTION = "Official OpenClaw plugins published on ClawHub.";
@@ -306,7 +306,7 @@ async function buildSkillEntry(
   trustedOwner?: Doc<"publishers">,
 ): Promise<CatalogFeedSkillEntry | null> {
   if (
-    !isPublicSkillDoc(skill) ||
+    !(await isPublicSkillWithSource(ctx, skill)) ||
     !skill.ownerPublisherId ||
     (trustedOwner && skill.ownerPublisherId !== trustedOwner._id)
   ) {

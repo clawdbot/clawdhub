@@ -1,9 +1,27 @@
 /* @vitest-environment node */
 import { describe, expect, it } from "vitest";
 import {
+  canUseSkillsShLocalScanFixture,
   getSkillsShFixtureEnvironmentPolicy,
   getSkillsShMirrorEnvironmentPolicy,
 } from "./skillsShCatalogEnvironment";
+
+describe("synthetic skills.sh scan receipts", () => {
+  it("accepts local and disposable preview environments and rejects conflicting permanent identities", () => {
+    expect(canUseSkillsShLocalScanFixture({ CLAWHUB_ENV: "local" })).toBe(true);
+    expect(canUseSkillsShLocalScanFixture({ CLAWHUB_PREVIEW: "1" })).toBe(true);
+    for (const permanent of [
+      { CLAWHUB_ENV: "production" },
+      { CONVEX_DEPLOYMENT: "prod:wry-manatee-359" },
+      { CLAWHUB_DEPLOYMENT_NAME: "wry-manatee-359" },
+      { CONVEX_CLOUD_URL: "https://wry-manatee-359.convex.cloud" },
+      { CONVEX_SITE_URL: "https://academic-chihuahua-392.convex.site" },
+      { CONVEX_CLOUD_URL: "https://cheery-civet-733.convex.cloud" },
+    ]) {
+      expect(canUseSkillsShLocalScanFixture({ CLAWHUB_PREVIEW: "1", ...permanent })).toBe(false);
+    }
+  });
+});
 
 describe("skills.sh mirror environment policy", () => {
   it("allows the exact production deployment for the shared importer", () => {

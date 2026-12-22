@@ -265,6 +265,16 @@ describe("canonical skill result projection", () => {
     });
   });
 
+  it("withholds the real scan verdict for simulated external receipts", () => {
+    for (const kind of ["clawscan", "local-fixture"] as const) {
+      const result = buildExternalCanonicalResult(
+        { ...externalDigest, scan: { kind, status: "clean" } },
+        "calendar",
+      );
+      expect(result?.trust.clawHubVerdict).toBe(kind === "clawscan" ? "clean" : null);
+    }
+  });
+
   it("does not project candidates without query relevance", () => {
     expect(buildNativeCanonicalResult(nativeEntry(), "unrelated")).toBeNull();
     expect(buildExternalCanonicalResult(externalDigest, "unrelated")).toBeNull();

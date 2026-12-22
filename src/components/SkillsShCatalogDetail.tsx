@@ -80,7 +80,7 @@ export function SkillsShCatalogDetailPage({ entry }: { entry: SkillsShCatalogDet
     <Alert variant="warn">
       <ShieldAlert aria-hidden="true" size={17} />
       <AlertDescription>
-        This snapshot does not include a commit-pinned GitHub folder, so it cannot be installed yet.
+        Installation requires a completed ClawHub scan of the pinned GitHub folder.
       </AlertDescription>
     </Alert>
   );
@@ -197,6 +197,16 @@ function SkillsShSidebar({ entry }: { entry: SkillsShCatalogDetail }) {
       <section className="skills-sh-security-audits" aria-label="Security Audits">
         <h2 className="sidebar-metadata-label">Security Audits</h2>
         <div className="skills-sh-security-audit-list">
+          {entry.clawhubScan?.status === "clean" ? (
+            <UpstreamCheck
+              check={{
+                scanner: entry.clawhubScan.simulated ? "ClawHub (local fixture)" : "ClawHub",
+                status: "passed",
+                sourceStatus: "clean",
+                checkedAt: entry.clawhubScan.checkedAt,
+              }}
+            />
+          ) : null}
           {entry.upstreamChecks.map((check) => (
             <UpstreamCheck key={check.scanner} check={check} />
           ))}

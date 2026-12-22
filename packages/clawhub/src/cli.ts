@@ -58,6 +58,7 @@ import {
 import {
   createGlobalOptsAction,
   resolveGlobalOpts as resolveGlobalOptsFromOptions,
+  withSkillWorkspaceLock,
 } from "./cli/globalOpts.js";
 import { configureCommanderHelp, styleEnvBlock, styleError, styleTitle } from "./cli/helpStyle.js";
 import type { GlobalOpts } from "./cli/types.js";
@@ -170,6 +171,8 @@ async function resolveGlobalOpts(): Promise<GlobalOpts> {
 }
 
 const withGlobalOpts = createGlobalOptsAction(resolveGlobalOpts);
+const withLockedSkillOpts = (action: Parameters<typeof withGlobalOpts>[0]) =>
+  withGlobalOpts((opts, ...args) => withSkillWorkspaceLock(opts, () => action(opts, ...args)));
 
 function configureSkillPublish(command: Command) {
   command
@@ -268,7 +271,7 @@ registerCommand(program, ["install"])
   .option("--force", "Overwrite existing folder")
   .option("--force-install", "Install a pending GitHub-backed skill before ClawHub scan completes")
   .action(
-    withGlobalOpts((opts, slug, options) =>
+    withLockedSkillOpts((opts, slug, options) =>
       cmdInstall(opts, slug, options.version, options.force, options.forceInstall),
     ),
   );
@@ -281,7 +284,7 @@ registerCommand(program, ["update"])
   .option("--force", "Overwrite when local files do not match any version")
   .option("--force-install", "Install a pending GitHub-backed skill before ClawHub scan completes")
   .action(
-    withGlobalOpts((opts, slug, options) => cmdUpdate(opts, slug, options, isInputAllowed())),
+    withLockedSkillOpts((opts, slug, options) => cmdUpdate(opts, slug, options, isInputAllowed())),
   );
 
 registerCommand(program, ["uninstall"])
@@ -289,7 +292,9 @@ registerCommand(program, ["uninstall"])
   .argument("<skill>", "Installed skill to remove")
   .option("--yes", "Skip confirmation")
   .action(
-    withGlobalOpts((opts, slug, options) => cmdUninstall(opts, slug, options, isInputAllowed())),
+    withLockedSkillOpts((opts, slug, options) =>
+      cmdUninstall(opts, slug, options, isInputAllowed()),
+    ),
   );
 
 registerCommand(program, ["list"])
@@ -300,12 +305,12 @@ registerCommand(program, ["pin"])
   .description("Pin an installed skill so update commands skip it")
   .argument("<skill>", "Installed skill to pin")
   .option("--reason <text>", "Optional pin reason")
-  .action(withGlobalOpts((opts, slug, options) => cmdPin(opts, slug, options)));
+  .action(withLockedSkillOpts((opts, slug, options) => cmdPin(opts, slug, options)));
 
 registerCommand(program, ["unpin"])
   .description("Remove a skill pin so updates can change it again")
   .argument("<skill>", "Installed skill to unpin")
-  .action(withGlobalOpts((opts, slug) => cmdUnpin(opts, slug)));
+  .action(withLockedSkillOpts((opts, slug) => cmdUnpin(opts, slug)));
 
 registerCommand(program, ["category-positions"])
   .description("Show public positions in a listing category")

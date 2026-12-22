@@ -137,6 +137,7 @@ type ExternalTrendingDigest = Pick<
   | "trendingLifetimeInstalls"
   | "trendingObservedAt"
   | "upstreamScanners"
+  | "scan"
   | "firstObservedAt"
   | "lastObservedAt"
 >;
@@ -270,7 +271,8 @@ export function buildExternalCanonicalTrendingCandidate(
       trust: {
         visibility: "public",
         installability: "installable",
-        clawHubVerdict: null,
+        clawHubVerdict:
+          digest.scan?.kind === "clawscan" && digest.scan.status === "clean" ? "clean" : null,
         upstreamScanners: digest.upstreamScanners,
         sourceFreshness: "observed-only",
       },

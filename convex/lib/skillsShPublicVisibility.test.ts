@@ -1,12 +1,17 @@
 /* @vitest-environment node */
 
 import { describe, expect, it } from "vitest";
+import { makeSkillsShMirrorScan } from "../../src/__tests__/helpers/skillsShDigest";
 import type { Doc } from "../_generated/dataModel";
+import { getSkillsShMirrorGithubVersion } from "./skillsShMirrorCooldown";
+import {
+  isPublicSkillsShMirrorDigest,
+  isSkillsShMirrorDigestEligible,
+} from "./skillsShMirrorPublic";
 import {
   ACTIVATE_SKILLS_SH_PUBLIC_PRODUCTION_CONFIRM,
   ACTIVATE_SKILLS_SH_PUBLIC_TEST_CONFIRM,
   assertSkillsShPublicVisibilityMutationAllowed,
-  isSkillsShMirrorDigestEligible,
   skillsShMirrorFreshObservationFlags,
   skillsShMirrorPublicationFlags,
 } from "./skillsShPublicVisibility";
@@ -22,7 +27,7 @@ function testEnv(environment: "test" | "production") {
 function digest(
   overrides: Partial<Doc<"skillsShMirrorDigests">> = {},
 ): Doc<"skillsShMirrorDigests"> {
-  return {
+  const result: Doc<"skillsShMirrorDigests"> = {
     _id: "digest-id" as Doc<"skillsShMirrorDigests">["_id"],
     _creationTime: 1,
     externalId: "patrick-erichsen/skills/html",
@@ -62,6 +67,12 @@ function digest(
     lastObservedAt: 1,
     createdAt: 1,
     updatedAt: 1,
+    ...overrides,
+  };
+  return {
+    ...result,
+    versionGithubIdentity: getSkillsShMirrorGithubVersion(result),
+    scan: makeSkillsShMirrorScan(result),
     ...overrides,
   };
 }
@@ -140,6 +151,18 @@ describe("skills.sh public visibility eligibility", () => {
       publicVisible: false,
       installable: false,
     });
+    expect(
+      isPublicSkillsShMirrorDigest({ ...waiting, publicVisible: true, installable: true }),
+    ).toBe(false);
+    expect(
+      isPublicSkillsShMirrorDigest(
+        digest({
+          publicVisible: true,
+          installable: true,
+          versionGithubIdentity: undefined,
+        }),
+      ),
+    ).toBe(false);
   });
 
   it("keeps rows published before the cooldown and leaves hidden legacy rows hidden", () => {

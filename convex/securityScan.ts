@@ -9,6 +9,7 @@ import { reusableAigAnalysis } from "./lib/aigAnalysis";
 import { endorAnalysisValidator, type EndorAnalysis } from "./lib/endorAnalysis";
 import { storedFileValidator } from "./lib/fileValidators";
 import { runMutationRef, runQueryRef } from "./lib/functionRefs";
+import { sha256Hex } from "./lib/hash";
 import { Events, logEvent } from "./lib/observabilityEvents";
 import { normalizePackageName } from "./lib/packageRegistry";
 import { resolvePackageReleaseFamily } from "./lib/packageReleaseFamily";
@@ -43,6 +44,7 @@ import {
 import {
   chunkSkillScanRequestFiles,
   MAX_SKILL_SCAN_REQUEST_FILE_CHUNKS,
+  MAX_SKILL_SCAN_REQUEST_HYDRATED_FILES,
   MAX_SKILL_SCAN_REQUEST_MANIFEST_BYTES,
   serializedSkillScanRequestFilesBytes,
 } from "./lib/skillScanRequestFiles";
@@ -55,9 +57,15 @@ import {
   isExactSkillsShCatalogAttempt,
   shouldPublishSkillsShCatalogEntry,
 } from "./lib/skillsShCatalogPublication";
+import {
+  getSkillsShMirrorScanTarget,
+  isCurrentSkillsShMirrorScan,
+} from "./lib/skillsShMirrorPublic";
+import { skillsShMirrorPublicationFlags } from "./lib/skillsShPublicVisibility";
 import { redactWorkerPublicText } from "./lib/workerTextRedaction";
 import { llmAnalysisValidator } from "./schema";
 import { requestSecurityScanDispatch } from "./securityScanDispatch";
+import { skillsShMirrorSearchFields } from "./skillsShMirror";
 
 const DEFAULT_LEASE_MS = 60 * 60 * 1000;
 const MAX_TARGETED_TEST_GITHUB_SYNC_JOBS = 32;
@@ -267,6 +275,7 @@ const internalRefs = internal as unknown as {
     planCodexScanClaimsInternal: unknown;
     recordGitHubSkillScanResultInternal: unknown;
     completeCatalogSkillScanJobInternal: unknown;
+    completeMirrorSkillScanJobInternal: unknown;
     recordSkillScanRequestFailedInternal: unknown;
     recordSkillScanRequestSucceededInternal: unknown;
     requeueJobLeaseInternal: unknown;
@@ -1598,19 +1607,30 @@ export const appendGitHubSkillScanRequestFilesInternal = internalMutation({
       throw new ConvexError("Invalid file chunk");
     }
     const request = await ctx.db.get(args.requestId);
-    if (
-      !request ||
-      request.sourceKind !== "github" ||
-      !request.githubSkillScanId ||
-      request.securityScanJobId
-    ) {
+    if (!request || request.securityScanJobId) {
       throw new ConvexError("GitHub scan request is not accepting files");
     }
-    const scan = await ctx.db.get(request.githubSkillScanId);
-    if (!scan || scan.status !== "pending" || scan.skillScanRequestId !== request._id) {
-      throw new ConvexError("GitHub scan request is no longer current");
+    if (request.sourceKind === "github" && request.githubSkillScanId) {
+      const scan = await ctx.db.get(request.githubSkillScanId);
+      if (!scan || scan.status !== "pending" || scan.skillScanRequestId !== request._id) {
+        throw new ConvexError("GitHub scan request is no longer current");
+      }
+      await assertGitHubSkillScanAllowed(ctx, scan.githubSourceId);
+    } else if (request.sourceKind === "upload" && request.skillsShMirrorDigestId) {
+      const digest = await ctx.db.get(request.skillsShMirrorDigestId);
+      if (
+        !digest?.scan ||
+        digest.scan.kind !== "clawscan" ||
+        digest.scan.status !== "pending" ||
+        digest.scan.requestId !== request._id ||
+        !getSkillsShMirrorScanTarget(digest) ||
+        !isCurrentSkillsShMirrorScan(digest)
+      ) {
+        throw new ConvexError("skills.sh mirror scan request is no longer current");
+      }
+    } else {
+      throw new ConvexError("GitHub scan request is not accepting files");
     }
-    await assertGitHubSkillScanAllowed(ctx, scan.githubSourceId);
     const existing = await ctx.db
       .query("skillScanRequestFileChunks")
       .withIndex("by_skill_scan_request_id_and_chunk_index", (q) =>
@@ -1719,6 +1739,281 @@ export const finalizeGitHubSkillScanRequestInternal = internalMutation({
       requestId: request._id,
       jobId,
     };
+  },
+});
+
+// This entry point is only reached by an explicit operator request after resolving a pinned Git tree.
+export const prepareSkillsShMirrorScanInternal = internalMutation({
+  args: {
+    actorUserId: v.id("users"),
+    digestId: v.id("skillsShMirrorDigests"),
+    repo: v.string(),
+    path: v.string(),
+    commit: v.string(),
+    sourceContentHash: v.string(),
+    githubContentHash: v.string(),
+    markdownPath: v.string(),
+    markdownSha256: v.string(),
+    force: v.optional(v.boolean()),
+    markdown: v.string(),
+    markdownBytes: v.number(),
+    truncated: v.boolean(),
+    displayName: v.string(),
+    summary: v.optional(v.string()),
+    fileCount: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const [actor, digest] = await Promise.all([
+      ctx.db.get(args.actorUserId),
+      ctx.db.get(args.digestId),
+    ]);
+    if (!actor || actor.deletedAt || actor.deactivatedAt) throw new ConvexError("Unauthorized");
+    assertAdmin(actor);
+    const target = digest && getSkillsShMirrorScanTarget(digest);
+    if (
+      !digest ||
+      !target ||
+      target.repo !== args.repo ||
+      target.path !== args.path ||
+      target.commit !== args.commit ||
+      target.sourceContentHash !== args.sourceContentHash
+    ) {
+      throw new ConvexError("skills.sh mirror scan source changed or is ineligible");
+    }
+    if (
+      !args.markdownPath.startsWith(`${args.path}/`) ||
+      !Number.isInteger(args.fileCount) ||
+      args.fileCount < 1 ||
+      args.fileCount > MAX_SKILL_SCAN_REQUEST_HYDRATED_FILES ||
+      !Number.isInteger(args.markdownBytes) ||
+      args.markdownBytes < 1
+    ) {
+      throw new ConvexError("skills.sh scan artifact does not match the pinned Git tree");
+    }
+    if (
+      digest.scan?.kind === "clawscan" &&
+      isCurrentSkillsShMirrorScan(digest) &&
+      digest.scan.githubContentHash === args.githubContentHash
+    ) {
+      const existingJob = digest.scan.jobId ? await ctx.db.get(digest.scan.jobId) : null;
+      if (
+        (!args.force && digest.scan.status === "clean" && digest.scan.jobId) ||
+        (digest.scan.status === "pending" &&
+          (existingJob?.status === "queued" || existingJob?.status === "running"))
+      ) {
+        return {
+          requestId: digest.scan.requestId,
+          jobId: digest.scan.jobId,
+          reused: true as const,
+        };
+      }
+      if (digest.scan.status === "pending" && !args.force && !digest.scan.jobId) {
+        const preparing = await ctx.db.get(digest.scan.requestId);
+        if (preparing && preparing.updatedAt > Date.now() - GITHUB_SKILL_SCAN_ACTION_LEASE_MS) {
+          throw new ConvexError("skills.sh mirror scan files are already being prepared");
+        }
+      }
+    }
+    const now = Date.now();
+    const requestId = await ctx.db.insert("skillScanRequests", {
+      actorUserId: args.actorUserId,
+      sourceKind: "upload",
+      skillsShMirrorDigestId: digest._id,
+      update: false,
+      writtenBack: false,
+      status: "queued",
+      slug: digest.slug,
+      displayName: args.displayName,
+      version: args.commit,
+      sha256hash: args.githubContentHash,
+      files: [],
+      fileChunkCount: 0,
+      fileManifestBytes: 0,
+      expiresAt: skillScanRequestExpiresAt(now),
+      createdAt: now,
+      updatedAt: now,
+    });
+    const scan = {
+      kind: "clawscan" as const,
+      requestId,
+      repo: args.repo,
+      path: args.path,
+      commit: args.commit,
+      sourceContentHash: args.sourceContentHash,
+      githubContentHash: args.githubContentHash,
+      markdownPath: args.markdownPath,
+      markdownSha256: args.markdownSha256,
+      markdownBytes: args.markdownBytes,
+      displayName: args.displayName,
+      summary: args.summary,
+      status: "pending" as const,
+    };
+    await ctx.db.patch(digest._id, {
+      scan,
+      displayName: args.displayName,
+      ...skillsShMirrorSearchFields(
+        {
+          ...digest,
+          displayName: args.displayName,
+          inferredCategories: digest.inferredCategories ?? [],
+          inferredTopics: digest.inferredTopics ?? [],
+        },
+        args.summary,
+      ),
+      publicVisible: false,
+      installable: false,
+      updatedAt: now,
+    });
+    const verifiedContent = {
+      requestId,
+      path: args.markdownPath,
+      sha256: args.markdownSha256,
+      markdown: args.markdown,
+      bytes: new TextEncoder().encode(args.markdown).byteLength,
+      truncated: args.truncated,
+    };
+    const detail = await ctx.db
+      .query("skillsShMirrorDetails")
+      .withIndex("by_external_id", (q) => q.eq("externalId", digest.externalId))
+      .unique();
+    if (detail) {
+      await ctx.db.patch(detail._id, { verifiedContent, updatedAt: now });
+    } else {
+      await ctx.db.insert("skillsShMirrorDetails", {
+        externalId: digest.externalId,
+        digestId: digest._id,
+        contentKind: "skill-md",
+        path: args.markdownPath,
+        content: "",
+        contentBytes: 0,
+        sourceBytes: args.markdownBytes,
+        sourceFileCount: args.fileCount,
+        truncated: false,
+        sourceContentHash: digest.sourceContentHash,
+        sourceSnapshotId: digest.sourceSnapshotId,
+        lastObservedRunId: digest.lastObservedRunId,
+        verifiedContent,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+    return { requestId, reused: false as const };
+  },
+});
+
+export const finalizeSkillsShMirrorScanInternal = internalMutation({
+  args: { requestId: v.id("skillScanRequests") },
+  handler: async (ctx, args) => {
+    const request = await ctx.db.get(args.requestId);
+    const digest = request?.skillsShMirrorDigestId
+      ? await ctx.db.get(request.skillsShMirrorDigestId)
+      : null;
+    const scan = digest?.scan;
+    if (
+      !request ||
+      request.sourceKind !== "upload" ||
+      !digest ||
+      !scan ||
+      scan.kind !== "clawscan" ||
+      scan.status !== "pending" ||
+      scan.requestId !== request._id ||
+      scan.githubContentHash !== request.sha256hash ||
+      !getSkillsShMirrorScanTarget(digest) ||
+      !isCurrentSkillsShMirrorScan(digest)
+    ) {
+      throw new ConvexError("skills.sh mirror scan request is no longer current");
+    }
+    if (request.securityScanJobId) {
+      if (scan.jobId !== request.securityScanJobId)
+        throw new ConvexError("skills.sh mirror scan job linkage mismatch");
+      return { requestId: request._id, jobId: request.securityScanJobId, reused: true as const };
+    }
+    const chunks = await ctx.db
+      .query("skillScanRequestFileChunks")
+      .withIndex("by_skill_scan_request_id_and_chunk_index", (q) =>
+        q.eq("skillScanRequestId", request._id),
+      )
+      .take(MAX_SKILL_SCAN_REQUEST_FILE_CHUNKS + 1);
+    const manifestBytes = chunks.reduce(
+      (total, chunk) => total + serializedSkillScanRequestFilesBytes(chunk.files),
+      0,
+    );
+    if (
+      !chunks.length ||
+      chunks.length > MAX_SKILL_SCAN_REQUEST_FILE_CHUNKS ||
+      chunks.length !== request.fileChunkCount ||
+      manifestBytes > MAX_SKILL_SCAN_REQUEST_MANIFEST_BYTES ||
+      manifestBytes !== request.fileManifestBytes ||
+      chunks.some((chunk, index) => chunk.chunkIndex !== index)
+    ) {
+      throw new ConvexError("skills.sh mirror scan file manifest is incomplete");
+    }
+    const files = chunks.flatMap((chunk) => chunk.files);
+    if (files.length > MAX_SKILL_SCAN_REQUEST_HYDRATED_FILES) {
+      throw new ConvexError("skills.sh scan file count exceeds the hydration limit");
+    }
+    const treeHash = await sha256Hex(
+      new TextEncoder().encode(
+        files
+          .sort((a, b) => a.path.localeCompare(b.path))
+          .map((file) => `${file.path}\0${file.size}\0${file.sha256}`)
+          .join("\n"),
+      ),
+    );
+    const relativeMarkdownPath = scan.markdownPath.slice(scan.path.length + 1);
+    const markdownFile = files.find((file) => file.path === relativeMarkdownPath);
+    if (
+      treeHash !== scan.githubContentHash ||
+      !markdownFile ||
+      markdownFile.sha256 !== scan.markdownSha256 ||
+      markdownFile.size !== scan.markdownBytes
+    ) {
+      throw new ConvexError("skills.sh scan artifact does not match the pinned Git tree");
+    }
+    const jobId = await enqueueSkillScanRequestJob(ctx, request._id);
+    const now = Date.now();
+    await ctx.db.patch(digest._id, { scan: { ...scan, jobId }, updatedAt: now });
+    await ctx.db.insert("auditLogs", {
+      actorUserId: request.actorUserId,
+      action: "skills-sh.mirror.admit_scan",
+      targetType: "skillsShMirrorDigest",
+      targetId: String(digest._id),
+      metadata: {
+        requestId: request._id,
+        jobId,
+        repo: scan.repo,
+        path: scan.path,
+        commit: scan.commit,
+        githubContentHash: scan.githubContentHash,
+      },
+      createdAt: now,
+    });
+    await requestSecurityScanDispatch(ctx);
+    return { requestId: request._id, jobId, reused: false as const };
+  },
+});
+
+export const abortSkillsShMirrorScanPreparationInternal = internalMutation({
+  args: { requestId: v.id("skillScanRequests") },
+  handler: async (ctx, args) => {
+    const request = await ctx.db.get(args.requestId);
+    if (!request?.skillsShMirrorDigestId || request.securityScanJobId) return;
+    const now = Date.now();
+    await ctx.db.patch(request._id, {
+      status: "failed",
+      expiresAt: now,
+      completedAt: now,
+      updatedAt: now,
+    });
+    const digest = await ctx.db.get(request.skillsShMirrorDigestId);
+    if (digest?.scan?.requestId === request._id && digest.scan.status === "pending") {
+      await ctx.db.patch(digest._id, {
+        scan: { ...digest.scan, status: "failed", completedAt: now },
+        publicVisible: false,
+        installable: false,
+        updatedAt: now,
+      });
+    }
   },
 });
 
@@ -2112,6 +2407,78 @@ export const recordSkillScanRequestSucceededInternal = internalMutation({
   },
 });
 
+export const completeMirrorSkillScanJobInternal = internalMutation({
+  args: {
+    scanId: v.id("skillScanRequests"),
+    jobId: v.id("securityScanJobs"),
+    leaseToken: v.string(),
+    runId: v.optional(v.string()),
+    llmAnalysis: llmAnalysisValidator,
+    aigAnalysis: aigAnalysisValidator,
+    skillSpectorAnalysis: v.optional(skillSpectorAnalysisValidator),
+  },
+  handler: async (ctx, args) => {
+    const [request, job] = await Promise.all([ctx.db.get(args.scanId), ctx.db.get(args.jobId)]);
+    if (
+      !request?.skillsShMirrorDigestId ||
+      request.sourceKind !== "upload" ||
+      request.securityScanJobId !== args.jobId ||
+      !job ||
+      job.targetKind !== "skillScanRequest" ||
+      job.skillScanRequestId !== args.scanId ||
+      job.status !== "running" ||
+      job.leaseToken !== args.leaseToken
+    ) {
+      throw new ConvexError("skills.sh mirror scan lease or job linkage mismatch");
+    }
+    const now = Date.now();
+    const digest = await ctx.db.get(request.skillsShMirrorDigestId);
+    const current = Boolean(
+      digest?.scan &&
+      digest.scan.requestId === args.scanId &&
+      digest.scan.jobId === args.jobId &&
+      digest.scan.status === "pending" &&
+      digest.scan.githubContentHash === request.sha256hash &&
+      getSkillsShMirrorScanTarget(digest) &&
+      isCurrentSkillsShMirrorScan(digest),
+    );
+    const verdict = githubSkillScanStatusFromLlmAnalysis(args.llmAnalysis);
+    const incomplete =
+      !args.skillSpectorAnalysis ||
+      !["clean", "suspicious", "malicious"].includes(args.skillSpectorAnalysis.status) ||
+      args.skillSpectorAnalysis.inspectionStatus !== "completed" ||
+      normalizePackageScanStatus(args.llmAnalysis.status) !== verdict;
+    const status = verdict === "clean" && incomplete ? "failed" : verdict;
+    await ctx.db.patch(request._id, {
+      status: "succeeded",
+      llmAnalysis: args.llmAnalysis,
+      aigAnalysis: args.aigAnalysis,
+      skillSpectorAnalysis: args.skillSpectorAnalysis,
+      writtenBack: current,
+      runId: args.runId,
+      completedAt: now,
+      updatedAt: now,
+    });
+    await ctx.db.patch(job._id, {
+      status: "succeeded",
+      runId: args.runId,
+      completedAt: now,
+      leaseToken: undefined,
+      leaseExpiresAt: undefined,
+      updatedAt: now,
+    });
+    if (current && digest?.scan) {
+      const scan = { ...digest.scan, status, completedAt: now };
+      await ctx.db.patch(digest._id, {
+        scan,
+        ...skillsShMirrorPublicationFlags({ ...digest, scan }),
+        updatedAt: now,
+      });
+    }
+    return { ok: true as const };
+  },
+});
+
 export const completeCatalogSkillScanJobInternal = internalMutation({
   args: {
     attemptId: v.id("skillsShCatalogScanAttempts"),
@@ -2480,7 +2847,7 @@ export const pruneExpiredSkillScanRequestsInternal = internalMutation({
         deletedJobs += 1;
       }
       const fileChunks =
-        request.sourceKind === "github"
+        request.sourceKind === "github" || request.skillsShMirrorDigestId
           ? await ctx.db
               .query("skillScanRequestFileChunks")
               .withIndex("by_skill_scan_request_id_and_chunk_index", (q) =>
@@ -3758,7 +4125,7 @@ export const getJobTargetInternal = internalQuery({
         ? await ctx.db.get(scanRequest.githubSkillScanId)
         : null;
       let scanRequestFiles = scanRequest.files;
-      if (scanRequest.sourceKind === "github") {
+      if (scanRequest.sourceKind === "github" || scanRequest.skillsShMirrorDigestId) {
         const chunks = await ctx.db
           .query("skillScanRequestFileChunks")
           .withIndex("by_skill_scan_request_id_and_chunk_index", (q) =>
@@ -4311,6 +4678,31 @@ export const completeCodexScanJob = action({
           runId: args.runId,
         });
         writtenBack = true;
+      }
+      if (target.scanRequest.skillsShMirrorDigestId) {
+        const result = await runMutationRef<{ ok: true }>(
+          ctx,
+          internalRefs.securityScan.completeMirrorSkillScanJobInternal,
+          {
+            scanId: target.scanRequest._id,
+            jobId: args.jobId,
+            leaseToken: args.leaseToken,
+            runId: args.runId,
+            llmAnalysis,
+            aigAnalysis: completedAigAnalysis,
+            skillSpectorAnalysis,
+          },
+        );
+        try {
+          await runMutationRef(
+            ctx,
+            internalRefs.securityScanDispatch.requestSecurityScanDispatchInternal,
+            {},
+          );
+        } catch {
+          console.warn("security scan dispatch request failed after mirror completion");
+        }
+        return result;
       }
       if (
         target.scanRequest.sourceKind === "skills-sh-catalog" &&

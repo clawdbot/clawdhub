@@ -34,7 +34,7 @@ it("serves the seeded skills.sh detail through the public local route", async ()
       githubCommit: "6875ced8582825395c976099fcc6a00734bb09b1",
       content: {
         kind: "skill-md",
-        path: "SKILL.md",
+        path: "reddit-automation/SKILL.md",
         truncated: false,
       },
     },

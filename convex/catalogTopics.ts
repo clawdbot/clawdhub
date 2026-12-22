@@ -8,7 +8,7 @@ import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import { query, type QueryCtx } from "./_generated/server";
 import { isPublicPluginDoc } from "./lib/packageSecurity";
-import { isPublicSkillDoc } from "./lib/skillSafety";
+import { isPublicSkillWithSource } from "./lib/skillSafety";
 
 const TOP_CATEGORY_TOPIC_LIMIT = 8;
 const TOP_CATEGORY_TOPIC_SAMPLE_LIMIT = 240;
@@ -60,7 +60,7 @@ async function listTopSkillTopics(ctx: QueryCtx, category: string) {
   const matching: Doc<"skillSearchDigest">[] = [];
   // Skill categories are multi-valued, so collect a bounded category sample from the ranked digest.
   for (const digest of digests) {
-    if (!isPublicSkillDoc(digest)) continue;
+    if (!(await isPublicSkillWithSource(ctx, digest))) continue;
     if (!resolveStoredSkillCategories(digest).includes(category)) continue;
     matching.push(digest);
     if (matching.length >= TOP_CATEGORY_TOPIC_SAMPLE_LIMIT) break;

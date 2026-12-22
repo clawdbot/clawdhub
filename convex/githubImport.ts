@@ -24,6 +24,7 @@ import { fetchGitHubApi } from "./lib/githubImportApi";
 import { sha256Hex } from "./lib/hash";
 import { publishVersionForUser } from "./lib/skillPublish";
 import { isMacJunkPath, sanitizePath } from "./lib/skills/skillMarkdown";
+import { getGitHubRepositorySecurityHold } from "./lib/skillsShSecurityHold";
 
 const MAX_SELECTED_BYTES = 50 * 1024 * 1024;
 const MAX_UNZIPPED_BYTES = 80 * 1024 * 1024;
@@ -496,6 +497,9 @@ async function requireOwnedPublicGitHubRepoForImport(
   repo: string,
   fetcher: typeof fetch,
 ) {
+  if (getGitHubRepositorySecurityHold(`${owner}/${repo}`)) {
+    throw new ConvexError("GitHub repository is under a ClawHub security hold.");
+  }
   const identity = await requireCurrentGitHubIdentity(ctx, userId, fetcher);
   if (owner.toLowerCase() !== identity.login.toLowerCase()) {
     throw new ConvexError(OWNED_PUBLIC_REPO_ONLY_ERROR);
@@ -503,6 +507,12 @@ async function requireOwnedPublicGitHubRepoForImport(
 
   const metadata = await fetchGitHubRepoMetadata(owner, repo, fetcher);
   assertOwnedPublicGitHubRepoMetadata(metadata, identity);
+  if (
+    typeof metadata.full_name === "string" &&
+    getGitHubRepositorySecurityHold(metadata.full_name)
+  ) {
+    throw new ConvexError("GitHub repository is under a ClawHub security hold.");
+  }
   if (metadata.archived === true) {
     throw new ConvexError("Archived GitHub repositories cannot be imported.");
   }
@@ -593,13 +603,16 @@ function toOwnedPublicRepoListItem(
   const archived = repo.archived === true;
   const disabled = repo.disabled === true;
   const fork = repo.fork === true;
-  const unavailableReason = archived
-    ? "Archived repositories cannot be imported."
-    : disabled
-      ? "Disabled repositories cannot be imported."
-      : fork
-        ? "Forked repositories cannot be imported."
-        : null;
+  const securityHold = getGitHubRepositorySecurityHold(fullName);
+  const unavailableReason = securityHold
+    ? "GitHub repository is under a ClawHub security hold."
+    : archived
+      ? "Archived repositories cannot be imported."
+      : disabled
+        ? "Disabled repositories cannot be imported."
+        : fork
+          ? "Forked repositories cannot be imported."
+          : null;
 
   return {
     owner,
@@ -616,7 +629,7 @@ function toOwnedPublicRepoListItem(
     archived,
     disabled,
     visibility: "public",
-    importable: !archived && !disabled && !fork,
+    importable: !securityHold && !archived && !disabled && !fork,
     unavailableReason,
     candidatePath: "",
     skillPath: "SKILL.md",

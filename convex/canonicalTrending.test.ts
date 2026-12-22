@@ -2,6 +2,7 @@
 /* @vitest-environment edge-runtime */
 import { convexTest } from "convex-test";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { makeSkillsShMirrorScan } from "../src/__tests__/helpers/skillsShDigest";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { CANONICAL_TRENDING_RANKING_VERSION } from "./lib/canonicalTrending";
@@ -1304,6 +1305,18 @@ describe("canonical Trending snapshot storage", () => {
         searchText: "external external summary",
         sourceUrl: "https://skills.sh/patrick/repo/external",
         canonicalRepoUrl: "https://github.com/patrick/repo",
+        githubPath: "skills/external",
+        githubCommit: "a".repeat(40),
+        sourceContentHash: "b".repeat(64),
+        scan: makeSkillsShMirrorScan({
+          owner: "patrick",
+          repo: "repo",
+          githubPath: "skills/external",
+          githubCommit: "a".repeat(40),
+          sourceContentHash: "b".repeat(64),
+          displayName: "External",
+          searchSummary: "External summary",
+        }),
         upstreamInstalls: 4_000,
         trendingRank: 1,
         trendingLifetimeInstalls: 4_200,
@@ -1399,7 +1412,14 @@ describe("canonical Trending snapshot storage", () => {
       const external = items.find((item) => item.sourceRef.kind === "skills-sh");
       if (!native || !external) throw new Error("mixed Trending fixture missing");
       await ctx.db.patch(native._id, { position: 99 });
-      await ctx.db.patch(external._id, { position: 1 });
+      await ctx.db.patch(external._id, {
+        position: 1,
+        card: {
+          ...external.card,
+          displayName: "Stale snapshot title",
+          summary: "Stale external instructions",
+        },
+      });
       await ctx.db.patch(native._id, { position: 0 });
       const control = await ctx.db
         .query("skillsShCatalogControls")
@@ -1449,6 +1469,8 @@ describe("canonical Trending snapshot storage", () => {
       expect.objectContaining({
         source: "skills-sh",
         rank: 2,
+        displayName: "External",
+        summary: "External summary",
         install: {
           kind: "skills-sh",
           reference: "skills-sh:patrick/repo/external",

@@ -251,6 +251,7 @@ type SkillsShMirrorGitHubLocatorRow = {
 type GitHubRepoTreeSnapshot = {
   commit: string;
   blobs: Array<{ path: string; sha: string }>;
+  trees: Map<string, string>;
 };
 
 class SkillsShSourceHttpError extends Error {
@@ -921,14 +922,18 @@ async function fetchGitHubRepoTreeSnapshot(
   const record = payload as Record<string, unknown>;
   if (record.truncated === true || !Array.isArray(record.tree)) return null;
   if (record.tree.length > MAX_GITHUB_TREE_ENTRIES) return null;
+  const trees = new Map<string, string>();
   const blobs = record.tree.flatMap((value) => {
     if (!value || typeof value !== "object" || Array.isArray(value)) return [];
     const entry = value as Record<string, unknown>;
     const path = typeof entry.path === "string" ? normalizedRepoRelativePath(entry.path) : null;
     const sha = typeof entry.sha === "string" ? entry.sha.trim().toLowerCase() : "";
+    if (entry.type === "tree" && path && path === entry.path && /^[a-f0-9]{40}$/.test(sha)) {
+      trees.set(path, sha);
+    }
     return entry.type === "blob" && path && /^[a-f0-9]{40}$/.test(sha) ? [{ path, sha }] : [];
   });
-  return { commit, blobs };
+  return { commit, blobs, trees };
 }
 
 export async function resolveSkillsShMirrorGitHubLocators<T extends SkillsShMirrorGitHubLocatorRow>(
@@ -1012,10 +1017,12 @@ export async function resolveSkillsShMirrorGitHubLocators<T extends SkillsShMirr
           if (matches.length !== 1) continue;
           const githubPath = matches[0]!.path.split("/").slice(0, -1).join("/");
           if (!githubPath) continue;
+          const githubTreeSha = snapshot.trees.get(githubPath);
           nextRows[index] = {
             ...row,
             githubPath,
             githubCommit: snapshot.commit,
+            ...(githubTreeSha ? { githubTreeSha } : {}),
           };
         }
       }

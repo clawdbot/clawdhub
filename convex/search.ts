@@ -1289,6 +1289,7 @@ export const getExternalSkillSearchCandidates = internalQuery({
         repo: digest.repo,
         upstreamInstalls: digest.upstreamInstalls,
         upstreamScanners: digest.upstreamScanners,
+        scan: digest.scan ? { kind: digest.scan.kind, status: digest.scan.status } : undefined,
       }));
   },
 });

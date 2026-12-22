@@ -23,7 +23,7 @@ describe("SkillsShCatalogDetailPage", () => {
     const { container } = render(<SkillsShCatalogDetailPage entry={makeEntry()} />);
 
     expect(screen.queryByText("Not scanned by ClawHub")).toBeNull();
-    expect(screen.queryByText("ClawHub")).toBeNull();
+    expect(screen.getAllByText("ClawHub").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Gen Agent Trust Hub").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Socket").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Snyk").length).toBeGreaterThan(0);
@@ -45,12 +45,12 @@ describe("SkillsShCatalogDetailPage", () => {
       "Security Audits",
     );
     const audits = screen.getByRole("region", { name: "Security Audits" });
-    expect(audits.querySelectorAll(".skills-sh-security-audit-row")).toHaveLength(3);
+    expect(audits.querySelectorAll(".skills-sh-security-audit-row")).toHaveLength(4);
     expect(audits.querySelector("h2")?.classList.contains("sidebar-metadata-label")).toBe(true);
     const verdicts = audits.querySelectorAll(".skills-sh-security-audit-verdict");
-    expect(verdicts).toHaveLength(3);
-    expect(verdicts[1]?.className).toContain("bg-status-success-bg");
-    expect(verdicts[2]?.className).toContain("bg-status-warning-bg");
+    expect(verdicts).toHaveLength(4);
+    expect(verdicts[2]?.className).toContain("bg-status-success-bg");
+    expect(verdicts[3]?.className).toContain("bg-status-warning-bg");
     expect(container.querySelector(".skills-sh-detail-trust-alert")).toBeNull();
     expect(container.querySelector(".skills-sh-detail-source-badge")).toBeNull();
   });
@@ -167,6 +167,7 @@ function makeEntry(): SkillsShCatalogDetail {
     githubPath: "skills/html",
     githubCommit: "050daba89f6b6636470add5cb300aac46a412cf8",
     githubContentHash: "a".repeat(64),
+    clawhubScan: { status: "clean", checkedAt: 123 },
     sourceContentHash: "b".repeat(64),
     upstreamInstalls: 100,
     lastObservedAt: Date.now() - 60000,

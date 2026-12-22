@@ -659,6 +659,7 @@ function makeCatalogItem(
 
 function makeSkillsShAliasTarget(scanStatus: "clean" | "suspicious" = "clean", slug = "html") {
   return {
+    clawhubScan: { checkedAt: 123 },
     source: { repo: "patrick-erichsen/skills", defaultBranch: "main" },
     skill: {
       slug,
@@ -4284,7 +4285,7 @@ describe("httpApiV1 handlers", () => {
     });
   });
 
-  it("skill install resolver returns the exact unscanned skills.sh GitHub descriptor", async () => {
+  it("skill install resolver returns the exact scanned skills.sh GitHub descriptor", async () => {
     vi.stubEnv("CLAWHUB_ENV", "test");
     vi.stubEnv("CLAWHUB_SKILLS_SH_ROLLOUT_MODE", "test");
     const runQuery = vi.fn(async (_query: unknown, args: Record<string, unknown>) => {
@@ -4320,7 +4321,7 @@ describe("httpApiV1 handlers", () => {
         source: "skills.sh",
         reference: "skills-sh:patrick-erichsen/skills/html",
       },
-      trust: { clawhubScan: "unscanned", label: "Not scanned by ClawHub" },
+      trust: { clawhubScan: "scanned", label: "Scanned by ClawHub" },
       canonicalRef: null,
     });
     expect(runQuery).toHaveBeenCalledTimes(3);
@@ -4404,7 +4405,7 @@ describe("httpApiV1 handlers", () => {
     expect(runQuery).toHaveBeenCalledTimes(1);
   });
 
-  it("skill verification returns the explicit unscanned skills.sh failure envelope", async () => {
+  it("skill verification returns the explicit scanned skills.sh success envelope", async () => {
     vi.stubEnv("CLAWHUB_ENV", "test");
     vi.stubEnv("CLAWHUB_SKILLS_SH_ROLLOUT_MODE", "test");
     const runQuery = vi.fn(async (_query: unknown, args: Record<string, unknown>) => {
@@ -4426,9 +4427,9 @@ describe("httpApiV1 handlers", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({
       schema: "clawhub.skill.verify.v1",
-      ok: false,
-      decision: "fail",
-      reasons: ["Not scanned by ClawHub"],
+      ok: true,
+      decision: "pass",
+      reasons: [],
       slug: "skills-sh:patrick-erichsen/skills/html",
       displayName: "HTML Artifact Chooser",
       pageUrl: "https://example.com/skills-sh/patrick-erichsen/skills/html",
@@ -4437,16 +4438,16 @@ describe("httpApiV1 handlers", () => {
         reference: "skills-sh:patrick-erichsen/skills/html",
       },
       security: {
-        status: "unscanned",
-        passed: false,
-        clawhubScan: "unscanned",
-        label: "Not scanned by ClawHub",
+        status: "clean",
+        passed: true,
+        clawhubScan: "scanned",
+        label: "Scanned by ClawHub",
       },
     });
     expect(runQuery).toHaveBeenCalledTimes(3);
   });
 
-  it("skill verification preserves a scanned GitHub alias while failing suspicious trust", async () => {
+  it("skill verification denies a suspicious skills.sh native alias", async () => {
     vi.stubEnv("CLAWHUB_ENV", "test");
     vi.stubEnv("CLAWHUB_SKILLS_SH_ROLLOUT_MODE", "test");
     const runQuery = vi.fn(async (_query: unknown, args: Record<string, unknown>) => {
@@ -4461,32 +4462,7 @@ describe("httpApiV1 handlers", () => {
       ),
     );
 
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toMatchObject({
-      schema: "clawhub.skill.verify.v1",
-      ok: false,
-      decision: "fail",
-      reasons: ["security.status_not_clean"],
-      slug: "html",
-      pageUrl: "https://example.com/openclaw/skills/html",
-      provenance: {
-        source: "skills.sh",
-        reference: "skills-sh:patrick-erichsen/skills/html",
-      },
-      artifact: {
-        sourceFingerprint: "c".repeat(64),
-        bundleFingerprints: [],
-        files: [],
-      },
-      security: {
-        status: "suspicious",
-        passed: false,
-        verdict: "suspicious",
-        clawhubScan: "scanned",
-        label: "Scanned by ClawHub",
-      },
-      canonicalRef: "@openclaw/html",
-    });
+    expect(response.status).toBe(404);
     expect(runQuery).toHaveBeenCalledTimes(2);
   });
 

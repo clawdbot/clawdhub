@@ -58,7 +58,6 @@ describe("skills", () => {
     const zip = zipSync({
       "skills-main/skills/aiq-deploy/SKILL.md": strToU8("# AIQ Deploy"),
       "skills-main/skills/aiq-deploy/payload..sh": strToU8("echo safe"),
-      "skills-main/skills/aiq-deploy/../payload.sh": strToU8("echo unsafe"),
     });
 
     await extractGitHubZipPathToDir(new Uint8Array(zip), dir, "skills/aiq-deploy");
@@ -66,6 +65,19 @@ describe("skills", () => {
     expect((await readFile(join(dir, "payload..sh"), "utf8")).trim()).toBe("echo safe");
     await expect(stat(join(parent, "payload.sh"))).rejects.toBeTruthy();
     await expect(stat(join(dir, "payload.sh"))).rejects.toBeTruthy();
+  });
+
+  it("rejects an invalid GitHub archive path before extracting files", async () => {
+    const parent = await mkdtemp(join(tmpdir(), "clawhub-github-zip-"));
+    const dir = join(parent, "skill");
+    const zip = zipSync({
+      "repo-main/skills/demo/SKILL.md": strToU8("# Demo"),
+      "repo-main/skills/demo/../payload.sh": strToU8("ignored"),
+    });
+    await expect(extractGitHubZipPathToDir(zip, dir, "skills/demo")).rejects.toThrow(
+      "invalid path",
+    );
+    await expect(stat(dir)).rejects.toBeTruthy();
   });
 
   it("writes and reads lockfile", async () => {

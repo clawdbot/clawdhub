@@ -149,7 +149,7 @@ if (
 ) {
   throw new Error("Public API first-page fields differ from the owned snapshot readback");
 }
-const assertions = assertFirstPageContract(publicSample);
+const assertions = assertFirstPageContract(publicSample, true);
 const materializedSample = materialization.sample as Array<{ id: string }>;
 if (
   JSON.stringify(materializedSample.map((row) => row.id)) !== JSON.stringify(orderedIds(firstPage))

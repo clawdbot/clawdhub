@@ -747,6 +747,7 @@ function makePublicPublisherVisibilityCtx(options?: {
         if (id === "users:proof-banned-builder") return linkedUser;
         if (id === "publishers:proof-banned-builder") return publisher;
         if (id === "skills:demo") return skill;
+        if (id === githubSource._id) return githubSource;
         return null;
       }),
       query,
@@ -4368,7 +4369,11 @@ describe("publishers membership controls", () => {
     let packages: Array<{ channel: string; stats: { versions: number } }> | undefined;
     const ctx = {
       db: {
-        get: vi.fn(async (id: string) => (id === "publishers:nvidia" ? publisher : null)),
+        get: vi.fn(async (id: string) => {
+          if (id === "publishers:nvidia") return publisher;
+          if (id === githubSource._id) return githubSource;
+          return null;
+        }),
         query: vi.fn((table: string) => ({
           withIndex: vi.fn((indexName: string, buildQuery: (q: unknown) => unknown) => {
             const fields = captureIndexFields(buildQuery);

@@ -15,6 +15,7 @@ import {
   isSkillsShMirrorSourceEligible,
   skillsShMirrorPublicationFlags,
 } from "./lib/skillsShPublicVisibility";
+import { getSkillsShSecurityHold } from "./lib/skillsShSecurityHold";
 
 const CONTROL_KEY = "global";
 const MAX_BATCH_SIZE = 100;
@@ -196,7 +197,8 @@ export const reconcileEligibilityBatchInternal = internalMutation({
     let hiddenEligible = 0;
     let unsafePublished = 0;
     for (const digest of page.page) {
-      const expected = skillsShMirrorPublicationFlags(digest);
+      const securityHold = digest.securityHold ?? getSkillsShSecurityHold(digest);
+      const expected = { ...skillsShMirrorPublicationFlags(digest), securityHold };
       if (expected.publicVisible) eligible += 1;
       if (expected.publicVisible && (!digest.publicVisible || !digest.installable)) {
         hiddenEligible += 1;
@@ -206,7 +208,8 @@ export const reconcileEligibilityBatchInternal = internalMutation({
       }
       if (
         digest.publicVisible === expected.publicVisible &&
-        digest.installable === expected.installable
+        digest.installable === expected.installable &&
+        digest.securityHold === expected.securityHold
       ) {
         continue;
       }
@@ -839,6 +842,8 @@ export const getAuditPageInternal = internalQuery({
       claimRetrying: 0,
       cooldownPending: 0,
       cooldownHeld: 0,
+      securityHeld: 0,
+      missingSecurityHold: 0,
       eligiblePublished: 0,
       hiddenEligible: 0,
       unsafePublished: 0,
@@ -858,6 +863,9 @@ export const getAuditPageInternal = internalQuery({
       // reason a source-eligible row stays unpublished.
       const cooldownPending = sourceEligible && !eligible && digest.claimStatus === undefined;
       const published = digest.publicVisible && digest.installable;
+      const securityHold = digest.securityHold ?? getSkillsShSecurityHold(digest);
+      if (securityHold) counts.securityHeld += 1;
+      if (securityHold && !digest.securityHold) counts.missingSecurityHold += 1;
       if (digest.active) counts.active += 1;
       if (sourceEligible) counts.sourceEligible += 1;
       if (eligible) counts.eligible += 1;
@@ -928,6 +936,8 @@ async function audit(
     claimRetrying: 0,
     cooldownPending: 0,
     cooldownHeld: 0,
+    securityHeld: 0,
+    missingSecurityHold: 0,
     eligiblePublished: 0,
     hiddenEligible: 0,
     unsafePublished: 0,

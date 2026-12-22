@@ -1,5 +1,52 @@
-export function makePublicSkillsShDigest() {
+import type { Doc, Id } from "../../../convex/_generated/dataModel";
+import {
+  buildSkillsShCanonicalGitHubRepo,
+  type SkillsShMirrorDigest,
+} from "../../../convex/lib/skillsShMirrorPublic";
+
+export function makeSkillsShMirrorScan(
+  digest: Pick<
+    SkillsShMirrorDigest,
+    | "owner"
+    | "repo"
+    | "canonicalRepoUrl"
+    | "githubPath"
+    | "githubCommit"
+    | "sourceContentHash"
+    | "displayName"
+    | "searchSummary"
+  >,
+  githubContentHash = digest.sourceContentHash,
+): Doc<"skillsShMirrorDigests">["scan"] {
+  const repo = buildSkillsShCanonicalGitHubRepo(digest);
+  if (
+    !repo ||
+    !digest.githubPath ||
+    !digest.githubCommit ||
+    !digest.sourceContentHash ||
+    !githubContentHash
+  )
+    return undefined;
   return {
+    kind: "clawscan",
+    requestId: "900000skillScanRequests" as Id<"skillScanRequests">,
+    jobId: "900001securityScanJobs" as Id<"securityScanJobs">,
+    repo,
+    path: digest.githubPath,
+    commit: digest.githubCommit,
+    sourceContentHash: digest.sourceContentHash,
+    githubContentHash,
+    markdownPath: `${digest.githubPath}/SKILL.md`,
+    markdownSha256: "d".repeat(64),
+    displayName: digest.displayName,
+    summary: digest.searchSummary,
+    status: "clean",
+    completedAt: 123,
+  };
+}
+
+export function makePublicSkillsShDigest() {
+  const digest = {
     externalId: "patrick-erichsen/skills/html",
     sourceType: "github" as const,
     owner: "patrick-erichsen",
@@ -23,4 +70,5 @@ export function makePublicSkillsShDigest() {
     installable: true,
     lastObservedAt: 123,
   };
+  return { ...digest, scan: makeSkillsShMirrorScan(digest) };
 }

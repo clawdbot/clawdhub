@@ -1296,7 +1296,9 @@ describe("skills.sh Vercel source boundary", () => {
           JSON.stringify({
             truncated: false,
             tree: [
+              { path: "skills/html", type: "tree", sha: "a".repeat(40) },
               { path: "skills/html/SKILL.md", type: "blob", sha: blobSha },
+              { path: "skills\\html", type: "tree", sha: "b".repeat(40) },
               { path: "README.md", type: "blob", sha: "f".repeat(40) },
             ],
           }),
@@ -1331,6 +1333,7 @@ describe("skills.sh Vercel source boundary", () => {
         expect.objectContaining({
           githubPath: "skills/html",
           githubCommit: commit,
+          githubTreeSha: "a".repeat(40),
         }),
       ],
       sourceRequests: 2,

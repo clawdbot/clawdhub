@@ -1,3 +1,8 @@
+import {
+  findPortablePathCollision,
+  isSafeTemplatePackagePath,
+  portablePathKey,
+} from "clawhub-schema/templatePaths";
 import { ConvexError, v } from "convex/values";
 import { unzipSync, type UnzipFileInfo } from "fflate";
 import { internal } from "./_generated/api";
@@ -51,10 +56,15 @@ import {
   getSkillSlugAliasBySlugForPublisher,
 } from "./lib/skills/slugResolution";
 import { getPublicSkillVisibilityDelta } from "./lib/skillSafety";
-import { chunkSkillScanRequestFiles } from "./lib/skillScanRequestFiles";
+import {
+  chunkSkillScanRequestFiles,
+  MAX_SKILL_SCAN_REQUEST_HYDRATED_FILES,
+} from "./lib/skillScanRequestFiles";
 import { syncSkillSearchDigestForSkill } from "./lib/skillSearchDigest";
 import { assertValidSkillSlug } from "./lib/skillSlugValidator";
 import { getSkillsShFixtureEnvironmentPolicy } from "./lib/skillsShCatalogEnvironment";
+import { getSkillsShMirrorScanTarget } from "./lib/skillsShMirrorPublic";
+import { getGitHubRepositorySecurityHold } from "./lib/skillsShSecurityHold";
 import { createInitialSkillStats } from "./lib/skillStats";
 import { enqueueNvidiaSkillEvaluation } from "./skillEvaluations";
 
@@ -266,6 +276,8 @@ export async function getArchiveScanBySkillAndContentHashHandler(
     if (
       scan &&
       source &&
+      !getGitHubRepositorySecurityHold(preferredCandidate.githubRepo ?? source.repo) &&
+      !getGitHubRepositorySecurityHold(source.repo) &&
       scan.skillId === skill._id &&
       scan.contentHash === preferredCandidate.githubContentHash &&
       scan.status === preferredCandidate.scanStatus
@@ -292,7 +304,12 @@ export async function getArchiveScanBySkillAndContentHashHandler(
     return null;
   }
   const source = await ctx.db.get(skill.githubSourceId);
-  if (!source) return null;
+  if (
+    !source ||
+    getGitHubRepositorySecurityHold(skill.githubCurrentRepo ?? source.repo) ||
+    getGitHubRepositorySecurityHold(source.repo)
+  )
+    return null;
   const scans = await ctx.db
     .query("githubSkillScans")
     .withIndex("by_skill_and_content_hash", (q) =>
@@ -733,6 +750,9 @@ export async function applyGitHubSkillSourceSyncHandler(
 ): Promise<SyncOneResult> {
   const now = args.now ?? Date.now();
   const repo = normalizeRepo(args.repo);
+  if (getGitHubRepositorySecurityHold(repo)) {
+    throw new ConvexError("GitHub repository is under a ClawHub security hold.");
+  }
   if (!isLegacyNvidiaSkillSource(repo)) {
     return await applyGenericGitHubSkillSourceSyncHandler(ctx, {
       ...args,
@@ -2450,6 +2470,120 @@ export const applyGitHubSkillVerificationResultInternal = internalMutation({
   handler: applyGitHubSkillVerificationResultHandler,
 });
 
+export async function admitSkillsShMirrorScanHandler(
+  ctx: ActionCtx,
+  args: { externalId: string; actorUserId: Id<"users">; force?: boolean },
+): Promise<{ requestId: Id<"skillScanRequests">; jobId: Id<"securityScanJobs">; reused: boolean }> {
+  const [actor, digest] = (await Promise.all([
+    ctx.runQuery(internal.users.getByIdInternal, { userId: args.actorUserId }),
+    ctx.runQuery(internal.skillsShMirror.getByExternalIdInternal, { externalId: args.externalId }),
+  ])) as [Doc<"users"> | null, Doc<"skillsShMirrorDigests"> | null];
+  if (!actor || actor.deletedAt || actor.deactivatedAt) throw new ConvexError("Unauthorized");
+  assertAdmin(actor);
+  const target = digest && getSkillsShMirrorScanTarget(digest);
+  if (!digest || !target) throw new ConvexError("skills.sh mirror scan target is ineligible");
+  const { repo, path, commit, sourceContentHash } = target;
+  const metadata = await fetchPublicGitHubRepoMetadata(repo, fetch);
+  if (metadata.repo.toLowerCase() !== repo || !metadata.ownerId || !metadata.repositoryId) {
+    throw new ConvexError("skills.sh canonical GitHub repository changed");
+  }
+  const { snapshot, entries } = await fetchGitHubSkillSourceSnapshotWithEntries(
+    ctx,
+    {
+      repo,
+      ref: commit,
+      defaultBranch: metadata.defaultBranch,
+    },
+    fetch,
+    true,
+  );
+  if (snapshot.commit !== commit) throw new ConvexError("skills.sh GitHub commit changed");
+  const skill = snapshot.skills.find((candidate) => candidate.path === path);
+  if (!skill) throw new ConvexError("skills.sh GitHub folder has no eligible SKILL.md");
+  const folderEntries = listGitHubSkillFolderEntries(entries, path);
+  const paths = folderEntries.map(([relativePath]) => relativePath);
+  if (
+    paths.some((relativePath) => {
+      const segments = relativePath.split("/");
+      return (
+        !isSafeTemplatePackagePath(relativePath) ||
+        [".git", ".clawhub", ".clawdhub"].includes(portablePathKey(segments[0]!)) ||
+        segments.some((part) => /^(?:conin\$|conout\$|(?:com|lpt)[¹²³])(?:\.|$)/i.test(part))
+      );
+    })
+  ) {
+    throw new ConvexError("skills.sh GitHub folder contains an unsafe install path");
+  }
+  if (findPortablePathCollision(paths))
+    throw new ConvexError("skills.sh GitHub folder contains conflicting install paths");
+  if (paths.length > MAX_SKILL_SCAN_REQUEST_HYDRATED_FILES) {
+    throw new ConvexError("skills.sh scan file count exceeds the hydration limit");
+  }
+  // The worker must be able to hydrate the complete manifest. Use a conservative storage ID
+  // estimate before writing any blobs; every persisted chunk also enforces the actual byte limit.
+  chunkSkillScanRequestFiles(
+    folderEntries.map(([relativePath, bytes]) => ({
+      path: relativePath,
+      size: bytes.byteLength,
+      storageId: "0".repeat(64) as Id<"_storage">,
+      sha256: "0".repeat(64),
+    })),
+  );
+  const markdownBytes = entries[skill.skillMarkdownPath];
+  if (!markdownBytes) throw new ConvexError("skills.sh pinned SKILL.md is missing");
+  const markdownSha256 = await sha256Hex(markdownBytes);
+  const truncated = markdownBytes.byteLength > 64 * 1024;
+  const markdown = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+    markdownBytes.subarray(0, 64 * 1024),
+    { stream: truncated },
+  );
+  const revalidated = await revalidateGitHubRepoMetadata(metadata, fetch);
+  if (revalidated.repo.toLowerCase() !== repo) {
+    throw new ConvexError("skills.sh canonical GitHub repository changed");
+  }
+  const prepared = (await ctx.runMutation(internal.securityScan.prepareSkillsShMirrorScanInternal, {
+    actorUserId: args.actorUserId,
+    digestId: digest._id,
+    repo,
+    path,
+    commit,
+    sourceContentHash,
+    githubContentHash: skill.contentHash,
+    markdownPath: skill.skillMarkdownPath,
+    markdownSha256,
+    markdown,
+    markdownBytes: markdownBytes.byteLength,
+    truncated,
+    force: args.force,
+    displayName: skill.displayName,
+    summary: skill.summary,
+    fileCount: paths.length,
+  })) as { requestId: Id<"skillScanRequests">; jobId?: Id<"securityScanJobs">; reused: boolean };
+  if (prepared.reused) {
+    if (!prepared.jobId) throw new ConvexError("skills.sh mirror scan job linkage missing");
+    return { requestId: prepared.requestId, jobId: prepared.jobId, reused: true };
+  }
+  try {
+    let chunkIndex = 0;
+    await storeGitHubSkillScanFileChunks(ctx, entries, path, async (files) => {
+      await ctx.runMutation(internal.securityScan.appendGitHubSkillScanRequestFilesInternal, {
+        requestId: prepared.requestId,
+        chunkIndex,
+        files,
+      });
+      chunkIndex += 1;
+    });
+    return (await ctx.runMutation(internal.securityScan.finalizeSkillsShMirrorScanInternal, {
+      requestId: prepared.requestId,
+    })) as { requestId: Id<"skillScanRequests">; jobId: Id<"securityScanJobs">; reused: boolean };
+  } catch (error) {
+    await ctx.runMutation(internal.securityScan.abortSkillsShMirrorScanPreparationInternal, {
+      requestId: prepared.requestId,
+    });
+    throw error;
+  }
+}
+
 export async function verifyGitHubSkillHandler(
   ctx: ActionCtx,
   args: { skillId: Id<"skills">; contentHash: string; force?: boolean },
@@ -3016,13 +3150,14 @@ async function fetchGitHubSkillSourceSnapshotWithEntries(
     defaultBranch: string;
   },
   fetcher: typeof fetch = fetch,
+  strictArchive = false,
 ) {
   const normalizedRepo = normalizeRepo(repo);
   const parsed = buildGitHubSourceImport(normalizedRepo, ref);
   const gitHubFetcher = buildGitHubSkillSourceFetch(fetcher);
   const resolved = await resolveGitHubCommit(parsed, gitHubFetcher);
   const zipBytes = await fetchGitHubZipBytes(resolved, gitHubFetcher);
-  const entries = stripGitHubZipRoot(unzipToEntries(zipBytes));
+  const entries = stripGitHubZipRoot(unzipToEntries(zipBytes, MAX_FILE_COUNT, strictArchive));
   const snapshot = await buildGitHubSkillSourceSnapshot({
     repo: normalizedRepo,
     defaultBranch,
@@ -3133,6 +3268,9 @@ async function fetchPublicGitHubRepoMetadata(
   fetcher: typeof fetch,
 ): Promise<GitHubRepoMetadata> {
   const normalizedRepo = normalizeRepo(repo);
+  if (getGitHubRepositorySecurityHold(normalizedRepo)) {
+    throw new ConvexError("GitHub repository is under a ClawHub security hold.");
+  }
   const [owner, repoName] = normalizedRepo.split("/") as [string, string];
   const response = await fetcher(
     `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}`,
@@ -3162,10 +3300,14 @@ async function fetchPublicGitHubRepoMetadata(
     typeof body.default_branch === "string" && body.default_branch.trim()
       ? body.default_branch.trim()
       : DEFAULT_BRANCH;
+  const canonicalRepo = normalizeRepo(fullName || normalizedRepo);
+  if (getGitHubRepositorySecurityHold(canonicalRepo)) {
+    throw new ConvexError("GitHub repository is under a ClawHub security hold.");
+  }
   return {
     ...(repositoryId ? { repositoryId } : {}),
     ...(ownerId ? { ownerId } : {}),
-    repo: normalizeRepo(fullName || normalizedRepo),
+    repo: canonicalRepo,
     defaultBranch,
   };
 }
@@ -3240,8 +3382,12 @@ function getGitHubSkillSourceHostname(input: RequestInfo | URL) {
   }
 }
 
-function unzipToEntries(zipBytes: Uint8Array, maxFileCount = MAX_FILE_COUNT) {
-  const limits = createZipEntryLimitFilter(maxFileCount);
+function unzipToEntries(
+  zipBytes: Uint8Array,
+  maxFileCount = MAX_FILE_COUNT,
+  strictArchive = false,
+) {
+  const limits = createZipEntryLimitFilter(maxFileCount, strictArchive);
   const entries = unzipSync(zipBytes, {
     filter: (file) => limits.accept(file),
   });
@@ -3258,7 +3404,8 @@ function unzipToEntries(zipBytes: Uint8Array, maxFileCount = MAX_FILE_COUNT) {
   return out;
 }
 
-function createZipEntryLimitFilter(maxFileCount: number) {
+function createZipEntryLimitFilter(maxFileCount: number, strictArchive = false) {
+  const seen = new Set<string>();
   let fileCount = 0;
   let totalBytes = 0;
   return {
@@ -3269,6 +3416,12 @@ function createZipEntryLimitFilter(maxFileCount: number) {
 
       const normalizedPath = normalizeRepoPath(file.name);
       if (!normalizedPath) throw new ConvexError("Repo archive contains an invalid path");
+      if (strictArchive) {
+        if (normalizedPath !== file.name || /\p{Cc}/u.test(file.name) || seen.has(normalizedPath)) {
+          throw new ConvexError("Repo archive contains an ambiguous or duplicate path");
+        }
+        seen.add(normalizedPath);
+      }
       if (isMacJunkPath(normalizedPath)) return false;
 
       if (file.originalSize > MAX_SINGLE_FILE_BYTES) {

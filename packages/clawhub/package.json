@@ -1,6 +1,6 @@
 {
   "name": "clawhub",
-  "version": "0.28.0",
+  "version": "0.28.1",
   "description": "ClawHub CLI \\u2014 install, update, search, and publish skills plus OpenClaw packages.",
   "homepage": "https://clawhub.ai",
   "bugs": {
@@ -48,6 +48,7 @@
     "mime": "4.1.2",
     "ora": "10.0.0",
     "p-retry": "9.0.0",
+    "proper-lockfile": "4.1.2",
     "semver": "7.8.6",
     "undici": "7.30.5",
     "unicode-case-folding": "2.1.0",
@@ -55,6 +56,7 @@
   },
   "devDependencies": {
     "@types/node": "26.6.12",
+    "@types/proper-lockfile": "4.1.4",
     "@typescript/native": "npm:typescript@7.0.2",
     "typescript": "6.0.3"
   },

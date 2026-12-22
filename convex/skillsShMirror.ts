@@ -21,7 +21,9 @@ import {
   planSkillsShMirrorVersionObservation,
   type SkillsShMirrorCooldownState,
 } from "./lib/skillsShMirrorCooldown";
+import { isCurrentSkillsShMirrorScan } from "./lib/skillsShMirrorPublic";
 import { skillsShMirrorFreshObservationFlags } from "./lib/skillsShPublicVisibility";
+import { getSkillsShSecurityHold } from "./lib/skillsShSecurityHold";
 
 const CONTROL_KEY = "global";
 const TEST_ENABLE_CONFIRM = "enable-skills-sh-mirror-test";
@@ -279,6 +281,7 @@ function normalizeRow(row: MirrorRow): MirrorRow {
     canonicalRepoUrl: row.canonicalRepoUrl?.trim(),
     githubPath: row.githubPath?.trim(),
     githubCommit: row.githubCommit?.trim().toLowerCase(),
+    githubTreeSha: row.githubTreeSha?.trim().toLowerCase(),
     sourceContentHash: row.sourceContentHash?.trim().toLowerCase(),
     upstreamSourceType: row.upstreamSourceType.trim().toLowerCase(),
     upstreamScanners: {
@@ -359,20 +362,27 @@ function prefixUpperBound(prefix: string) {
   return `${prefix}\uffff`;
 }
 
-function searchFields(row: MirrorRow) {
+export function skillsShMirrorSearchFields(
+  row: Pick<
+    MirrorRow,
+    | "slug"
+    | "displayName"
+    | "owner"
+    | "repo"
+    | "sourceHost"
+    | "inferredCategories"
+    | "inferredTopics"
+  >,
+  searchSummary: string | undefined,
+) {
   const normalizedSlug = normalizedSearchText(row.slug);
   const normalizedDisplayName = normalizedSearchText(row.displayName);
-  const searchSummary = row.detail?.content
-    .replace(/^---[\s\S]*?---\s*/u, "")
-    .replace(/\s+/gu, " ")
-    .trim()
-    .slice(0, 512);
   return {
     normalizedSlug,
     normalizedSlugFirstToken: getMirrorFirstSearchToken(row.slug),
     normalizedDisplayName,
     normalizedDisplayNameFirstToken: getMirrorFirstSearchToken(row.displayName),
-    ...(searchSummary ? { searchSummary } : {}),
+    searchSummary,
     searchText: [
       row.displayName,
       row.slug,
@@ -388,6 +398,15 @@ function searchFields(row: MirrorRow) {
   };
 }
 
+function searchFields(row: MirrorRow) {
+  const summary = row.detail?.content
+    .replace(/^---[\s\S]*?---\s*/u, "")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .slice(0, 512);
+  return skillsShMirrorSearchFields(row, summary || undefined);
+}
+
 // Inserts omit absent optional fields; patches pass undefined to clear them.
 function definedCooldownState(state: SkillsShMirrorCooldownState) {
   return {
@@ -395,8 +414,14 @@ function definedCooldownState(state: SkillsShMirrorCooldownState) {
     ...(state.versionCooldownSatisfiedAt !== undefined
       ? { versionCooldownSatisfiedAt: state.versionCooldownSatisfiedAt }
       : {}),
+    ...(state.versionGithubIdentity !== undefined
+      ? { versionGithubIdentity: state.versionGithubIdentity }
+      : {}),
     ...(state.pendingContentHash !== undefined
       ? { pendingContentHash: state.pendingContentHash }
+      : {}),
+    ...(state.pendingGithubIdentity !== undefined
+      ? { pendingGithubIdentity: state.pendingGithubIdentity }
       : {}),
     ...(state.pendingFirstObservedAt !== undefined
       ? { pendingFirstObservedAt: state.pendingFirstObservedAt }
@@ -415,6 +440,7 @@ function newMirrorDigest(
   const digest = {
     externalId: row.externalId,
     sourceType: row.sourceType,
+    securityHold: getSkillsShSecurityHold(row),
     upstreamSourceType: row.upstreamSourceType,
     ...(row.owner ? { owner: row.owner } : {}),
     ...(row.repo ? { repo: row.repo } : {}),
@@ -426,6 +452,7 @@ function newMirrorDigest(
     ...(row.canonicalRepoUrl ? { canonicalRepoUrl: row.canonicalRepoUrl } : {}),
     ...(row.githubPath ? { githubPath: row.githubPath } : {}),
     ...(row.githubCommit ? { githubCommit: row.githubCommit } : {}),
+    ...(row.githubTreeSha ? { githubTreeSha: row.githubTreeSha } : {}),
     ...(row.sourceContentHash ? { sourceContentHash: row.sourceContentHash } : {}),
     upstreamInstalls: row.upstreamInstalls,
     upstreamScanners: row.upstreamScanners,
@@ -460,6 +487,10 @@ function newMirrorDigest(
   };
 }
 
+function observedSecurityHold(existing: Doc<"skillsShMirrorDigests">, row: MirrorRow) {
+  return existing.securityHold ?? getSkillsShSecurityHold(existing) ?? getSkillsShSecurityHold(row);
+}
+
 function mirrorDigestPatch(
   row: MirrorRow,
   existing: Doc<"skillsShMirrorDigests">,
@@ -472,6 +503,7 @@ function mirrorDigestPatch(
   const digest = {
     externalId: row.externalId,
     sourceType: row.sourceType,
+    securityHold: observedSecurityHold(existing, row),
     upstreamSourceType: row.upstreamSourceType,
     owner: row.owner,
     repo: row.repo,
@@ -483,6 +515,7 @@ function mirrorDigestPatch(
     canonicalRepoUrl: row.canonicalRepoUrl,
     githubPath: row.githubPath,
     githubCommit: row.githubCommit,
+    githubTreeSha: row.githubTreeSha,
     sourceContentHash: row.sourceContentHash,
     upstreamInstalls: row.upstreamInstalls,
     upstreamScanners: row.upstreamScanners,
@@ -506,11 +539,23 @@ function mirrorDigestPatch(
     updatedAt: now,
     ...cooldown,
   };
+  // An upstream observation cannot replace a scanned GitHub presentation or revive a stale scan.
+  const scan = isCurrentSkillsShMirrorScan({ ...existing, ...digest }) ? existing.scan : undefined;
+  const verified = scan
+    ? {
+        displayName: scan.displayName,
+        ...skillsShMirrorSearchFields({ ...row, displayName: scan.displayName }, scan.summary),
+      }
+    : {};
   return {
     ...digest,
+    ...verified,
+    scan,
     ...skillsShMirrorFreshObservationFlags({
       ...existing,
       ...digest,
+      ...verified,
+      scan,
       active: true,
       publicVisible: false,
       installable: false,
@@ -519,8 +564,8 @@ function mirrorDigestPatch(
 }
 
 // The published version stays exactly as stored while newer upstream content
-// waits out the cooldown. Only observation bookkeeping and the install counter
-// move, so the row survives reconciliation and keeps its current ranking data.
+// waits out the cooldown. A newly observed incident hold also blocks the old
+// version, even when its pinned source and scan would still qualify.
 function heldMirrorDigestPatch(
   row: MirrorRow,
   existing: Doc<"skillsShMirrorDigests">,
@@ -531,6 +576,7 @@ function heldMirrorDigestPatch(
   cooldown: SkillsShMirrorCooldownState,
 ) {
   const digest = {
+    securityHold: observedSecurityHold(existing, row),
     upstreamSourceType: row.upstreamSourceType,
     upstreamInstalls: row.upstreamInstalls,
     sourceFreshnessStatus: "observed-only" as const,
@@ -660,6 +706,7 @@ function observationFingerprint(row: MirrorRow) {
     canonicalRepoUrl: row.canonicalRepoUrl ?? null,
     githubPath: row.githubPath ?? null,
     githubCommit: row.githubCommit ?? null,
+    ...(row.githubTreeSha ? { githubTreeSha: row.githubTreeSha } : {}),
     sourceContentHash: row.sourceContentHash ?? null,
     upstreamInstalls: row.upstreamInstalls,
     upstreamScanners: row.upstreamScanners,
@@ -682,6 +729,7 @@ function validMirrorRow(row: MirrorRow, maxDetailBytes: number) {
     Number.isSafeInteger(row.upstreamInstalls) &&
     row.upstreamInstalls >= 0 &&
     (row.sourceContentHash === undefined || /^[a-f0-9]{64}$/.test(row.sourceContentHash)) &&
+    (row.githubTreeSha === undefined || /^[a-f0-9]{40}$/.test(row.githubTreeSha)) &&
     validScanner(row.upstreamScanners.genAgentTrustHub) &&
     validScanner(row.upstreamScanners.socket) &&
     validScanner(row.upstreamScanners.snyk) &&
@@ -834,7 +882,7 @@ async function syncMirrorDetail(
   let writes = 0;
   if (!args.row.detail) {
     args.counts.detailsMissing += 1;
-    if (existingDetail) {
+    if (existingDetail && !existingDetail.verifiedContent) {
       await ctx.db.delete(existingDetail._id);
       writes += 1;
     }
@@ -917,6 +965,11 @@ async function upsertHydratedMirrorRow(
     args.counts.rejected += 1;
     args.counts.quarantined += 1;
     args.counts.conflicts += 1;
+    const securityHold = observedSecurityHold(existing, args.row);
+    if (securityHold !== existing.securityHold) {
+      await ctx.db.patch(existing._id, { securityHold, updatedAt: args.now });
+      writes += 1;
+    }
     return { hydrated: false, reads, writes: writes + 1 };
   }
   if (
@@ -935,6 +988,7 @@ async function upsertHydratedMirrorRow(
       createdAt: args.now,
     });
     await ctx.db.patch(existing._id, {
+      securityHold: observedSecurityHold(existing, args.row),
       sourceFreshnessStatus: "stale",
       staleQuarantineReason: "same-run-drift",
       publicVisible: false,
@@ -949,7 +1003,7 @@ async function upsertHydratedMirrorRow(
 
   const cooldown = planSkillsShMirrorVersionObservation({
     existing,
-    contentHash: args.row.sourceContentHash,
+    observation: args.row,
     now: args.now,
     cooldownDays: args.cooldownDays,
   });
@@ -1646,6 +1700,11 @@ export const processBatchInternal = internalMutation({
         counts.rejected += 1;
         counts.quarantined += 1;
         counts.conflicts += 1;
+        const securityHold = observedSecurityHold(existing, row);
+        if (securityHold !== existing.securityHold) {
+          await ctx.db.patch(existing._id, { securityHold, updatedAt: now });
+          writes += 1;
+        }
         writes += 1;
         continue;
       }
@@ -1668,6 +1727,7 @@ export const processBatchInternal = internalMutation({
           createdAt: now,
         });
         await ctx.db.patch(existing._id, {
+          securityHold: observedSecurityHold(existing, row),
           sourceFreshnessStatus: "stale",
           staleQuarantineReason: "same-run-drift",
           publicVisible: false,
@@ -1683,7 +1743,7 @@ export const processBatchInternal = internalMutation({
 
       const cooldown = planSkillsShMirrorVersionObservation({
         existing,
-        contentHash: row.sourceContentHash,
+        observation: row,
         now,
         cooldownDays,
       });

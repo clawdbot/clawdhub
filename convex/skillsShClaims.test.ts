@@ -2,6 +2,7 @@
 /* @vitest-environment edge-runtime */
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { makeSkillsShMirrorScan } from "../src/__tests__/helpers/skillsShDigest";
 import { internal } from "./_generated/api";
 import schema from "./schema";
 import { applySkillsShTestClaimVerdictHandler, beginSkillsShClaimHandler } from "./skillsShClaims";
@@ -103,6 +104,14 @@ async function seedPendingFirstClaim(t: ReturnType<typeof convexTest>) {
       githubPath: "skills/html",
       githubCommit: COMMIT_A,
       sourceContentHash: HASH_A,
+      scan: makeSkillsShMirrorScan({
+        owner: "patrick-erichsen",
+        repo: "skills",
+        githubPath: "skills/html",
+        githubCommit: COMMIT_A,
+        sourceContentHash: HASH_A,
+        displayName: "HTML",
+      }),
       upstreamInstalls: 77,
       upstreamScanners: {
         genAgentTrustHub: { status: "pass" },
@@ -270,6 +279,14 @@ describe("skills.sh first-claim lifecycle", () => {
       await ctx.db.patch(ids.mirrorId, {
         githubCommit: COMMIT_B,
         sourceContentHash: HASH_B,
+        scan: makeSkillsShMirrorScan({
+          owner: "patrick-erichsen",
+          repo: "skills",
+          githubPath: "skills/html",
+          githubCommit: COMMIT_B,
+          sourceContentHash: HASH_B,
+          displayName: "HTML",
+        }),
         observationFingerprint: "b",
         updatedAt: 30,
       });

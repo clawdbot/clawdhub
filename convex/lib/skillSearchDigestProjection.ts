@@ -27,6 +27,7 @@ const SHARED_KEYS = [
   "forkOf",
   "latestVersionId",
   "installKind",
+  "githubCurrentRepo",
   "githubHasSkillCard",
   "githubCurrentStatus",
   "githubScanStatus",

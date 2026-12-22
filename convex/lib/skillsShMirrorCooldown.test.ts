@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   getSkillsShMirrorCooldownDays,
+  getSkillsShMirrorGithubVersion,
   hasSkillsShMirrorVersionAged,
   isSkillsShMirrorVersionCooldownSatisfied,
   planSkillsShMirrorVersionObservation,
@@ -53,7 +54,7 @@ describe("skills.sh mirror version cooldown", () => {
   it("keeps a first sighting unpublished", () => {
     const plan = planSkillsShMirrorVersionObservation({
       existing: null,
-      contentHash: HASH_A,
+      observation: { sourceContentHash: HASH_A },
       now: SUNDAY,
       cooldownDays: 7,
     });
@@ -74,7 +75,7 @@ describe("skills.sh mirror version cooldown", () => {
   it("publishes a first sighting immediately when the cooldown is off", () => {
     const plan = planSkillsShMirrorVersionObservation({
       existing: null,
-      contentHash: HASH_A,
+      observation: { sourceContentHash: HASH_A },
       now: SUNDAY,
       cooldownDays: 0,
     });
@@ -84,7 +85,7 @@ describe("skills.sh mirror version cooldown", () => {
   it("publishes the same content once it is seen again after the cooldown", () => {
     const early = planSkillsShMirrorVersionObservation({
       existing: digest(),
-      contentHash: HASH_A,
+      observation: { sourceContentHash: HASH_A },
       now: SATURDAY,
       cooldownDays: 7,
     });
@@ -92,7 +93,7 @@ describe("skills.sh mirror version cooldown", () => {
 
     const aged = planSkillsShMirrorVersionObservation({
       existing: digest(),
-      contentHash: HASH_A,
+      observation: { sourceContentHash: HASH_A },
       now: NEXT_SUNDAY_EARLIER_IN_DAY,
       cooldownDays: 7,
     });
@@ -110,7 +111,7 @@ describe("skills.sh mirror version cooldown", () => {
   it("restarts the wait when unpublished content changes", () => {
     const plan = planSkillsShMirrorVersionObservation({
       existing: digest(),
-      contentHash: HASH_B,
+      observation: { sourceContentHash: HASH_B },
       now: NEXT_SUNDAY_EARLIER_IN_DAY,
       cooldownDays: 7,
     });
@@ -133,7 +134,7 @@ describe("skills.sh mirror version cooldown", () => {
     });
     const first = planSkillsShMirrorVersionObservation({
       existing: published,
-      contentHash: HASH_B,
+      observation: { sourceContentHash: HASH_B },
       now: NEXT_SUNDAY_EARLIER_IN_DAY,
       cooldownDays: 7,
     });
@@ -150,7 +151,7 @@ describe("skills.sh mirror version cooldown", () => {
     const week = 7 * 24 * 60 * 60_000;
     const promoted = planSkillsShMirrorVersionObservation({
       existing: { ...published, ...first.state },
-      contentHash: HASH_B,
+      observation: { sourceContentHash: HASH_B },
       now: NEXT_SUNDAY_EARLIER_IN_DAY + week,
       cooldownDays: 7,
     });
@@ -175,7 +176,7 @@ describe("skills.sh mirror version cooldown", () => {
         pendingContentHash: HASH_B,
         pendingFirstObservedAt: NEXT_SUNDAY_EARLIER_IN_DAY,
       }),
-      contentHash: HASH_C,
+      observation: { sourceContentHash: HASH_C },
       now: NEXT_SUNDAY_EARLIER_IN_DAY + week,
       cooldownDays: 7,
     });
@@ -193,7 +194,7 @@ describe("skills.sh mirror version cooldown", () => {
         pendingContentHash: HASH_B,
         pendingFirstObservedAt: NEXT_SUNDAY_EARLIER_IN_DAY,
       }),
-      contentHash: HASH_A,
+      observation: { sourceContentHash: HASH_A },
       now: NEXT_SUNDAY_EARLIER_IN_DAY,
       cooldownDays: 7,
     });
@@ -218,7 +219,7 @@ describe("skills.sh mirror version cooldown", () => {
 
     const unchanged = planSkillsShMirrorVersionObservation({
       existing: legacy,
-      contentHash: HASH_A,
+      observation: { sourceContentHash: HASH_A },
       now: NEXT_SUNDAY_EARLIER_IN_DAY,
       cooldownDays: 7,
     });
@@ -228,7 +229,7 @@ describe("skills.sh mirror version cooldown", () => {
 
     const changed = planSkillsShMirrorVersionObservation({
       existing: legacy,
-      contentHash: HASH_B,
+      observation: { sourceContentHash: HASH_B },
       now: NEXT_SUNDAY_EARLIER_IN_DAY,
       cooldownDays: 7,
     });
@@ -248,18 +249,85 @@ describe("skills.sh mirror version cooldown", () => {
     expect(isSkillsShMirrorVersionCooldownSatisfied(legacy)).toBe(false);
     const sameWeek = planSkillsShMirrorVersionObservation({
       existing: legacy,
-      contentHash: HASH_A,
+      observation: { sourceContentHash: HASH_A },
       now: SATURDAY,
       cooldownDays: 7,
     });
     expect(sameWeek.state.versionCooldownSatisfiedAt).toBeUndefined();
     const nextWeek = planSkillsShMirrorVersionObservation({
       existing: legacy,
-      contentHash: HASH_A,
+      observation: { sourceContentHash: HASH_A },
       now: NEXT_SUNDAY_EARLIER_IN_DAY,
       cooldownDays: 7,
     });
     expect(nextWeek.state.versionCooldownSatisfiedAt).toBe(NEXT_SUNDAY_EARLIER_IN_DAY);
+  });
+
+  it("retains the cooldown across unrelated commits and restarts it for a changed folder", () => {
+    const original = {
+      sourceContentHash: HASH_A,
+      canonicalRepoUrl: "https://github.com/example/skills",
+      githubPath: "skills/demo",
+      githubCommit: "a".repeat(40),
+      githubTreeSha: "b".repeat(40),
+    };
+    const stored = digest({
+      ...original,
+      versionCooldownSatisfiedAt: SUNDAY,
+      versionGithubIdentity: getSkillsShMirrorGithubVersion(original),
+    });
+    const otherCommit = { ...original, githubCommit: "c".repeat(40) };
+    const unchanged = planSkillsShMirrorVersionObservation({
+      existing: stored,
+      observation: otherCommit,
+      now: NEXT_SUNDAY_EARLIER_IN_DAY,
+      cooldownDays: 7,
+    });
+    expect(unchanged.mode).toBe("apply");
+    expect(unchanged.state.versionCooldownSatisfiedAt).toBe(SUNDAY);
+    const newTree = { ...otherCommit, githubTreeSha: "d".repeat(40) };
+    const first = planSkillsShMirrorVersionObservation({
+      existing: stored,
+      observation: newTree,
+      now: NEXT_SUNDAY_EARLIER_IN_DAY,
+      cooldownDays: 7,
+    });
+    expect(first.mode).toBe("hold");
+    expect(first.state.pendingGithubIdentity).toBe(getSkillsShMirrorGithubVersion(newTree));
+    const next = planSkillsShMirrorVersionObservation({
+      existing: { ...stored, ...first.state },
+      observation: { ...newTree, githubTreeSha: "e".repeat(40) },
+      now: NEXT_SUNDAY_EARLIER_IN_DAY + 7 * 24 * 60 * 60_000,
+      cooldownDays: 7,
+    });
+    expect(next.mode).toBe("hold");
+    expect(next.state.pendingFirstObservedAt).toBeGreaterThan(first.state.pendingFirstObservedAt!);
+  });
+
+  it("uses only the latest pinned observation from older upstream-only cooldowns", () => {
+    const observation = {
+      sourceContentHash: HASH_A,
+      owner: "example",
+      repo: "skills",
+      githubPath: "skills/demo",
+      githubCommit: "a".repeat(40),
+    };
+    const prior = digest({
+      ...observation,
+      versionCooldownSatisfiedAt: SUNDAY,
+      lastObservedAt: SATURDAY,
+      publicVisible: true,
+      installable: true,
+    });
+    expect(isSkillsShMirrorVersionCooldownSatisfied(prior)).toBe(false);
+    const plan = planSkillsShMirrorVersionObservation({
+      existing: prior,
+      observation: { ...observation, githubTreeSha: "b".repeat(40) },
+      now: NEXT_SUNDAY_EARLIER_IN_DAY,
+      cooldownDays: 7,
+    });
+    expect(plan.state.versionFirstObservedAt).toBe(SATURDAY);
+    expect(plan.state.versionCooldownSatisfiedAt).toBeUndefined();
   });
 
   it("never treats a row without a content hash as an aged version", () => {
@@ -269,7 +337,7 @@ describe("skills.sh mirror version cooldown", () => {
         installable: true,
         versionCooldownSatisfiedAt: SUNDAY,
       }),
-      contentHash: undefined,
+      observation: { sourceContentHash: undefined },
       now: NEXT_SUNDAY_EARLIER_IN_DAY,
       cooldownDays: 7,
     });

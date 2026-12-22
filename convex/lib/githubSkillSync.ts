@@ -398,6 +398,7 @@ export function buildGitHubSkillSyncPlan({
           ownerPublisherId,
           installKind: "github",
           githubSourceId: sourceId,
+          githubCurrentRepo: snapshot.repo,
           githubPath: discovered.path,
           githubHasSkillCard: Boolean(discovered.skillCardMarkdownPath),
           githubCurrentCommit: snapshot.commit,
@@ -452,6 +453,7 @@ export function buildGitHubSkillSyncPlan({
       ownerUserId,
       ...(ownerPublisherId ? { ownerPublisherId } : {}),
       githubSourceId: sourceId,
+      githubCurrentRepo: snapshot.repo,
       githubPath: discovered.path,
       githubHasSkillCard: Boolean(discovered.skillCardMarkdownPath),
       githubCurrentCommit: snapshot.commit,
@@ -487,6 +489,7 @@ export function buildGitHubSkillSyncPlan({
       skillId: existing._id,
       slug: existing.slug,
       patch: {
+        githubCurrentRepo: snapshot.repo,
         githubCurrentCommit: snapshot.commit,
         githubCurrentStatus: "missing",
         githubCurrentCheckedAt: now,

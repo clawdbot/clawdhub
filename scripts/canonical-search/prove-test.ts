@@ -99,7 +99,7 @@ if (!nativeGifgrep || typeof nativeGifgrep.ownerHandle !== "string") {
 const cases = [];
 cases.push(await proveCase("exact-native-and-irrelevant-popularity", "gifgrep"));
 cases.push(await proveCase("owner-qualified-native", `${nativeGifgrep.ownerHandle}/gifgrep`));
-cases.push(await proveCase("exact-external", `skills-sh/${EXTERNAL_ID}`));
+cases.push(await proveCase("unscanned-external", `skills-sh/${EXTERNAL_ID}`));
 cases.push(await proveCase("natural-language-intent", "stock price"));
 
 const exact = cases[0];
@@ -107,19 +107,15 @@ const exactFirst = exact?.results[0];
 if (exactFirst?.id !== nativeGifgrep.id) {
   throw new Error("exact native match did not remain first");
 }
-const decoyIndex = exact.results.findIndex((result) => result.id === `skills-sh:${EXTERNAL_ID}`);
-if (decoyIndex <= 0)
-  throw new Error("9M-lifetime external decoy did not remain below exact native");
-const decoy = exact.results[decoyIndex];
-const decoyIdentity = decoy?.sourceIdentity as Record<string, unknown> | undefined;
-if (decoyIdentity?.lifetimeInstalls !== 9_000_000) {
-  throw new Error("external popularity decoy lifetime install count is missing");
+if (
+  cases.some((testCase) =>
+    testCase.results.some((result) => result.id === `skills-sh:${EXTERNAL_ID}`),
+  )
+) {
+  throw new Error("unscanned 9M-lifetime external decoy appeared in public search");
 }
 if (cases[1]?.results[0]?.id !== nativeGifgrep.id) {
   throw new Error("owner-qualified native lookup did not preserve exact identity order");
-}
-if (cases[2]?.results[0]?.id !== `skills-sh:${EXTERNAL_ID}`) {
-  throw new Error("owner-qualified external lookup did not return the exact external identity");
 }
 if ((cases[3]?.results.length ?? 0) === 0) {
   throw new Error("natural-language intent query returned no results");
@@ -154,6 +150,7 @@ const proof = {
     externalId: EXTERNAL_ID,
     lifetimeInstalls: 9_000_000,
     rankingWeight: 0,
+    unscannedHidden: true,
   },
   cases,
 };

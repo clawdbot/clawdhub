@@ -449,7 +449,7 @@ describe("Test deploy workflow", () => {
     expect(run).toContain("skillsShPublicTestFixtures:deactivateControlledExternalSkill");
     expect(run).toContain("search:searchSkills");
     expect(run).toContain("skills-sh%3Apatrick-erichsen%2Fskills%2Fhtml");
-    expect(run).toContain("Not scanned by ClawHub");
+    expect(run).toContain('[[ "$status" == "404" ]]');
     expect(run).toContain("trap cleanup EXIT");
     expect(run).toContain("e2e/skills-sh-external.pw.test.ts");
     expect(upload?.uses).toBe("actions/upload-artifact@v7");
@@ -491,7 +491,7 @@ describe("Test deploy workflow", () => {
     expect(run).toContain("claw590-source-cleanup-readback.json");
     expect(run).toContain("snapshot cleanup incomplete; source retained");
     expect(run).toContain("documentsRead > 0");
-    expect(run).toContain('laneCounts["skills-sh-trending"] == 8');
+    expect(run).toContain('laneCounts["skills-sh-trending"] == 0');
     expect(upload?.uses).toBe("actions/upload-artifact@v7");
     expect(upload?.with?.name).toBe("claw590-canonical-trending-proof");
     expect(upload?.with?.["if-no-files-found"]).toBe("error");

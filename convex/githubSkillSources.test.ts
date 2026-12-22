@@ -125,6 +125,91 @@ describe("githubSkillSources.getSkillsShAliasTargetInternal", () => {
       }),
     ).resolves.toBeNull();
   });
+
+  it("requires one durable clean scan for the current source, folder and tree", async () => {
+    const args = { repo: "patrick-erichsen/skills", path: "skills/html" };
+    for (const patch of [
+      { githubSourceId: "githubSkillSources:other" },
+      { path: "skills/other" },
+      { contentHash: "d".repeat(64) },
+      { status: "suspicious" },
+      { completedAt: undefined },
+      { skillScanRequestId: undefined },
+    ]) {
+      const rows = makeSkillsShAliasRows([makeAliasSkill("skills:html")]);
+      Object.assign(rows.githubSkillScans[0]!, patch);
+      await expect(getSkillsShAliasTargetHandler(createDb(rows), args)).resolves.toBeNull();
+    }
+    const rows = makeSkillsShAliasRows([makeAliasSkill("skills:html")]);
+    const scan = rows.githubSkillScans[0]!;
+    rows.githubSkillScans = [];
+    await expect(getSkillsShAliasTargetHandler(createDb(rows), args)).resolves.toBeNull();
+    rows.githubSkillScans = [scan, { ...scan, _id: "githubSkillScans:duplicate" }];
+    await expect(getSkillsShAliasTargetHandler(createDb(rows), args)).resolves.toBeNull();
+  });
+
+  it("preserves a clean alias across a commit-only refresh and a promoted pointer move", async () => {
+    const args = { repo: "patrick-erichsen/skills", path: "skills/html" };
+    const skill = makeAliasSkill("skills:html");
+    const rows = makeSkillsShAliasRows([skill]);
+    const scan = rows.githubSkillScans[0]!;
+    scan.commit = "2".repeat(40);
+    await expect(getSkillsShAliasTargetHandler(createDb(rows), args)).resolves.toMatchObject({
+      canonicalRef: "@openclaw/html",
+    });
+
+    const candidateId = "githubSkillCandidates:current";
+    skill.githubCurrentCandidateId = candidateId;
+    scan.path = "skills/old-html";
+    const candidate = {
+      _id: candidateId,
+      skillId: skill._id,
+      githubSourceId: skill.githubSourceId,
+      githubRepo: args.repo,
+      githubPath: args.path,
+      githubCommit: skill.githubCurrentCommit,
+      githubContentHash: skill.githubCurrentContentHash,
+      lifecycleStatus: "promoted",
+      scanStatus: "clean",
+      verdictSourceScanId: scan._id,
+    };
+    const moved = { ...rows, githubSkillCandidates: [candidate] };
+    await expect(getSkillsShAliasTargetHandler(createDb(moved), args)).resolves.toMatchObject({
+      canonicalRef: "@openclaw/html",
+    });
+    for (const patch of [
+      { githubPath: "wrong" },
+      { githubCommit: "3".repeat(40) },
+      { githubContentHash: "0".repeat(64) },
+      { lifecycleStatus: "pending" },
+      { verdictSourceScanId: "githubSkillScans:other" },
+    ]) {
+      await expect(
+        getSkillsShAliasTargetHandler(
+          createDb({ ...rows, githubSkillCandidates: [{ ...candidate, ...patch }] }),
+          args,
+        ),
+      ).resolves.toBeNull();
+    }
+  });
+
+  it("marks deterministic Test claim evidence and rejects it outside the fixture policy", async () => {
+    const rows = makeSkillsShAliasRows([makeAliasSkill("skills:html")]);
+    Object.assign(rows.githubSkillScans[0]!, {
+      runId: "skills-sh-test-claim:patrick-erichsen/skills/html:1",
+      skillScanRequestId: undefined,
+    });
+    const args = { repo: "patrick-erichsen/skills", path: "skills/html" };
+    vi.stubEnv("CLAWHUB_ENV", "local");
+    vi.stubEnv("CLAWHUB_SKILLS_SH_ROLLOUT_MODE", "test");
+    vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
+    await expect(getSkillsShAliasTargetHandler(createDb(rows), args)).resolves.toMatchObject({
+      clawhubScan: { checkedAt: 1, simulated: true },
+    });
+    vi.stubEnv("CONVEX_DEPLOYMENT", "prod:wry-manatee-359");
+    vi.stubEnv("CLAWHUB_ENV", "production");
+    await expect(getSkillsShAliasTargetHandler(createDb(rows), args)).resolves.toBeNull();
+  });
 });
 
 function makeSkillsShAliasRows(skills: Row[]) {
@@ -137,6 +222,17 @@ function makeSkillsShAliasRows(skills: Row[]) {
       },
     ],
     skills,
+    githubSkillScans: skills.map((skill, index) => ({
+      _id: `githubSkillScans:alias-${index}`,
+      skillId: skill._id,
+      githubSourceId: skill.githubSourceId,
+      contentHash: skill.githubCurrentContentHash,
+      commit: skill.githubCurrentCommit,
+      path: skill.githubPath,
+      status: "clean",
+      skillScanRequestId: `skillScanRequests:alias-${index}`,
+      completedAt: 1,
+    })),
     publishers: [
       {
         _id: "publishers:openclaw",

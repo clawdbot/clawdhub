@@ -62,6 +62,27 @@ describe("CLAW-590 permanent Test proof contract", () => {
     );
   });
 
+  it("checks native fallback slots and metrics while unsigned external fixtures stay hidden", () => {
+    const native = Array.from({ length: 12 }, (_, index) => ({
+      ...sampleRow(index),
+      lane: index % 5 === 2 ? "clawhub-rising" : "clawhub-trending",
+      upstreamRank: null,
+      metrics: {
+        trending24hInstalls: 20 - index,
+        trending24hBookmarks: index,
+        lifetimeInstalls: 100 + index,
+        lifetimeInstallsPeriod: "lifetime",
+      },
+    }));
+    expect(assertFirstPageContract(native, true).laneCounts).toEqual({
+      "clawhub-trending": 10,
+      "clawhub-rising": 2,
+      "skills-sh-trending": 0,
+    });
+    native[1]!.lane = "skills-sh-trending";
+    expect(() => assertFirstPageContract(native, true)).toThrow("lane mismatch");
+  });
+
   it("summarizes observed latency without imposing an unstated SLO", () => {
     expect(latencySummary([3, 1, 2])).toEqual({
       samplesMs: [3, 1, 2],

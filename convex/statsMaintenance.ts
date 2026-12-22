@@ -13,7 +13,7 @@ import {
   computeRecommendationScore,
   RECOMMENDATION_SCORE_VERSION,
 } from "./lib/recommendationScore";
-import { isPublicSkillDoc } from "./lib/skillSafety";
+import { isPublicSkillWithSource } from "./lib/skillSafety";
 import { isPublicSkillsShMirrorDigest } from "./lib/skillsShMirrorPublic";
 
 const DEFAULT_BATCH_SIZE = 200;
@@ -558,7 +558,7 @@ export const __test = {
  * Each query runs in its own transaction (~1000 docs, ~900 KB), well under limits.
  *
  * Paginates by _creationTime (default ordering) which is immutable and stable.
- * The isPublicSkillDoc filter handles softDeletedAt checks in JS.
+ * Legacy GitHub digests also resolve their native repository before checking visibility.
  */
 export const countPublicDigestPageInternal = internalQuery({
   args: { cursor: v.optional(v.string()), pageSize: v.optional(v.number()) },
@@ -571,7 +571,7 @@ export const countPublicDigestPageInternal = internalQuery({
     let count = 0;
     const nativeSkillIds: string[] = [];
     for (const digest of page) {
-      if (isPublicSkillDoc(digest) && !digest.canonicalSkillId) {
+      if (!digest.canonicalSkillId && (await isPublicSkillWithSource(ctx, digest))) {
         count++;
         nativeSkillIds.push(digest.skillId);
       }

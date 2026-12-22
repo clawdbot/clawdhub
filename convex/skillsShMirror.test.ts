@@ -4,8 +4,10 @@ import { convexTest } from "convex-test";
 import type { FunctionArgs } from "convex/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sha256Hex } from "../src/__tests__/helpers/hash";
+import { makeSkillsShMirrorScan } from "../src/__tests__/helpers/skillsShDigest";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
+import { skillsShMirrorPublicationFlags } from "./lib/skillsShPublicVisibility";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -348,7 +350,7 @@ describe("skills.sh external mirror", () => {
     });
   });
 
-  it("publishes every exact Test import without scheduling a ClawHub scan", async () => {
+  it("keeps exact Test imports hidden without scheduling a ClawHub scan", async () => {
     useTestEnvironment();
     const t = convexTest(schema, modules);
     await configure(t);
@@ -368,8 +370,8 @@ describe("skills.sh external mirror", () => {
       }),
     ).resolves.toMatchObject({
       active: true,
-      publicVisible: true,
-      installable: true,
+      publicVisible: false,
+      installable: false,
       githubPath: exactGithubRow.githubPath,
       githubCommit: exactGithubRow.githubCommit,
       sourceContentHash: exactGithubRow.sourceContentHash,
@@ -613,9 +615,15 @@ describe("skills.sh external mirror", () => {
 
     await hydrate(githubRow);
     await hydrate({ ...githubRow, displayName: "Conflicting Name" });
-    await expect(hydrate(githubRow)).resolves.toMatchObject({
+    await expect(
+      hydrate({
+        ...githubRow,
+        canonicalRepoUrl: "https://github.com/buruviqis88/agent-skills-kit",
+      }),
+    ).resolves.toMatchObject({
       counts: { rejected: 2, conflicts: 2, trendingHydrationFailed: 2 },
     });
+    await hydrate(githubRow);
     await expect(
       t.query(internal.skillsShMirror.getByExternalIdInternal, {
         externalId: githubRow.externalId,
@@ -623,6 +631,7 @@ describe("skills.sh external mirror", () => {
     ).resolves.toMatchObject({
       sourceFreshnessStatus: "stale",
       staleQuarantineReason: "same-run-drift",
+      securityHold: "leaderboardcoup",
       publicVisible: false,
       installable: false,
     });
@@ -1963,7 +1972,13 @@ describe("skills.sh external mirror", () => {
       sourceTotal: 2,
       sourceRequests: 2,
       sourceBytes: 512,
-      rows: [{ ...githubRow, upstreamInstalls: 99 }],
+      rows: [
+        {
+          ...githubRow,
+          upstreamInstalls: 99,
+          canonicalRepoUrl: "https://github.com/buruviqis88/agent-skills-kit",
+        },
+      ],
     });
 
     expect(conflicted).toMatchObject({
@@ -1973,6 +1988,15 @@ describe("skills.sh external mirror", () => {
     expect(
       await t.run(async (ctx) => await ctx.db.query("skillsShMirrorConflicts").collect()),
     ).toHaveLength(1);
+    await expect(
+      t.query(internal.skillsShMirror.getByExternalIdInternal, {
+        externalId: githubRow.externalId,
+      }),
+    ).resolves.toMatchObject({
+      securityHold: "leaderboardcoup",
+      publicVisible: false,
+      installable: false,
+    });
   });
 
   it("tombstones disappeared rows and restores them on a later run", async () => {
@@ -2102,6 +2126,18 @@ describe("skills.sh mirror version cooldown", () => {
     });
   }
 
+  async function recordCleanScan(t: ReturnType<typeof convexTest>) {
+    const { digest } = await stored(t);
+    if (!digest) throw new Error("Missing observed skill");
+    const scan = makeSkillsShMirrorScan(digest);
+    await t.run(async (ctx) => {
+      await ctx.db.patch(digest._id, {
+        scan,
+        ...skillsShMirrorPublicationFlags({ ...digest, scan }),
+      });
+    });
+  }
+
   // Runs one complete sync and returns when the importer observed the skill.
   async function sync(
     t: ReturnType<typeof convexTest>,
@@ -2124,12 +2160,18 @@ describe("skills.sh mirror version cooldown", () => {
     return { reconciled, observedAt };
   }
 
-  it("publishes on first observation outside production", async () => {
+  it("can publish after the scan on first observation outside production", async () => {
     startClock();
     useTestEnvironment();
     const t = convexTest(schema, modules);
     await configure(t);
     const first = await sync(t, FIRST_SYNC, exactGithubRow);
+    expect((await stored(t)).digest).toMatchObject({
+      publicVisible: false,
+      installable: false,
+      versionCooldownSatisfiedAt: first.observedAt,
+    });
+    await recordCleanScan(t);
     expect((await stored(t)).digest).toMatchObject({
       publicVisible: true,
       installable: true,
@@ -2153,6 +2195,8 @@ describe("skills.sh mirror version cooldown", () => {
       versionFirstObservedAt: first.observedAt,
     });
     expect(unpublished).not.toHaveProperty("versionCooldownSatisfiedAt");
+    await recordCleanScan(t);
+    expect((await stored(t)).digest).toMatchObject({ publicVisible: false, installable: false });
 
     const second = await sync(t, SECOND_SYNC, exactGithubRow);
     expect(second.observedAt - first.observedAt).toBeLessThan(WEEK_MS);
@@ -2182,6 +2226,8 @@ describe("skills.sh mirror version cooldown", () => {
     expect(changed).not.toHaveProperty("versionCooldownSatisfiedAt");
 
     const third = await sync(t, THIRD_SYNC, updatedRow);
+    expect((await stored(t)).digest).toMatchObject({ publicVisible: false, installable: false });
+    await recordCleanScan(t);
     expect((await stored(t)).digest).toMatchObject({
       publicVisible: true,
       installable: true,
@@ -2197,6 +2243,7 @@ describe("skills.sh mirror version cooldown", () => {
     await configureProduction(t);
     const first = await sync(t, FIRST_SYNC, exactGithubRow);
     const second = await sync(t, SECOND_SYNC, exactGithubRow);
+    await recordCleanScan(t);
 
     const held = await sync(t, THIRD_SYNC, { ...updatedRow, upstreamInstalls: 99 });
     expect(held.reconciled).toMatchObject({
@@ -2227,8 +2274,8 @@ describe("skills.sh mirror version cooldown", () => {
     const promoted = await sync(t, THIRD_SYNC + WEEK_MS, updatedRow);
     const after = await stored(t);
     expect(after.digest).toMatchObject({
-      publicVisible: true,
-      installable: true,
+      publicVisible: false,
+      installable: false,
       githubCommit: updatedRow.githubCommit,
       sourceContentHash: updatedRow.sourceContentHash,
       versionFirstObservedAt: held.observedAt,
@@ -2236,8 +2283,11 @@ describe("skills.sh mirror version cooldown", () => {
     });
     expect(after.digest).not.toHaveProperty("pendingContentHash");
     expect(after.digest).not.toHaveProperty("pendingFirstObservedAt");
+    expect(after.digest).not.toHaveProperty("scan");
     expect(after.detail).toMatchObject({ content: updatedRow.detail.content });
     expect(after.facets).toEqual(["category:security", "topic:skill-discovery"]);
+    await recordCleanScan(t);
+    expect((await stored(t)).digest).toMatchObject({ publicVisible: true, installable: true });
   });
 
   it("keeps a held row consistent when the same run observes it twice", async () => {
@@ -2247,6 +2297,7 @@ describe("skills.sh mirror version cooldown", () => {
     await configureProduction(t);
     await sync(t, FIRST_SYNC, exactGithubRow);
     await sync(t, SECOND_SYNC, exactGithubRow);
+    await recordCleanScan(t);
 
     vi.setSystemTime(THIRD_SYNC);
     const run = await startRun(t, "snapshot:duplicate", 2);
@@ -2277,6 +2328,7 @@ describe("skills.sh mirror version cooldown", () => {
     await configureProduction(t);
     await sync(t, FIRST_SYNC, exactGithubRow);
     await sync(t, SECOND_SYNC, exactGithubRow);
+    await recordCleanScan(t);
     await sync(t, THIRD_SYNC, null);
     expect((await stored(t)).digest).toMatchObject({ active: false, publicVisible: false });
 
@@ -2300,6 +2352,7 @@ describe("skills.sh mirror version cooldown", () => {
     const t = convexTest(schema, modules);
     await configure(t);
     const first = await sync(t, FIRST_SYNC, exactGithubRow);
+    await recordCleanScan(t);
     // Rewrite the row as the pre-cooldown importer stored it.
     await t.run(async (ctx) => {
       const digest = (await ctx.db.query("skillsShMirrorDigests").collect()).find(
@@ -2308,6 +2361,7 @@ describe("skills.sh mirror version cooldown", () => {
       await ctx.db.patch(digest!._id, {
         versionFirstObservedAt: undefined,
         versionCooldownSatisfiedAt: undefined,
+        versionGithubIdentity: undefined,
       });
       for (const control of await ctx.db.query("skillsShMirrorControls").collect()) {
         await ctx.db.delete(control._id);
@@ -2326,6 +2380,64 @@ describe("skills.sh mirror version cooldown", () => {
       versionCooldownSatisfiedAt: second.observedAt,
       pendingContentHash: updatedRow.sourceContentHash,
       pendingFirstObservedAt: second.observedAt,
+    });
+  });
+
+  it("holds changed GitHub content even when the upstream hash is unchanged", async () => {
+    startClock();
+    useProductionEnvironment();
+    const t = convexTest(schema, modules);
+    await configureProduction(t);
+    const original = { ...exactGithubRow, githubTreeSha: "3".repeat(40) };
+    const changed = {
+      ...original,
+      githubCommit: "d".repeat(40),
+      githubTreeSha: "4".repeat(40),
+    };
+    await sync(t, FIRST_SYNC, original);
+    await sync(t, SECOND_SYNC, original);
+    await recordCleanScan(t);
+    await sync(t, THIRD_SYNC, changed);
+    expect((await stored(t)).digest).toMatchObject({
+      githubCommit: original.githubCommit,
+      githubTreeSha: original.githubTreeSha,
+      publicVisible: true,
+      pendingContentHash: original.sourceContentHash,
+    });
+    await sync(t, THIRD_SYNC + WEEK_MS, changed);
+    const { digest } = await stored(t);
+    expect(digest).toMatchObject({
+      githubCommit: changed.githubCommit,
+      githubTreeSha: changed.githubTreeSha,
+      publicVisible: false,
+      installable: false,
+    });
+    expect(digest).not.toHaveProperty("scan");
+  });
+
+  it("blocks the prior version immediately when a waiting observation matches an incident hold", async () => {
+    startClock();
+    useProductionEnvironment();
+    const t = convexTest(schema, modules);
+    await configureProduction(t);
+    await sync(t, FIRST_SYNC, exactGithubRow);
+    await sync(t, SECOND_SYNC, exactGithubRow);
+    await recordCleanScan(t);
+    await sync(t, THIRD_SYNC, {
+      ...updatedRow,
+      canonicalRepoUrl: "https://github.com/buruviqis88/agent-skills-kit",
+    });
+    expect((await stored(t)).digest).toMatchObject({
+      githubCommit: exactGithubRow.githubCommit,
+      securityHold: "leaderboardcoup",
+      publicVisible: false,
+      installable: false,
+    });
+    await sync(t, THIRD_SYNC + WEEK_MS, exactGithubRow);
+    expect((await stored(t)).digest).toMatchObject({
+      securityHold: "leaderboardcoup",
+      publicVisible: false,
+      installable: false,
     });
   });
 });

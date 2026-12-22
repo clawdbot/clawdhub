@@ -6,9 +6,12 @@ import { getRuntimeRolloutCapabilities } from "./lib/rolloutCapabilities";
 import {
   buildSkillsShCanonicalGitHubRepo,
   buildSkillsShMirrorCatalogDetail,
+  isCurrentSkillsShNativeAlias,
+  type SkillsShNativeAliasIdentity,
   type SkillsShMirrorDetail,
   type SkillsShMirrorDigest,
 } from "./lib/skillsShMirrorPublic";
+import { getSkillsShSecurityHold } from "./lib/skillsShSecurityHold";
 
 const internalRefs = internal as unknown as {
   githubSkillSources: { getSkillsShAliasTargetInternal: unknown };
@@ -64,16 +67,26 @@ export async function getSkillsShMirrorByRoute(
   ]);
   // A promoted native repo/path remains the canonical compatibility target even
   // after the external listing itself is no longer published.
-  const canonicalRepo = digest ? buildSkillsShCanonicalGitHubRepo(digest) : null;
+  if (!digest || digest.securityHold || getSkillsShSecurityHold(digest)) return null;
+  const canonicalRepo = buildSkillsShCanonicalGitHubRepo(digest);
   const alias =
     digest?.githubPath && canonicalRepo
       ? ((await ctx.runQuery(
           internalRefs.githubSkillSources.getSkillsShAliasTargetInternal as never,
           { repo: canonicalRepo, path: digest.githubPath } as never,
-        )) as { canonicalRoute: string; canonicalRef: string } | null)
+        )) as
+          | (SkillsShNativeAliasIdentity & { canonicalRoute: string; canonicalRef: string })
+          | null)
       : null;
-  if (alias) return { kind: "redirect" as const, ...alias };
-  if (!digest) return null;
+  if (alias) {
+    if (!isCurrentSkillsShNativeAlias(digest, alias)) return null;
+    return {
+      kind: "redirect" as const,
+      canonicalRoute: alias.canonicalRoute,
+      canonicalRef: alias.canonicalRef,
+      ...(alias.clawhubScan.simulated ? { simulated: true as const } : {}),
+    };
+  }
   const capabilities = (await ctx.runQuery(
     internalRefs.rolloutCapabilities.getPublicCapabilitiesInternal as never,
     {} as never,

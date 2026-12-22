@@ -4,7 +4,9 @@ import { ConvexError } from "convex/values";
 import { zipSync } from "fflate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTableStore, type TestDbRow as Row } from "../src/__tests__/helpers/convexDb";
+import { getTestHandler } from "../src/__tests__/helpers/convexHandler";
 import { chainEq } from "../src/__tests__/helpers/convexQuery";
+import { getSkillsShAliasTargetInternal } from "./githubSkillSources";
 import {
   __test,
   applyGitHubSkillSourceSyncHandler,
@@ -513,6 +515,26 @@ describe("buildGitHubSkillSourceFetch", () => {
 });
 
 describe("configurePublicGitHubSkillSourceHandler", () => {
+  it("blocks direct and redirected campaign repositories before fetching their source", async () => {
+    const campaign = "adrian8697/ollama-local-llm-kit";
+    const runQuery = vi.fn();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify(createPublicGitHubRepo(campaign, 100, 200))));
+    const configure = (repo: string) =>
+      configurePublicGitHubSkillSourceHandler(
+        { runQuery } as never,
+        { ownerPublisherId: "publishers:local" as never, repo },
+        fetchMock as never,
+        { userId: "users:local" as never },
+      );
+    await expect(configure(campaign)).rejects.toThrow(/security hold/i);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await expect(configure("unrelated/redirected-repo")).rejects.toThrow(/security hold/i);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(runQuery).not.toHaveBeenCalled();
+  });
+
   it("fails closed before authentication, database, or GitHub work when rollout is off", async () => {
     vi.stubEnv("CLAWHUB_GITHUB_SKILL_SYNC_ROLLOUT_MODE", "off");
     const runQuery = vi.fn();
@@ -2097,6 +2119,19 @@ describe("resolveOwnerUserIdForPublisherHandler", () => {
 });
 
 describe("applyGitHubSkillSourceSyncHandler", () => {
+  it("refuses to apply a held repository even if the observed source is otherwise valid", async () => {
+    const repo = "adrian8697/ollama-local-llm-kit";
+    const snapshot = await buildGitHubSkillSourceSnapshot({
+      repo,
+      defaultBranch: "main",
+      commit: "a".repeat(40),
+      entries: { "skills/demo/SKILL.md": new TextEncoder().encode("# Demo\n") },
+    });
+    await expect(
+      applyGitHubSkillSourceSyncHandler({} as never, createPatrickSyncArgs(snapshot, 1, { repo })),
+    ).rejects.toThrow(/security hold/i);
+  });
+
   it("preserves an intentional soft delete when source content changes", async () => {
     const snapshot = await buildGitHubSkillSourceSnapshot({
       repo: "patrick-erichsen/skills",
@@ -4389,6 +4424,9 @@ description: Build HTML artifacts.
     const contentHash = snapshot.skills[0]?.contentHash;
     const { db, tables } = createDb({
       githubSkillSources: [createNvidiaSource()],
+      publishers: [
+        { _id: "publishers:nvidia", kind: "org", handle: "nvidia", displayName: "NVIDIA" },
+      ],
       skills: [
         createAiqDeploySkill({
           githubCurrentCommit: "1".repeat(40),
@@ -4412,8 +4450,28 @@ description: Build HTML artifacts.
           updatedAt: 7,
         },
       ],
+      githubSkillScans: [
+        {
+          _id: "githubSkillScans:aiq-deploy",
+          skillId: "skills:aiq-deploy",
+          githubSourceId: "githubSkillSources:nvidia",
+          contentHash,
+          commit: "1".repeat(40),
+          path: "skills/aiq-deploy",
+          status: "clean",
+          skillScanRequestId: "skillScanRequests:aiq-deploy",
+          completedAt: 7,
+          createdAt: 7,
+          updatedAt: 7,
+        },
+      ],
     });
 
+    const alias = getTestHandler<{ repo: string; path: string }>(getSkillsShAliasTargetInternal);
+    const aliasArgs = { repo: "nvidia/skills", path: "skills/aiq-deploy" };
+    await expect(alias({ db }, aliasArgs)).resolves.toMatchObject({
+      canonicalRef: "@nvidia/aiq-deploy",
+    });
     await applyGitHubSkillSourceSyncHandler({ db } as never, createNvidiaSyncArgs(snapshot));
 
     expect(tables.githubSkillContents[0]).toMatchObject({
@@ -4423,6 +4481,11 @@ description: Build HTML artifacts.
       githubContentHash: contentHash,
       fetchedAt: 123,
       updatedAt: 123,
+    });
+    expect(tables.githubSkillScans[0]).toMatchObject({ commit: "1".repeat(40), status: "clean" });
+    await expect(alias({ db }, aliasArgs)).resolves.toMatchObject({
+      canonicalRef: "@nvidia/aiq-deploy",
+      skill: { githubCurrentCommit: "2".repeat(40) },
     });
   });
 

@@ -55,37 +55,29 @@ describe("CLAW-590 permanent Test snapshot ownership", () => {
     expect(materialized).toMatchObject({
       status: "ready",
       snapshotId: SNAPSHOT_ID,
-      totalItems: 20,
-      sourceCounts: { clawhubTrending: 12, clawhubRising: 12, skillsShTrending: 8 },
+      totalItems: 12,
+      sourceCounts: { clawhubTrending: 12, clawhubRising: 12, skillsShTrending: 0 },
     });
     expect(materialized.sample.map((row) => row.lane)).toEqual([
       "clawhub-trending",
-      "skills-sh-trending",
+      "clawhub-trending",
       "clawhub-rising",
       "clawhub-trending",
-      "skills-sh-trending",
       "clawhub-trending",
-      "skills-sh-trending",
+      "clawhub-trending",
+      "clawhub-trending",
       "clawhub-rising",
       "clawhub-trending",
-      "skills-sh-trending",
       "clawhub-trending",
-      "skills-sh-trending",
-      "clawhub-rising",
       "clawhub-trending",
-      "skills-sh-trending",
       "clawhub-trending",
-      "skills-sh-trending",
-      "clawhub-rising",
-      "clawhub-trending",
-      "skills-sh-trending",
     ]);
     await expect(
       t.action(internal.canonicalTrendingTestFixtures.cleanupCanonicalTrendingProof, {
         confirm: CONFIRM,
         snapshotId: SNAPSHOT_ID,
       }),
-    ).resolves.toMatchObject({ ok: true, itemsDeleted: 20, snapshotDeleted: true });
+    ).resolves.toMatchObject({ ok: true, itemsDeleted: 12, snapshotDeleted: true });
 
     await expect(
       t.mutation(internal.canonicalTrendingTestFixtures.cleanupCanonicalTrendingSourceFixture, {

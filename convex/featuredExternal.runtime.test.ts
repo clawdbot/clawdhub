@@ -4,6 +4,7 @@ import { register as registerRateLimiter } from "@convex-dev/rate-limiter/test";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createActiveSkillSeedDefaults } from "../src/__tests__/helpers/activeSkillSeed";
+import { makeSkillsShMirrorScan } from "../src/__tests__/helpers/skillsShDigest";
 import { api, internal } from "./_generated/api";
 import { hashToken } from "./lib/tokens";
 import schema from "./schema";
@@ -113,6 +114,15 @@ async function fixture() {
       githubPath: "plugins/show-me/skills/show-me",
       githubCommit: "a".repeat(40),
       sourceContentHash: "b".repeat(64),
+      scan: makeSkillsShMirrorScan({
+        owner: "humanlayer",
+        repo: "skills",
+        githubPath: "plugins/show-me/skills/show-me",
+        githubCommit: "a".repeat(40),
+        sourceContentHash: "b".repeat(64),
+        displayName: "show-me",
+        searchSummary: "Explain code visually",
+      }),
       upstreamInstalls: 21827,
       upstreamScanners: {
         genAgentTrustHub: { status: "pass" },
