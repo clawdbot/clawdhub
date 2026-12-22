@@ -559,6 +559,7 @@ function parseJsonFile(text: string, label: string): JsonRecord {
 function deriveSummary(params: {
   packageName: string;
   packageJson?: JsonRecord;
+  bundleManifest?: JsonRecord;
   readmeText?: string | null;
 }) {
   const directDescription =
@@ -566,6 +567,9 @@ function deriveSummary(params: {
       ? params.packageJson.description.trim()
       : "";
   if (directDescription) return directDescription;
+  // A bundle plugin often ships without package.json; its manifest carries the description.
+  const bundleDescription = optionalString(params.bundleManifest?.description);
+  if (bundleDescription) return bundleDescription;
   const readme = params.readmeText?.trim() ?? "";
   if (!readme) return params.packageName;
 
@@ -710,6 +714,7 @@ export function extractBundlePluginArtifacts(params: {
 export function summarizePackageForSearch(params: {
   packageName: string;
   packageJson?: JsonRecord;
+  bundleManifest?: JsonRecord;
   readmeText?: string | null;
 }) {
   return deriveSummary(params);

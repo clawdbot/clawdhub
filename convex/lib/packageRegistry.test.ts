@@ -900,6 +900,32 @@ describe("packageRegistry", () => {
     ).toBe("A longer package summary for search.");
   });
 
+  it("summarizes a bundle plugin from its manifest when package.json has no description", () => {
+    const bundleManifest = { name: "demo-bundle", description: "Bundle manifest summary" };
+    const readmeText = '<h1 align="center">\n  <img alt="demo" src="logo.svg">\n</h1>\n';
+
+    expect(
+      summarizePackageForSearch({ packageName: "demo-bundle", bundleManifest, readmeText }),
+    ).toBe("Bundle manifest summary");
+
+    expect(
+      summarizePackageForSearch({
+        packageName: "demo-bundle",
+        packageJson: { description: "Package summary" },
+        bundleManifest,
+        readmeText,
+      }),
+    ).toBe("Package summary");
+
+    expect(
+      summarizePackageForSearch({
+        packageName: "demo-bundle",
+        bundleManifest: { name: "demo-bundle", description: "  " },
+        readmeText: "# Demo Bundle\n\nA longer package summary for search.\n",
+      }),
+    ).toBe("A longer package summary for search.");
+  });
+
   it("normalizes JSON Schema keys for Convex metadata storage", () => {
     expect(
       toConvexSafeJsonValue({

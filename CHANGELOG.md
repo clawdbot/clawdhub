@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Plugins: summarize a bundle plugin from its manifest description when `package.json` has none, instead of the first line of its README.
 - Refresh the icon and social-card font packages, and update the search-report Workpool to its compatible 0.4 patch release. Thanks @dependabot.
 
 - Development: update Convex, use its versioned documentation, and keep the local-auth browser test backend running through fixture setup.

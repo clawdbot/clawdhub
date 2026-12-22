@@ -13838,11 +13838,14 @@ describe("packages public queries", () => {
     await expect(
       publishWithManifestIcon(undefined, {
         name: "demo-plugin",
+        description: "Books appointments from chat.",
         channels: ["whatsapp"],
         providers: ["openrouter"],
         kind: "memory",
       }),
     ).resolves.toMatchObject({
+      // No package.json description here, so the bundle manifest supplies the summary.
+      summary: "Books appointments from chat.",
       categories: ["scheduling"],
       pluginManifestSummary: { categories: ["scheduling"] },
     });

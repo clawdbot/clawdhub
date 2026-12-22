@@ -183,6 +183,10 @@ manifests and companion files stay in the bundle for validation and scanning.
 You don’t need to remove a manifest, split up the skills, or add an npm
 `package.json` just to publish a bundle.
 
+The summary shown for a bundle comes from the `description` in `package.json`
+when there is one, then from the `description` in the manifest ClawHub reads,
+and only then from the README.
+
 If the transfer is interrupted, choose **Retry upload**. If storage accepted
 the archive but the release submission failed, keep the page open and choose
 **Retry release** to reuse that upload. Include the support reference shown
