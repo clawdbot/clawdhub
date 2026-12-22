@@ -516,7 +516,7 @@ describe("built CLI artifact", () => {
       "  2025-05-02  0",
       "  2025-05-03  4",
       "    Labeled downloads: cli=1",
-      "Next page: pass --cursor next-page with the same filters.",
+      "Next page: pass --from 2025-05-01 --to 2025-05-03 --cursor next-page with the same filters.",
     ]);
     expect(requests.map((r) => r.path)).toEqual(["/api/v1/publishers/example/stats"]);
   });

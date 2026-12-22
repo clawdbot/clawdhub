@@ -1,8 +1,8 @@
 import { ConvexError } from "convex/values";
-import { internal } from "./_generated/api";
 import { httpAction } from "./functions";
 import { requireApiTokenUserOrResponse } from "./httpApiV1/shared";
 import { json, text } from "./lib/httpHeaders";
+import { readDailyPage } from "./publisherStats";
 
 const headers = { "Cache-Control": "private, no-store", Vary: "Authorization" };
 const parameters = new Set(["from", "to", "kind", "artifact", "limit", "cursor"]);
@@ -42,8 +42,7 @@ export const get = httpAction(async (ctx, request) => {
   if (limit !== null && !/^(?:[1-9]|10)$/.test(limit))
     return text("limit must be an integer from 1 to 10", 400, headers);
   try {
-    const result = await ctx.runQuery(internal.publisherStats.getDailyInternal, {
-      actorUserId: auth.userId,
+    const result = await readDailyPage(ctx, auth.userId, {
       handle,
       from: params.get("from") ?? undefined,
       to: params.get("to") ?? undefined,

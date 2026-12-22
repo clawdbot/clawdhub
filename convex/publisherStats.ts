@@ -1,12 +1,17 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, type Infer, v } from "convex/values";
+import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import type { QueryCtx } from "./_generated/server";
-import { internalQuery, query } from "./functions";
+import type { ActionCtx, QueryCtx } from "./_generated/server";
+import { action, internalQuery } from "./functions";
 import { requireActiveUserById } from "./lib/access";
 import { installSource, installSources } from "./lib/installSource";
 import { toDayKey } from "./lib/leaderboards";
-import { listOwnedDailyArtifacts, type DailyArtifact } from "./lib/publisherDailyInventory";
+import {
+  listOwnedDailyArtifacts,
+  readDailyCursor,
+  type DailyArtifact,
+} from "./lib/publisherDailyInventory";
 import {
   canAccessPublisherOwnerScope,
   getPublisherByHandle,
@@ -108,10 +113,10 @@ async function dailyItem(ctx: QueryCtx, item: DailyArtifact, first: number, last
 
 async function daily(
   ctx: QueryCtx,
-  actorUserId: Id<"users"> | null,
+  actorUserId: Id<"users">,
+  today: number,
   args: Infer<typeof argsValidator>,
 ) {
-  if (!actorUserId) throw new ConvexError("Unauthorized");
   const user = await requireActiveUserById(ctx, actorUserId);
   const handle = normalizePublisherHandle(args.handle);
   if (!handle || !PUBLISHER_HANDLE_PATTERN.test(handle))
@@ -126,10 +131,15 @@ async function daily(
     }))
   )
     throw new ConvexError("Forbidden");
-  const today = toDayKey(Date.now());
-  const last = args.to === undefined ? today - 1 : dayOf(args.to);
-  const first = args.from === undefined ? last - 6 : dayOf(args.from);
-  if (first > last || last >= today || last - first >= 30 || date(first).length !== 10)
+  const cursor = readDailyCursor(args.cursor);
+  const last = args.to === undefined ? (cursor?.last ?? today - 1) : dayOf(args.to);
+  const first = args.from === undefined ? (cursor?.first ?? last - 6) : dayOf(args.from);
+  if (
+    first > last ||
+    last >= today ||
+    last - first >= 30 ||
+    first < toDayKey(Date.parse("0000-01-01T00:00:00Z"))
+  )
     throw new ConvexError("Expected up to 30 complete UTC days");
   const limit = args.limit ?? 5;
   if (!Number.isInteger(limit) || limit < 1 || limit > 10) throw new ConvexError("Invalid limit");
@@ -139,7 +149,7 @@ async function daily(
     kind: args.kind,
     artifact: args.artifact,
     limit,
-    cursor: args.cursor,
+    cursor,
     first,
     last,
   });
@@ -152,13 +162,28 @@ async function daily(
   };
 }
 
-export const getDaily = query({
+// Both transports resolve the clock in an action. A new request after midnight must
+// not reuse a reactive query result computed for yesterday's default window.
+export async function readDailyPage(
+  ctx: Pick<ActionCtx, "runQuery">,
+  actorUserId: Id<"users"> | null,
+  args: Infer<typeof argsValidator>,
+): Promise<Infer<typeof report>> {
+  if (!actorUserId) throw new ConvexError("Unauthorized");
+  return ctx.runQuery(internal.publisherStats.getDailyInternal, {
+    ...args,
+    actorUserId,
+    today: toDayKey(Date.now()),
+  });
+}
+
+export const getDaily = action({
   args: argsValidator.fields,
   returns: report,
-  handler: async (ctx, args) => daily(ctx, await getAuthUserId(ctx), args),
+  handler: async (ctx, args) => readDailyPage(ctx, await getAuthUserId(ctx), args),
 });
 export const getDailyInternal = internalQuery({
-  args: { ...argsValidator.fields, actorUserId: v.id("users") },
+  args: { ...argsValidator.fields, actorUserId: v.id("users"), today: v.number() },
   returns: report,
-  handler: async (ctx, { actorUserId, ...args }) => daily(ctx, actorUserId, args),
+  handler: async (ctx, { actorUserId, today, ...args }) => daily(ctx, actorUserId, today, args),
 });

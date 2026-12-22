@@ -101,5 +101,7 @@ export async function cmdPublisherStats(
     }
   }
   if (result.nextCursor)
-    console.log(`Next page: pass --cursor ${result.nextCursor} with the same filters.`);
+    console.log(
+      `Next page: pass --from ${result.from} --to ${result.to} --cursor ${result.nextCursor} with the same filters.`,
+    );
 }

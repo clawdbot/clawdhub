@@ -14,7 +14,7 @@ type Inputs = {
   kind?: DailyArtifact["kind"];
   artifact?: string;
   limit: number;
-  cursor?: string;
+  cursor?: DailyCursor;
   first: number;
   last: number;
 };
@@ -90,31 +90,42 @@ function invalidCursor(): never {
   throw new ConvexError("Invalid cursor");
 }
 
-// Only a range ordinal and Convex's opaque continuation are accepted as position.
-// The cursor cannot supply an owner, index, document ID, read limit, or date range.
-function position(
-  cursor: string | undefined,
-  scope: string,
-  rangeCount: number,
-): { index: number; token: string | null } {
-  if (cursor === undefined) return { index: 0, token: null };
-  if (cursor.length > 8192) return invalidCursor();
+type DailyCursor = {
+  scope: string;
+  first: number;
+  last: number;
+  index: number;
+  token: string | null;
+};
+
+// Continuations carry a range hint, not authority. The reader independently checks the
+// dates against its server-supplied UTC day and rechecks ownership on every page.
+export function readDailyCursor(raw?: string): DailyCursor | undefined {
+  if (raw === undefined) return undefined;
+  if (raw.length > 8192) return invalidCursor();
   try {
-    const input: unknown = JSON.parse(atob(cursor));
+    const parts: unknown = JSON.parse(atob(raw));
+    if (!Array.isArray(parts) || parts.length !== 3) return invalidCursor();
+    const [scope, index, token] = parts;
     if (
-      Array.isArray(input) &&
-      input.length === 3 &&
-      input[0] === scope &&
-      Number.isInteger(input[1]) &&
-      input[1] >= 0 &&
-      input[1] < rangeCount &&
-      (input[2] === null || (typeof input[2] === "string" && input[2].length > 0))
+      typeof scope !== "string" ||
+      !Number.isInteger(index) ||
+      index < 0 ||
+      !(token === null || (typeof token === "string" && token.length > 0))
     )
-      return { index: input[1], token: input[2] };
+      return invalidCursor();
+    const fields: unknown = JSON.parse(scope);
+    if (
+      !Array.isArray(fields) ||
+      fields.length !== 5 ||
+      !Number.isSafeInteger(fields[1]) ||
+      !Number.isSafeInteger(fields[2])
+    )
+      return invalidCursor();
+    return { scope, first: fields[1], last: fields[2], index, token };
   } catch {
-    /* Convert malformed client input to a safe request error. */
+    return invalidCursor();
   }
-  return invalidCursor();
 }
 
 export async function listOwnedDailyArtifacts(
@@ -146,8 +157,10 @@ export async function listOwnedDailyArtifacts(
     args.kind ?? null,
     slug ?? null,
   ]);
-  const { index: start, token } = position(args.cursor, scope, ranges.length);
-  let index = start;
+  if (args.cursor && (args.cursor.scope !== scope || args.cursor.index >= ranges.length))
+    return invalidCursor();
+  let index = args.cursor?.index ?? 0;
+  const token = args.cursor?.token ?? null;
   const encode = (i: number, c: string | null) => btoa(JSON.stringify([scope, i, c]));
   // Convex allows one native paginate per transaction. Probe at most four disjoint
   // owner ranges to skip empty ones; do not scan to fill a sparse class-filtered page.

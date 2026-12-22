@@ -812,7 +812,7 @@ clawhub publisher stats example-studio --kind template --from 2025-05-01 --to 20
 clawhub publisher stats example-studio --kind plugin --artifact @example-studio/notebook --json
 ```
 
-Use `--limit` (1–10; default 5) and `--cursor` to continue. Dates are inclusive UTC calendar days, defaulting to the last seven complete days (maximum 30). Missing download data is not a zero. Plugin source counts are labeled downloads, not completed installs. See [Publisher stats](./http-api.md#publisher-stats) for the response and coverage rules.
+Use `--limit` (1–10; default 5) and `--cursor` to continue. Dates are inclusive UTC calendar days, defaulting to the last seven complete days (maximum 30). The next-page hint prints the resolved `--from`, `--to`, and `--cursor`; omitting the dates on a continuation uses the same window. Missing download data is not a zero. Plugin source counts are labeled downloads, not completed installs. See [Publisher stats](./http-api.md#publisher-stats) for the response and coverage rules.
 
 ### `package publish <source>`
 

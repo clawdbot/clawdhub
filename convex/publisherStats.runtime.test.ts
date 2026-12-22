@@ -61,34 +61,38 @@ describe("publisher daily aggregate report", () => {
       return { staff: staffId, org: groupId, membership: membershipId };
     });
     const args = { handle: "group", ...dates };
-    await expect(t.query(api.publisherStats.getDaily, args)).rejects.toThrow(/Unauthorized/);
+    await expect(t.action(api.publisherStats.getDaily, args)).rejects.toThrow(/Unauthorized/);
     await expect(
-      t.withIdentity({ subject: staff }).query(api.publisherStats.getDaily, args),
+      t.withIdentity({ subject: staff }).action(api.publisherStats.getDaily, args),
     ).rejects.toThrow(/Forbidden/);
     await expect(
-      t.query(internal.publisherStats.getDailyInternal, { ...args, actorUserId: staff }),
+      t.query(internal.publisherStats.getDailyInternal, {
+        ...args,
+        actorUserId: staff,
+        today: Math.floor(Date.now() / DAY),
+      }),
     ).rejects.toThrow(/Forbidden/);
     const spoofed = { ...args, actorUserId: actor };
     await expect(
-      t.withIdentity({ subject: staff }).query(api.publisherStats.getDaily, spoofed),
+      t.withIdentity({ subject: staff }).action(api.publisherStats.getDaily, spoofed),
     ).rejects.toThrow();
     for (const role of ["owner", "admin", "publisher"] as const) {
       await t.run((ctx) => ctx.db.patch(membership, { role }));
-      await expect(session.query(api.publisherStats.getDaily, args)).resolves.toEqual({
+      await expect(session.action(api.publisherStats.getDaily, args)).resolves.toEqual({
         ...args,
         items: [],
         nextCursor: null,
       });
     }
     await t.run((ctx) => ctx.db.patch(org, { deletedAt: 1 }));
-    await expect(session.query(api.publisherStats.getDaily, args)).rejects.toThrow(/Forbidden/);
+    await expect(session.action(api.publisherStats.getDaily, args)).rejects.toThrow(/Forbidden/);
     await t.run(async (ctx) => {
       await ctx.db.patch(org, { deletedAt: undefined });
       await ctx.db.delete(membership);
     });
-    await expect(session.query(api.publisherStats.getDaily, args)).rejects.toThrow(/Forbidden/);
+    await expect(session.action(api.publisherStats.getDaily, args)).rejects.toThrow(/Forbidden/);
     await expect(
-      session.query(api.publisherStats.getDaily, { ...args, handle: "unknown" }),
+      session.action(api.publisherStats.getDaily, { ...args, handle: "unknown" }),
     ).rejects.toThrow(/Forbidden/);
   });
 
@@ -107,28 +111,32 @@ describe("publisher daily aggregate report", () => {
     });
     const args = { handle: "fixture", ...dates };
     await expect(
-      t.withIdentity({ subject: other }).query(api.publisherStats.getDaily, args),
+      t.withIdentity({ subject: other }).action(api.publisherStats.getDaily, args),
     ).rejects.toThrow(/Forbidden/);
     // Legacy link exists only on the account. It is valid only while the publisher has no linked user.
     await t.run(async (ctx) => {
       await ctx.db.patch(publisher, { linkedUserId: undefined });
       await ctx.db.patch(other, { personalPublisherId: undefined });
     });
-    await expect(session.query(api.publisherStats.getDaily, args)).rejects.toThrow(/Forbidden/);
+    await expect(session.action(api.publisherStats.getDaily, args)).rejects.toThrow(/Forbidden/);
     await t.run((ctx) => ctx.db.patch(actor, { personalPublisherId: publisher }));
-    await expect(session.query(api.publisherStats.getDaily, args)).resolves.toHaveProperty(
+    await expect(session.action(api.publisherStats.getDaily, args)).resolves.toHaveProperty(
       "items.0.artifact",
       "@fixture/sample",
     );
     await t.run((ctx) => ctx.db.patch(publisher, { deactivatedAt: 1 }));
-    await expect(session.query(api.publisherStats.getDaily, args)).rejects.toThrow(/Forbidden/);
+    await expect(session.action(api.publisherStats.getDaily, args)).rejects.toThrow(/Forbidden/);
     await t.run(async (ctx) => {
       await ctx.db.patch(publisher, { deactivatedAt: undefined });
       await ctx.db.patch(actor, { deactivatedAt: 1 });
     });
-    await expect(session.query(api.publisherStats.getDaily, args)).rejects.toThrow(/Unauthorized/);
+    await expect(session.action(api.publisherStats.getDaily, args)).rejects.toThrow(/Unauthorized/);
     await expect(
-      t.query(internal.publisherStats.getDailyInternal, { ...args, actorUserId: actor }),
+      t.query(internal.publisherStats.getDailyInternal, {
+        ...args,
+        actorUserId: actor,
+        today: Math.floor(Date.now() / DAY),
+      }),
     ).rejects.toThrow(/Unauthorized/);
   });
 
@@ -144,7 +152,7 @@ describe("publisher daily aggregate report", () => {
         artifact?: string;
         cursor?: string;
       } = {},
-    ) => session.query(api.publisherStats.getDaily, { handle: "fixture", ...extra });
+    ) => session.action(api.publisherStats.getDaily, { handle: "fixture", ...extra });
     expect(await query()).toMatchObject({ from: "2024-02-23", to: "2024-02-29" });
     expect(await query({ to: "2024-01-02" })).toMatchObject({
       from: "2023-12-27",
@@ -172,6 +180,55 @@ describe("publisher daily aggregate report", () => {
     }
   });
 
+  it("pins the default report across UTC midnight but starts a fresh report on the new day", async () => {
+    vi.useFakeTimers({ now: new Date("2024-03-01T23:59:59Z"), toFake: ["Date"] });
+    const { t, session, actor, publisher } = await fixture();
+    await t.run((ctx) =>
+      ctx.db.insert("packages", {
+        ...createPackageSeedDefaults(),
+        ownerUserId: actor,
+        ownerPublisherId: publisher,
+        name: "next",
+        normalizedName: "next",
+        displayName: "Next",
+        stats: { downloads: 0, installs: 0, stars: 0, versions: 1 },
+      }),
+    );
+    const args = { handle: "fixture", kind: "plugin" as const, limit: 1 };
+    const page = await session.action(api.publisherStats.getDaily, args);
+    expect(page).toMatchObject({ from: "2024-02-23", to: "2024-02-29" });
+    if (!page.nextCursor) throw new Error("Expected continuation");
+    vi.setSystemTime(new Date("2024-03-02T00:00:01Z"));
+    const continued = { ...args, cursor: page.nextCursor };
+    const spoofedClock = { ...args, to: "2024-03-02", today: Date.UTC(2024, 2, 10) / DAY };
+    await expect(session.action(api.publisherStats.getDaily, spoofedClock)).rejects.toThrow();
+    const [encodedScope, index, token] = JSON.parse(atob(page.nextCursor));
+    const scope = JSON.parse(encodedScope);
+    scope[2] = Date.UTC(2024, 2, 2) / DAY;
+    const futureCursor = btoa(JSON.stringify([JSON.stringify(scope), index, token]));
+    await expect(
+      session.action(api.publisherStats.getDaily, { ...args, cursor: futureCursor }),
+    ).rejects.toThrow(/complete UTC days/);
+    expect(await session.action(api.publisherStats.getDaily, continued)).toMatchObject({
+      from: page.from,
+      to: page.to,
+      items: [{ artifact: "next" }],
+    });
+    await expect(
+      session.action(api.publisherStats.getDaily, { ...continued, to: "2024-03-01" }),
+    ).rejects.toThrow(/Invalid cursor/);
+    await expect(
+      session.action(api.publisherStats.getDaily, { ...continued, from: "2024-02-22" }),
+    ).rejects.toThrow(/Invalid cursor/);
+    expect(await session.action(api.publisherStats.getDaily, args)).toMatchObject({
+      from: "2024-02-24",
+      to: "2024-03-01",
+    });
+    await expect(
+      session.action(api.publisherStats.getDaily, { ...args, to: "2024-03-02" }),
+    ).rejects.toThrow(/complete UTC days/);
+  });
+
   it("bounds inventory pages and rejects cursor reuse outside the authorized report", async () => {
     const { t, actor, publisher, pkg, session } = await fixture();
     await t.run(async (ctx) => {
@@ -189,31 +246,31 @@ describe("publisher daily aggregate report", () => {
       }
     });
     const args = { handle: "fixture", ...dates, kind: "plugin" as const };
-    const first = await session.query(api.publisherStats.getDaily, args);
+    const first = await session.action(api.publisherStats.getDaily, args);
     expect(first.items).toHaveLength(5);
     const cursor = first.nextCursor;
     if (!cursor) throw new Error("Expected continuation");
     const [scope, index] = JSON.parse(atob(cursor));
     const rejectedContinuation = btoa(JSON.stringify([scope, index, "not-a-position"]));
     await expect(
-      session.query(api.publisherStats.getDaily, { ...args, cursor: rejectedContinuation }),
+      session.action(api.publisherStats.getDaily, { ...args, cursor: rejectedContinuation }),
     ).rejects.toThrow(/Invalid cursor/);
     // Activity on a returned artifact must not move it past the cursor.
     await t.run((ctx) => ctx.db.patch(pkg, { updatedAt: 99 }));
-    const next = await session.query(api.publisherStats.getDaily, { ...args, cursor, limit: 10 });
+    const next = await session.action(api.publisherStats.getDaily, { ...args, cursor, limit: 10 });
     expect(next.items).toHaveLength(7);
     expect(next.nextCursor).toBeNull();
     expect(new Set([...first.items, ...next.items].map((i) => i.artifact)).size).toBe(12);
     await expect(
-      session.query(api.publisherStats.getDaily, { ...args, kind: "template", cursor }),
+      session.action(api.publisherStats.getDaily, { ...args, kind: "template", cursor }),
     ).rejects.toThrow(/Invalid cursor/);
     await expect(
-      session.query(api.publisherStats.getDaily, { ...args, to: dates.from, cursor }),
+      session.action(api.publisherStats.getDaily, { ...args, to: dates.from, cursor }),
     ).rejects.toThrow(/Invalid cursor/);
     await t.run(async (ctx) => {
       await ctx.db.patch(publisher, { linkedUserId: await ctx.db.insert("users", {}) });
     });
-    await expect(session.query(api.publisherStats.getDaily, { ...args, cursor })).rejects.toThrow(
+    await expect(session.action(api.publisherStats.getDaily, { ...args, cursor })).rejects.toThrow(
       /Forbidden/,
     );
   });
@@ -279,7 +336,7 @@ describe("publisher daily aggregate report", () => {
     const items: Array<{ kind: string; artifact: string }> = [];
     let cursor: string | undefined;
     for (let page = 0; page < 16; page++) {
-      const result = await session.query(api.publisherStats.getDaily, {
+      const result = await session.action(api.publisherStats.getDaily, {
         handle: "@Fixture",
         ...dates,
         limit: 1,
@@ -324,7 +381,7 @@ describe("publisher daily aggregate report", () => {
     ] as const) {
       expect(
         (
-          await session.query(api.publisherStats.getDaily, {
+          await session.action(api.publisherStats.getDaily, {
             handle: "fixture",
             ...dates,
             kind,
@@ -399,9 +456,13 @@ describe("publisher daily aggregate report", () => {
       ],
       nextCursor: null,
     };
-    await expect(session.query(api.publisherStats.getDaily, args)).resolves.toEqual(report);
+    await expect(session.action(api.publisherStats.getDaily, args)).resolves.toEqual(report);
     await expect(
-      t.query(internal.publisherStats.getDailyInternal, { ...args, actorUserId: actor }),
+      t.query(internal.publisherStats.getDailyInternal, {
+        ...args,
+        actorUserId: actor,
+        today: Math.floor(Date.now() / DAY),
+      }),
     ).resolves.toEqual(report);
   });
 });

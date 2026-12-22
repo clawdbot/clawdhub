@@ -114,7 +114,7 @@ test("publisher daily downloads agree across private REST, session query, and CL
         );
       }
       expect(
-        await member.client.query(api.publisherStats.getDaily, {
+        await member.client.action(api.publisherStats.getDaily, {
           handle: f.handle,
           ...range,
           ...pluginFilter,

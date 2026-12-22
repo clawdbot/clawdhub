@@ -4192,7 +4192,7 @@
           {
             "name": "cursor",
             "in": "query",
-            "description": "Continue with the same filters and dates.",
+            "description": "Continue with the same filters. The cursor retains the resolved UTC dates; explicit dates must match.",
             "schema": {
               "type": "string"
             }
