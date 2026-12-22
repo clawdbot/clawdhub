@@ -3256,11 +3256,27 @@ export async function seedLocalModerationFixturesHandler(
     if (existingScannedSkill.latestVersionId) {
       const latestVersion = await ctx.db.get(existingScannedSkill.latestVersionId);
       if (latestVersion) {
-        storageIdsToDelete.push(
-          ...latestVersion.files
-            .map((file) => file.storageId)
-            .filter((storageId) => storageId !== args.scannedSkillStorageId),
-        );
+        // The long-name fixture shares the scanned skill's blob. Move both references
+        // before the seed action deletes the replaced bytes, preserving its own metadata.
+        const replaced = new Set(latestVersion.files.map((file) => file.storageId));
+        replaced.delete(args.scannedSkillStorageId);
+        if (replaced.size && existingTruncationSkill.latestVersionId) {
+          const sibling = await ctx.db.get(existingTruncationSkill.latestVersionId);
+          if (sibling?.files.some((file) => replaced.has(file.storageId))) {
+            await ctx.db.patch(sibling._id, {
+              files: sibling.files.map((file) =>
+                replaced.has(file.storageId)
+                  ? {
+                      ...file,
+                      storageId: args.scannedSkillStorageId,
+                      size: args.scannedSkillMd.length,
+                    }
+                  : file,
+              ),
+            });
+          }
+        }
+        storageIdsToDelete.push(...replaced);
         await ctx.db.patch(latestVersion._id, {
           files: [
             {
