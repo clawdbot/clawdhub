@@ -697,6 +697,28 @@ describe("skills.sh mirror scan admission", () => {
     expect(retry.jobId).not.toBe(orphan.jobId);
   });
 
+  it("uses the priority stored on a prepared mirror request", async () => {
+    const f = await setup();
+    f.fetchArchive();
+    const admitted = await f.admit(false, f.admin, true);
+    await f.t.run(async (ctx) => {
+      const digest = await ctx.db.get(f.digest);
+      await ctx.db.delete(admitted.jobId);
+      await ctx.db.patch(admitted.requestId, {
+        securityScanJobId: undefined,
+        requestedJobPriority: 17,
+      });
+      await ctx.db.patch(f.digest, { scan: { ...digest!.scan!, jobId: undefined } });
+    });
+    const finalized = await f.t.mutation(internal.securityScan.finalizeSkillsShMirrorScanInternal, {
+      requestId: admitted.requestId,
+    });
+    expect(await f.t.run((ctx) => ctx.db.get(finalized.jobId))).toMatchObject({
+      source: "backfill",
+      priority: 17,
+    });
+  });
+
   it("restores the current receipt when an operator recovers a failed mirror worker job", async () => {
     const f = await setup();
     f.fetchArchive();
@@ -746,6 +768,47 @@ describe("skills.sh mirror scan admission", () => {
     expect(await f.t.run((ctx) => ctx.db.get(admitted.requestId))).toBeNull();
     expect(await f.t.run((ctx) => ctx.db.get(admitted.jobId))).toBeNull();
     expect((await f.getDigest())?.scan?.status).toBe("clean");
+  });
+
+  it("prunes superseded queued requests and retains superseded running requests through completion", async () => {
+    const f = await setup();
+    f.fetchArchive();
+    const queued = await f.admit(false, f.admin, true);
+    const expire = (requestId: Id<"skillScanRequests">) =>
+      f.t.run((ctx) => ctx.db.patch(requestId, { expiresAt: 0 }));
+    const prune = () =>
+      f.t.mutation(internal.securityScan.pruneExpiredSkillScanRequestsInternal, { batchSize: 10 });
+    const supersede = () =>
+      f.t.run((ctx) => ctx.db.patch(f.digest, { githubCommit: "b".repeat(40), scan: undefined }));
+    await supersede();
+    await f.t.run((ctx) => ctx.db.patch(f.digest, { githubCommit: commit }));
+    const current = await f.admit(false, f.admin, true);
+    await expire(queued.requestId);
+    expect(await prune()).toMatchObject({ deletedRequests: 1, deletedJobs: 1, deletedFiles: 3 });
+    expect(await f.t.run((ctx) => ctx.db.get(queued.jobId))).toBeNull();
+    expect((await f.getDigest())?.scan).toMatchObject({
+      status: "pending",
+      requestId: current.requestId,
+      jobId: current.jobId,
+    });
+
+    const lease = await f.claim();
+    expect(lease._id).toBe(current.jobId);
+    await supersede();
+    await expire(current.requestId);
+    expect(await prune()).toMatchObject({ deletedRequests: 0, deferredRequests: 1 });
+    expect(await f.t.run((ctx) => ctx.db.get(current.jobId))).toMatchObject({
+      status: "running",
+      leaseToken: lease.leaseToken,
+    });
+    await f.finish(lease);
+    expect(await f.t.run((ctx) => ctx.db.get(current.requestId))).toMatchObject({
+      status: "succeeded",
+      writtenBack: false,
+    });
+    await expire(current.requestId);
+    expect(await prune()).toMatchObject({ deletedRequests: 1, deletedJobs: 1, deletedFiles: 3 });
+    expect((await f.getDigest())?.scan).toBeUndefined();
   });
 
   it("does not publish incomplete, adverse, or superseded results", async () => {
