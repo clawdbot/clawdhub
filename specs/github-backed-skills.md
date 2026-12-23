@@ -175,7 +175,10 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
   unless an operator explicitly sets `force`. Background jobs join the existing
   backfill queue behind native publishes. The reserved priority worker never
   claims these jobs. Keep operator batches bounded so new backfill work can
-  continue to progress. Ordinary single-item admissions retain manual priority.
+  continue to progress. Ordinary single-item admissions retain manual priority
+  and promote an existing queued background job in place. A running worker keeps
+  its lease and queue source. Pre-upgrade requests without a stored queue source
+  finalize at manual priority.
   `force` refreshes a completed scan or supersedes an interrupted preparation.
   Beginning a new scan hides the previous result. Mirror sync and the controlled
   Test-only scanner admission controls remain independent.
@@ -186,7 +189,11 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
   its mapped status must agree, and SkillSpector evidence must be usable and
   complete. Scanner request retention can remove stored file payloads and job
   records after seven days. A queued or running mirror job extends the request
-  expiry so a delayed worker can still read its files. The digest receipt retains its exact identity,
+  expiry so a delayed worker can still read its files. A terminal worker failure
+  marks the current receipt failed. Cleanup also preserves failed results from
+  older workers, and background admission treats a missing job on a pre-upgrade
+  pending receipt as failed. Explicit failed-job recovery returns only its own
+  current receipt to pending. The digest receipt retains its exact identity,
   source hashes, completed time, and request/job IDs.
 - The local/preview-only seed marks its synthetic receipt `local-fixture`.
   Detail, install, and verification responses label that simulated evidence.

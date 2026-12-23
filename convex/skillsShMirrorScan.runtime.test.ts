@@ -592,9 +592,137 @@ describe("skills.sh mirror scan admission", () => {
         error: "fixture worker failure",
       }),
     ).toMatchObject({ retry: false });
-    expect((await f.getDigest())?.scan?.status).toBe("pending");
+    expect((await f.getDigest())?.scan?.status).toBe("failed");
     expect(await f.admit(false, f.admin, true)).toEqual({ ...forced, reused: true });
+    await f.t.run((ctx) => ctx.db.patch(forced.requestId, { expiresAt: 0 }));
+    await f.t.mutation(internal.securityScan.pruneExpiredSkillScanRequestsInternal, {
+      batchSize: 10,
+    });
+    expect(await f.t.run((ctx) => ctx.db.get(forced.jobId))).toBeNull();
+    expect(await f.t.run((ctx) => ctx.db.get(forced.requestId))).toBeNull();
+    expect(await f.admit(false, f.admin, true)).toEqual({ ...forced, reused: true });
+    expect((await f.getDigest())?.scan?.status).toBe("failed");
     expect(await f.getDetail()).toBeNull();
+  });
+
+  it("promotes queued background scans on manual admission and preserves running leases", async () => {
+    const f = await setup();
+    f.fetchArchive();
+    const admitted = await f.admit(false, f.admin, true);
+    await f.t.run((ctx) => ctx.db.patch(admitted.jobId, { nextRunAt: Date.now() + 60_000 }));
+    expect(await f.admit()).toEqual({ ...admitted, reused: true });
+    const job = await f.t.run((ctx) => ctx.db.get(admitted.jobId));
+    expect(job).toMatchObject({ source: "manual", priority: 100, status: "queued" });
+    expect(job!.nextRunAt).toBeLessThanOrEqual(Date.now());
+    expect(await f.t.run((ctx) => ctx.db.get(admitted.requestId))).toMatchObject({
+      requestedJobSource: "manual",
+      requestedJobPriority: 100,
+    });
+    expect(await f.admit(false, f.admin, true)).toEqual({ ...admitted, reused: true });
+    const [lease] = await f.t.action(api.securityScan.claimCodexScanJobLeases, {
+      token,
+      workerId: "priority-worker",
+      lane: "priority",
+      limit: 1,
+    });
+    expect(lease?._id).toBe(admitted.jobId);
+    await f.finish(lease!, "suspicious");
+
+    const running = await f.admit(true, f.admin, true);
+    const sharedLease = await f.claim();
+    expect(sharedLease._id).toBe(running.jobId);
+    const before = await f.t.run((ctx) => ctx.db.get(running.jobId));
+    expect(await f.admit()).toEqual({ ...running, reused: true });
+    expect(await f.t.run((ctx) => ctx.db.get(running.jobId))).toEqual(before);
+    await f.finish(sharedLease);
+    expect((await f.getDigest())?.scan?.status).toBe("clean");
+  });
+
+  it("loads pre-upgrade requests and preserves their terminal or missing job outcomes", async () => {
+    const f = await setup();
+    f.fetchArchive();
+    const original = await f.admit();
+    await f.t.run(async (ctx) => {
+      const digest = await ctx.db.get(f.digest);
+      await ctx.db.delete(original.jobId);
+      await ctx.db.patch(original.requestId, {
+        securityScanJobId: undefined,
+        requestedJobSource: undefined,
+        requestedJobPriority: undefined,
+      });
+      await ctx.db.patch(f.digest, { scan: { ...digest!.scan!, jobId: undefined } });
+    });
+    const legacy = await f.t.mutation(internal.securityScan.finalizeSkillsShMirrorScanInternal, {
+      requestId: original.requestId,
+    });
+    expect(await f.t.run((ctx) => ctx.db.get(legacy.jobId))).toMatchObject({
+      source: "manual",
+      priority: 100,
+    });
+    await f.t.run(async (ctx) => {
+      await ctx.db.patch(legacy.jobId, { status: "failed", updatedAt: 5 });
+      await ctx.db.patch(legacy.requestId, { status: "failed", expiresAt: 0 });
+    });
+    expect((await f.getDigest())?.scan?.status).toBe("pending");
+    await f.t.mutation(internal.securityScan.pruneExpiredSkillScanRequestsInternal, {
+      batchSize: 10,
+    });
+    expect((await f.getDigest())?.scan).toMatchObject({
+      status: "failed",
+      jobId: legacy.jobId,
+      completedAt: 5,
+    });
+    expect(await f.admit(false, f.admin, true)).toEqual({ ...legacy, reused: true });
+
+    const orphan = await f.admit();
+    await f.t.run(async (ctx) => {
+      await ctx.db.delete(orphan.jobId);
+      await ctx.db.patch(orphan.requestId, { expiresAt: 0 });
+    });
+    await f.t.mutation(internal.securityScan.pruneExpiredSkillScanRequestsInternal, {
+      batchSize: 10,
+    });
+    expect((await f.getDigest())?.scan).toMatchObject({ status: "failed", jobId: orphan.jobId });
+
+    await f.t.run(async (ctx) => {
+      const digest = await ctx.db.get(f.digest);
+      await ctx.db.patch(f.digest, {
+        scan: { ...digest!.scan!, status: "pending", completedAt: undefined },
+      });
+    });
+    expect(await f.admit(false, f.admin, true)).toEqual({ ...orphan, reused: true });
+    expect((await f.getDigest())?.scan?.status).toBe("failed");
+    expect(await f.getDetail()).toBeNull();
+    const retry = await f.admit();
+    expect(retry.jobId).not.toBe(orphan.jobId);
+  });
+
+  it("restores the current receipt when an operator recovers a failed mirror worker job", async () => {
+    const f = await setup();
+    f.fetchArchive();
+    const admitted = await f.admit(false, f.admin, true);
+    const lease = await f.claim();
+    await f.t.run((ctx) => ctx.db.patch(lease._id, { attempts: 3 }));
+    await f.t.action(api.securityScan.failCodexScanJob, {
+      token,
+      jobId: lease._id,
+      leaseToken: lease.leaseToken,
+      error: "fixture worker failure",
+    });
+    expect((await f.getDigest())?.scan?.status).toBe("failed");
+    const recovery = await f.t.mutation(
+      internal.securityScan.requeueFailedSecurityScanJobsInternal,
+      {
+        failedAfter: 0,
+        failedBefore: Date.now() + 60_000,
+        dryRun: false,
+      },
+    );
+    expect(recovery).toMatchObject({ matched: 1, requeued: 1 });
+    expect((await f.getDigest())?.scan).toMatchObject({ status: "pending", jobId: admitted.jobId });
+    expect(await f.getDetail()).toBeNull();
+    await f.finish(await f.claim());
+    expect((await f.getDigest())?.scan?.status).toBe("clean");
   });
 
   it("keeps active mirror scan files through expiry and prunes the completed request", async () => {
