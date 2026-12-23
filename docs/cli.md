@@ -554,6 +554,15 @@ clawhub package explore episodic-claw --family code-plugin
 - `--file <path>`: fetch a bounded UTF-8 text preview (200KB limit).
 - `--json`: machine-readable output.
 
+For a community plugin, use `@publisher/package` even if `package explore`
+lists an unscoped name. A bare plugin ID selects an official plugin, so it
+can return a different package or a 404. This example returns the publisher
+in `owner.handle` and the latest version in `package.latestVersion`.
+
+```bash
+clawhub package inspect @yoshiakefasu/episodic-claw --json
+```
+
 ### `package download <name>`
 
 - Resolves a package version through
