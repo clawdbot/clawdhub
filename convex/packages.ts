@@ -108,6 +108,7 @@ import { verifyOpenClawPublishAuthorization } from "./lib/openClawPublishAuthori
 import { getPackageReleaseArtifactSha256, packageArtifactSummary } from "./lib/packageArtifacts";
 import {
   createPackageListReadCache,
+  readPackageCapabilities,
   matchesCatalogOfficial,
   packageMatchesListFilters,
   toPublicPackageListItemFromPackage,
@@ -1709,36 +1710,41 @@ function buildPackageTopicDigestQuery(
   );
 }
 
+type CategoryPhaseFilters = {
+  family?: PackageFamily;
+  channel?: PackageChannel;
+  category: PluginCategorySlug;
+  topic?: string;
+  capabilities?: string[];
+  capabilityIndex?: boolean;
+  sort?: "updated" | "downloads" | "recommended" | "installs" | "trending";
+};
+
+function buildCategoryPhaseQuery(ctx: DbReaderCtx, args: CategoryPhaseFilters) {
+  if (args.capabilityIndex && args.family && args.capabilities?.[0])
+    return buildCapabilityDigestQuery(ctx, args.family, args.capabilities[0], args.sort);
+  const { family, channel, sort } = args;
+  return args.topic
+    ? buildPackageTopicDigestQuery(ctx, { family, channel, sort, topic: args.topic })
+    : buildPackagePluginCategoryDigestQuery(ctx, {
+        family,
+        channel,
+        sort,
+        category: args.category,
+      });
+}
+
 async function mayHaveVisiblePackageCategoryDigest(
   ctx: DbReaderCtx,
-  args: {
-    family?: PackageFamily;
-    channel?: PackageChannel;
+  args: CategoryPhaseFilters & {
     isOfficial?: boolean;
-    category: PluginCategorySlug;
-    topic?: string;
     excludedScanStatuses?: PackageListScanStatus[];
-    sort?: "updated" | "downloads" | "recommended" | "installs" | "trending";
     viewerUserId?: Id<"users">;
   },
 ) {
   const membershipCache = new Map<string, Promise<boolean>>();
   const readCache = createPackageListReadCache();
-  const digests = await (
-    args.topic
-      ? buildPackageTopicDigestQuery(ctx, {
-          topic: args.topic,
-          family: args.family,
-          channel: args.channel,
-          sort: args.sort,
-        })
-      : buildPackagePluginCategoryDigestQuery(ctx, {
-          category: args.category,
-          family: args.family,
-          channel: args.channel,
-          sort: args.sort,
-        })
-  )
+  const digests = await buildCategoryPhaseQuery(ctx, args)
     .order("desc")
     .take(MAX_PUBLIC_LIST_PAGE_SIZE);
 
@@ -1754,14 +1760,9 @@ async function mayHaveVisiblePackageCategoryDigest(
 
 async function takeVisiblePackageCategoryDigestPage(
   ctx: DbReaderCtx,
-  args: {
-    family?: PackageFamily;
-    channel?: PackageChannel;
+  args: CategoryPhaseFilters & {
     isOfficial?: boolean;
-    category: PluginCategorySlug;
-    topic?: string;
     excludedScanStatuses?: PackageListScanStatus[];
-    sort?: "updated" | "downloads" | "recommended" | "installs" | "trending";
     viewerUserId?: Id<"users">;
     numItems: number;
   },
@@ -1773,23 +1774,7 @@ async function takeVisiblePackageCategoryDigestPage(
   const membershipCache = new Map<string, Promise<boolean>>();
   const readCache = createPackageListReadCache();
   const scanPageSize = MAX_PUBLIC_LIST_PAGE_SIZE;
-  const digests = await (
-    args.topic
-      ? buildPackageTopicDigestQuery(ctx, {
-          topic: args.topic,
-          family: args.family,
-          channel: args.channel,
-          sort: args.sort,
-        })
-      : buildPackagePluginCategoryDigestQuery(ctx, {
-          category: args.category,
-          family: args.family,
-          channel: args.channel,
-          sort: args.sort,
-        })
-  )
-    .order("desc")
-    .take(scanPageSize);
+  const digests = await buildCategoryPhaseQuery(ctx, args).order("desc").take(scanPageSize);
 
   const page: PublicPackageListItem[] = [];
   let consumed = 0;
@@ -3771,6 +3756,7 @@ export const listPageForViewerInternal = internalQuery({
     highlightedOnly: v.optional(v.boolean()),
     category: v.optional(v.string()),
     capabilities: v.optional(v.array(v.string())),
+    capabilityIndex: v.optional(v.boolean()),
     topic: v.optional(v.string()),
     officialFirst: v.optional(v.boolean()),
     excludedScanStatuses: v.optional(v.array(packageListScanStatusValidator)),
@@ -3970,6 +3956,14 @@ async function listStablePackageDiscoveryPage(
     cursor.sources[candidate.family].key = candidate.key;
     if (!(await digestMatchesSearchFilters(ctx, digest, args, readCache))) continue;
     if (!(await canViewerReadPackage(ctx, digest, args.viewerUserId, membershipCache))) continue;
+    if (
+      sort !== "updated" &&
+      sort !== "created" &&
+      (digest.family === "code-plugin" || digest.family === "bundle-plugin")
+    ) {
+      // Metric indexes above project a raw package, not a stored search digest.
+      digest.capabilitySlugs = await readPackageCapabilities(ctx, digest.packageId, readCache);
+    }
     page.push(await toPublicPackageListItem(ctx, digest, undefined, readCache));
   }
   for (const source of familyPages) {
@@ -3994,6 +3988,7 @@ async function listPackagePageImpl(
     highlightedOnly?: boolean;
     category?: string;
     capabilities?: string[];
+    capabilityIndex?: boolean;
     topic?: string;
     officialFirst?: boolean;
     excludedScanStatuses?: PackageListScanStatus[];
@@ -4327,7 +4322,7 @@ async function listPackagePageImpl(
   }
 
   const buildDigestQuery = () =>
-    capability && family && !category
+    capability && family && (!category || args.capabilityIndex)
       ? buildCapabilityDigestQuery(ctx, family, capability, effectiveDigestSort)
       : topic
         ? buildPackageTopicDigestQuery(ctx, {
@@ -4361,7 +4356,7 @@ async function listPackagePageImpl(
       MAX_PUBLIC_LIST_PAGE_SIZE,
       pageOffset > 0 && pageSize
         ? Math.max(pageSize, pageOffset + targetCount)
-        : family === "claw"
+        : family === "claw" || capability
           ? MAX_PUBLIC_LIST_PAGE_SIZE
           : effectiveOfficial
             ? Math.max(effectivePageSize, targetCount * 5, 50)
@@ -4445,14 +4440,9 @@ async function listPackagePageImpl(
 
 async function listOfficialFirstPackageCategoryPage(
   ctx: DbReaderCtx,
-  args: {
-    family?: PackageFamily;
-    channel?: PackageChannel;
+  args: CategoryPhaseFilters & {
     highlightedOnly?: boolean;
-    category: PluginCategorySlug;
-    topic?: string;
     excludedScanStatuses?: PackageListScanStatus[];
-    sort?: "updated" | "downloads" | "recommended" | "installs" | "trending";
     viewerUserId?: Id<"users">;
     paginationOpts: { cursor: string | null; numItems: number };
   },

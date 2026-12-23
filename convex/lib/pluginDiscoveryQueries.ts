@@ -127,21 +127,37 @@ export async function listCuratedPluginCategoryPage(
   // classification, including organization badges, rather than channel or scope.
   // Legacy cursors without a tier finish their original mixed tail without repeats.
   // Within a tier, downloads descend and canonical names ascend across page boundaries.
+  // Keyset cursors contain download/name boundaries, not a table-specific native cursor.
+  // Capability members are an ordered subset of the category traversal after applying eligible().
+  const capability = args.capabilities?.[0];
+  const orderedFacet = (downloads: number | null | undefined, afterName?: string) =>
+    capability
+      ? ctx.db
+          .query("packageCapabilitySearchDigest")
+          .withIndex("by_active_capability_downloads_name", (q) => {
+            const range = q.eq("softDeletedAt", undefined).eq("capability", capability);
+            return afterName !== undefined
+              ? range.eq("stats.downloads", downloads ?? undefined).gt("name", afterName)
+              : downloads === undefined
+                ? range
+                : range.lt("stats.downloads", downloads ?? undefined);
+          })
+      : ctx.db
+          .query("packagePluginCategorySearchDigest")
+          .withIndex("by_active_category_downloads_name", (q) => {
+            const range = q.eq("softDeletedAt", undefined).eq("pluginCategory", args.category);
+            return afterName !== undefined
+              ? range.eq("stats.downloads", downloads ?? undefined).gt("name", afterName)
+              : downloads === undefined
+                ? range
+                : range.lt("stats.downloads", downloads ?? undefined);
+          });
   let remaining = MAX_PUBLIC_LIST_FILTER_SCAN_DOCUMENTS;
   while (page.length < targetCount && remaining > 0) {
     let rows: PackageDigestLike[] = [];
     if (!state.name) {
       const limit = Math.min(remaining, targetCount - page.length, 8) + 1;
-      const batch = await ctx.db
-        .query("packagePluginCategorySearchDigest")
-        .withIndex("by_active_category_downloads_name", (q) => {
-          const range = q.eq("softDeletedAt", undefined).eq("pluginCategory", args.category);
-          return state.downloads === undefined
-            ? range
-            : range.lt("stats.downloads", state.downloads ?? undefined);
-        })
-        .order("desc")
-        .take(limit);
+      const batch = await orderedFacet(state.downloads).order("desc").take(limit);
       if (!batch.length) {
         if (state.tier !== "official" || args.isOfficial === true) return result(true);
         state.tier = "community";
@@ -170,17 +186,7 @@ export async function listCuratedPluginCategoryPage(
         remaining,
         state.name ? Math.max(20, targetCount - page.length) : targetCount - page.length,
       );
-      rows = await ctx.db
-        .query("packagePluginCategorySearchDigest")
-        .withIndex("by_active_category_downloads_name", (q) =>
-          q
-            .eq("softDeletedAt", undefined)
-            .eq("pluginCategory", args.category)
-            .eq("stats.downloads", state.downloads ?? undefined)
-            .gt("name", state.name!),
-        )
-        .order("asc")
-        .take(count);
+      rows = await orderedFacet(state.downloads, state.name!).order("asc").take(count);
       if (rows.length === 0) {
         delete state.name;
         continue;

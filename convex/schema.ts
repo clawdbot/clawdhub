@@ -2450,6 +2450,12 @@ const packageCapabilitySearchDigest = defineTable({
   capability: v.string(),
 })
   .index("by_package", ["packageId", "capability"])
+  .index("by_active_capability_downloads_name", [
+    "softDeletedAt",
+    "capability",
+    "stats.downloads",
+    "name",
+  ])
   .index("by_family_capability_updated", ["softDeletedAt", "family", "capability", "updatedAt"])
   .index("by_family_capability_downloads", [
     "softDeletedAt",

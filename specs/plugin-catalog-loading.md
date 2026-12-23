@@ -43,7 +43,11 @@ selected published release's manifest contracts; never infer them from a package
 a category assignment, or a different release. The vocabulary and URL normalization
 live in `clawhub-schema/pluginCapabilities`. Package writes reconcile one indexed
 membership row per contributed capability. Apply all requested capabilities before
-page limits, preserving category pins, sort, visibility and search ranking.
+page limits, preserving category pins, sort, visibility and search ranking. Single-capability
+browse fills the requested page or exhausts the candidates. For an all-of filter, a
+bounded traversal may return fewer results (even none) with a continuation. Advance
+the consumed candidate positions, not just the last returned item. Preserve unread
+family heads so a sparse source cannot reorder the cross-family merge.
 
 On rollout deploy the additive schema and triggers first. Before distributing filtered
 links, dry-run and then run the resumable `migrations:backfillPluginCapabilities` via

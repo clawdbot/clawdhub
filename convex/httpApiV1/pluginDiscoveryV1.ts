@@ -31,8 +31,11 @@ function mergePluginOverviewItem(
   ].filter((category): category is string => Boolean(category));
   const featuredRank = existing?.featuredRank ?? options.featuredRank;
   const trendingRank = existing?.trendingRank ?? options.trendingRank;
+  // Older overview clients validate a closed item schema. Browse/search alone
+  // advertise the new membership field.
+  const { capabilities: _capabilities, ...overviewItem } = existing ?? item;
   items.set(item.name, {
-    ...(existing ?? item),
+    ...overviewItem,
     ...(categories.length > 0 ? { categories } : {}),
     ...(featuredRank === undefined ? {} : { featured: true, featuredRank }),
     ...(trendingRank === undefined ? {} : { trending: true, trendingRank }),
