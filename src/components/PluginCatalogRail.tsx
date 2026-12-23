@@ -185,7 +185,11 @@ export function PluginCatalogRail({
       {serviceLinks.map(([label, href]) =>
         href ? (
           <CatalogDetailFact key={label} label={label} wide>
-            <RailLink href={href} label={href.slice("https://".length)} nofollow />
+            <RailLink
+              href={href}
+              label={href.slice("https://".length).replace(/\/$/u, "")}
+              nofollow
+            />
           </CatalogDetailFact>
         ) : null,
       )}
