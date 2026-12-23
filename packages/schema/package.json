@@ -80,6 +80,10 @@
       "types": "./dist/pluginInput.d.ts",
       "default": "./dist/pluginInput.js"
     },
+    "./pluginLinks": {
+      "types": "./dist/pluginLinks.d.ts",
+      "default": "./dist/pluginLinks.js"
+    },
     "./templateManifestSummary": {
       "types": "./dist/templateManifestSummary.d.ts",
       "default": "./dist/templateManifestSummary.js"

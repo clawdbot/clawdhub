@@ -177,7 +177,8 @@ ClawHub reads the first manifest present in this order: `.codex-plugin/plugin.js
 `.cursor-plugin/plugin.json`, then `.claude-plugin/plugin.json`. A standalone
 [Agent Plugins](https://agent-plugins.org) bundle uses a root `plugin.json`
 with a non-empty `name` and `$schema` set to
-`https://agent-plugins.org/schemas/1.0.0/plugin.schema.json`. An unrelated
+`https://agent-plugins.org/schemas/1.0.0/plugin.schema.json` or
+`https://agent-plugins.org/schemas/1.1.0/plugin.schema.json`. An unrelated
 `plugin.json` does not qualify. The other
 manifests and companion files stay in the bundle for validation and scanning.
 You don’t need to remove a manifest, split up the skills, or add an npm
@@ -195,6 +196,37 @@ catalog uses the short description, and the detail page uses the long one
 when available. Valid keywords can fill in missing catalog topics. Explicit
 publisher choices take priority. ClawHub records this metadata per release
 without rewriting the files you uploaded.
+
+### Add website and legal links
+
+To show **Website**, **Privacy Policy**, or **Terms of Service** on the plugin
+detail page, add any of these fields to your `openclaw.plugin.json`:
+
+```json
+{
+  "homepage": "https://service.example/",
+  "privacyPolicyUrl": "https://service.example/privacy",
+  "termsOfServiceUrl": "https://service.example/terms"
+}
+```
+
+If your plugin sends data to another company's service, link to that service's
+website and policies. Use absolute HTTPS URLs without embedded credentials.
+
+ClawHub looks up **each link independently**, in this order, even when a
+different manifest supplies the plugin's runtime identity:
+
+| Manifest                     | Website                | Privacy Policy               | Terms of Service              |
+| ---------------------------- | ---------------------- | ---------------------------- | ----------------------------- |
+| `openclaw.plugin.json`       | `homepage`             | `privacyPolicyUrl`           | `termsOfServiceUrl`           |
+| `.codex-plugin/plugin.json`  | `interface.websiteURL` | `interface.privacyPolicyURL` | `interface.termsOfServiceURL` |
+| `.claude-plugin/plugin.json` | `homepage`             | `privacyPolicyUrl`           | `termsOfServiceUrl`           |
+| Agent Plugins `plugin.json`  | `homepage`             | `privacyPolicyUrl`           | `termsOfServiceUrl`           |
+
+For fields ending in `Url` or `URL`, either spelling works. A missing or invalid
+link doesn’t block publishing: ClawHub tries the next source, then omits the row
+if none supplies a valid link. The website never falls back to `package.json`
+`homepage` or a repository URL.
 
 ### Before Publishing a Plugin
 

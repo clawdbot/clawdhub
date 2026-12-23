@@ -4456,6 +4456,9 @@ describe("package commands", () => {
           name: "demo-agent",
           displayName: "Demo Agent",
           version: "1.2.3",
+          homepage: false,
+          privacyPolicyUrl: "/not-absolute",
+          termsOfServiceURL: "https://service.example/terms",
         }),
       );
       httpMocks.apiRequestForm.mockResolvedValueOnce({

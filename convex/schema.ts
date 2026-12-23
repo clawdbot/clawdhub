@@ -718,6 +718,9 @@ const themeChipValidator = v.object({
 
 export const pluginManifestSummaryValidator = v.object({
   schemaVersion: v.literal(1),
+  homepage: v.optional(v.string()),
+  privacyPolicyUrl: v.optional(v.string()),
+  termsOfServiceUrl: v.optional(v.string()),
   presentation: v.optional(
     v.object({
       displayName: v.optional(v.string()),

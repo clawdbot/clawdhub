@@ -1,5 +1,6 @@
 import "./arkConfig.js";
 import { fromJsonSchema } from "arktype";
+import { resolvePluginLinks } from "./pluginLinks.js";
 
 // Pinned from the official $id URLs below. Keep the schema data local: neither
 // the CLI nor a publish/backfill action should resolve an uploaded URL.
@@ -163,8 +164,11 @@ const validate110 = fromJsonSchema(schema110);
 
 export const MAX_AGENT_PLUGIN_MANIFEST_BYTES = 256 * 1024;
 
-/** Validate the published document, not a client's best-effort interpretation. */
-export function parseAgentPluginManifest(bytes: Uint8Array | undefined) {
+/** Portable compatibility is strict about the original bytes; listing publication is not. */
+export function parseAgentPluginManifest(
+  bytes: Uint8Array | undefined,
+  mode: "artifact" | "publish" = "artifact",
+) {
   if (!bytes || bytes.byteLength > MAX_AGENT_PLUGIN_MANIFEST_BYTES) return undefined;
   let manifest: unknown;
   try {
@@ -172,6 +176,22 @@ export function parseAgentPluginManifest(bytes: Uint8Array | undefined) {
   } catch {
     return undefined;
   }
-  if (validate100.allows(manifest) || validate110.allows(manifest)) return manifest;
+  if (mode === "artifact") {
+    return validate100.allows(manifest) || validate110.allows(manifest) ? manifest : undefined;
+  }
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) return undefined;
+  const fields = manifest as Record<string, unknown>;
+  const links = resolvePluginLinks({ agentPlugins: fields });
+  // Leave the pinned schemas intact; only these display fields can never invalidate a plugin.
+  for (const key of [
+    "homepage",
+    "privacyPolicyUrl",
+    "privacyPolicyURL",
+    "termsOfServiceUrl",
+    "termsOfServiceURL",
+  ]) {
+    delete fields[key];
+  }
+  if (validate100.allows(fields) || validate110.allows(fields)) return { ...fields, ...links };
   return undefined;
 }
