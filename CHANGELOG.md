@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.28.3 - 2026-12-23
+
+- Category standings are now publisher-only. Sign in with `clawhub login`, then run `clawhub category-positions <kind> <category> --publisher <handle>`. Older registries must support publisher-scoped results before the CLI displays positions.
+
 ## 0.28.2 - 2026-12-23
 
 - `clawhub package validate` now explains how to fix missing, excluded, invalid, or oversized `assets/icon.png` files. Artwork warnings do not fail validation.

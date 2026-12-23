@@ -252,6 +252,12 @@ it("never returns positions to anonymous clients, including the previous public 
     );
     expect(response.status).toBe(401);
     expect(response.headers.get("cache-control")).toContain("no-store");
-    expect(await response.text()).not.toContain("items");
+    const message = await response.text();
+    expect(message).not.toContain("items");
+    if (!suffix) {
+      expect(message).toContain("0.28.3");
+      expect(message).toContain("--publisher <handle>");
+      expect(message).not.toContain("clawhub login");
+    } else expect(message).toContain("clawhub login");
   }
 });

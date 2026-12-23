@@ -62,6 +62,8 @@ Older snapshots can omit both fields. The feed normally refreshes every six hour
 
 ## Category browse positions
 
+Starting with CLI 0.28.3, use `--publisher <handle>` and a registry login. Older clients that send neither the publisher nor credentials receive `401` with upgrade instructions, not a request to log in again.
+
 `GET /api/v1/packages/-/category-positions?kind=skill&category=automation&publisher=fixture-studio` returns only the selected publisher’s listings, with their one-based positions in the category’s default public browse order. Send a ClawHub API bearer token with the same publisher access required for [publisher stats](#publisher-stats). Responses use `Cache-Control: private, no-store` and `Vary: Authorization`.
 
 All three parameters are required: `kind` (`skill`, `plugin`, or `template`), a supported `category` slug for that kind, and a `publisher` handle. Invalid parameters return `400`. Missing or invalid credentials return `401`; a caller without access to the requested publisher receives `403`.

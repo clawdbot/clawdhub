@@ -7,7 +7,7 @@ import {
 } from "clawhub-schema/catalogMetadata";
 import { ConvexError, type Infer, v } from "convex/values";
 import { api, internal } from "./_generated/api";
-import type { Doc, Id } from "./_generated/dataModel";
+import type { Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
 import { httpAction, internalQuery, query } from "./functions";
 import { requireApiTokenUserOrResponse } from "./httpApiV1/shared";
@@ -20,7 +20,7 @@ import {
 import { json, text } from "./lib/httpHeaders";
 import { getPackageByNormalizedName, type PublicPackageListItem } from "./lib/packageCatalogRead";
 import { listCuratedPluginCategoryPage } from "./lib/pluginDiscoveryQueries";
-import { requirePublisherReportScope } from "./lib/publisherReportScope";
+import { ownsReportArtifact, requirePublisherReportScope } from "./lib/publisherReportScope";
 import { normalizePublisherHandle, PUBLISHER_HANDLE_PATTERN } from "./lib/publishers";
 import {
   getSkillBySlugForPublisher,
@@ -105,16 +105,7 @@ async function readStanding(
   { handle, kind, category }: Infer<typeof input>,
   catalogRefs: boolean,
 ): Promise<Infer<typeof standing>> {
-  const { user, publisher } = await requirePublisherReportScope(ctx, actorUserId, handle);
-  function owned(row: Doc<"packages"> | Doc<"skills"> | null) {
-    return (
-      row &&
-      row.softDeletedAt === undefined &&
-      (row.ownerPublisherId !== undefined
-        ? row.ownerPublisherId === publisher._id
-        : publisher.kind === "user" && row.ownerUserId === user._id)
-    );
-  }
+  const scope = await requirePublisherReportScope(ctx, actorUserId, handle);
   // Assign the ordinal before filtering. Foreign rows take a place but never leave the server.
   const result = (keys: (string | null)[], complete: boolean) => ({
     asOf: Date.now(),
@@ -125,7 +116,7 @@ async function readStanding(
     const keys = await Promise.all(
       rows.map(async ({ name }) => {
         const live = await getPackageByNormalizedName(ctx, name.toLowerCase());
-        return live?.name === name && owned(live) ? name : null;
+        return live?.name === name && ownsReportArtifact(live, scope) ? name : null;
       }),
     );
     return result(keys, complete);
@@ -157,7 +148,7 @@ async function readStanding(
     const keys = await Promise.all(
       visible.map(async (entry) => {
         const live = await ctx.db.get(entry.skill._id);
-        if (!owned(live)) return null;
+        if (!ownsReportArtifact(live, scope)) return null;
         if (!catalogRefs) return entry.skill._id;
         const key = await ref(entry);
         if (!key) complete = false;
@@ -192,9 +183,22 @@ export const getPositionsInternal = internalQuery({
 
 const headers = { "Cache-Control": "private, no-store", Vary: "Authorization" };
 export const getPositionsHttp = httpAction(async (ctx, request): Promise<Response> => {
+  const params = new URL(request.url).searchParams;
+  // Released clients sent neither a publisher nor credentials, even after login.
+  if (
+    !params.has("publisher") &&
+    !request.headers.has("authorization") &&
+    params.has("kind") &&
+    params.has("category")
+  ) {
+    return text(
+      "Upgrade to clawhub 0.28.3 or later and run category-positions with --publisher <handle>.",
+      401,
+      headers,
+    );
+  }
   const auth = await requireApiTokenUserOrResponse(ctx, request, headers);
   if (!auth.ok) return auth.response;
-  const params = new URL(request.url).searchParams;
   const handle = normalizePublisherHandle(params.get("publisher"));
   if (!handle || params.size !== 3)
     return text("Expected publisher, kind and category", 400, headers);

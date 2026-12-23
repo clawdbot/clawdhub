@@ -17,13 +17,20 @@ export async function cmdCategoryPositions(
   const registry = await getRegistry(opts, { cache: false });
   const token = await requireAuthToken(registry);
   const query = new URLSearchParams({ kind, category, publisher });
-  const result = await apiRequest(
-    registry,
-    { method: "GET", path: `${ApiRoutes.categoryPositions}?${query}`, token },
-    ApiV1CategoryPositionsResponseSchema,
-  );
-  if (result.publisher !== publisher) {
-    throw new Error("Registry returned positions for a different publisher; no positions shown.");
+  const result = await apiRequest<unknown>(registry, {
+    method: "GET",
+    path: `${ApiRoutes.categoryPositions}?${query}`,
+    token,
+  });
+  if (
+    !ApiV1CategoryPositionsResponseSchema.allows(result) ||
+    result.publisher !== publisher ||
+    result.kind !== kind ||
+    result.category !== category
+  ) {
+    throw new Error(
+      "Could not confirm this report. Use a registry that supports publisher-scoped category positions and check --publisher <handle>.",
+    );
   }
   if (writeJsonIfRequested(options.json, result)) return;
 

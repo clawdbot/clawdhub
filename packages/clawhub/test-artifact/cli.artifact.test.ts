@@ -805,7 +805,9 @@ describe("built CLI artifact", () => {
         const result = await runNodeAsync([...args, ...flags], env);
         expect(result.status).toBe(1);
         expect(result.stdout).toBe("");
-        expect(result.stderr).toMatch(/publisher/i);
+        expect(result.stderr).toMatch(
+          /use a registry that supports publisher-scoped category positions/i,
+        );
         expect(result.stderr).not.toContain("unrelated-listing");
       }
       const expected = {

@@ -3,6 +3,7 @@ import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { tryNormalizePackageName } from "./packageReadName";
+import { ownsReportArtifact } from "./publisherReportScope";
 import { isSearchableSkillSlugShape, normalizeSkillSlug } from "./skillSlugValidator";
 
 export type DailyArtifact =
@@ -25,13 +26,7 @@ type InventoryQuery = {
 };
 
 function project(row: InventoryRow, args: Inputs): DailyArtifact | null {
-  // The historical author of an org item is not its publisher. The user-only fallback
-  // is exclusively for personal items that have never acquired a publisher owner.
-  const owned =
-    row.ownerPublisherId !== undefined
-      ? row.ownerPublisherId === args.publisher._id
-      : args.publisher.kind === "user" && row.ownerUserId === args.user._id;
-  if (!owned || row.softDeletedAt !== undefined) return null;
+  if (!ownsReportArtifact(row, args)) return null;
   if ("slug" in row)
     return !args.kind || args.kind === "skill"
       ? { kind: "skill", artifact: row.slug, id: row._id }
