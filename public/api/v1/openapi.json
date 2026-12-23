@@ -2413,8 +2413,13 @@
     },
     "/api/v1/packages/-/category-positions": {
       "get": {
-        "summary": "List verified public category browse positions",
-        "description": "Default anonymous browse ordinals, not metric ranks. Partial results may be empty or have gaps; never infer omitted positions or a total.",
+        "summary": "Read one publisher’s verified category browse positions",
+        "description": "Requires the same publisher access as publisher stats. Positions are one-based ordinals in the default public browse order, not download ranks. Only the requested publisher’s items are returned; gaps are preserved. The report does not provide a category total. Responses use Cache-Control: private, no-store and Vary: Authorization.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "parameters": [
           {
             "name": "kind",
@@ -2436,16 +2441,40 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "publisher",
+            "in": "query",
+            "required": true,
+            "description": "Publisher handle.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Bounded verified positions",
+            "description": "Private, bounded positions for the requested publisher.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "private, no-store"
+                }
+              },
+              "Vary": {
+                "schema": {
+                  "type": "string",
+                  "const": "Authorization"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "required": [
+                    "publisher",
                     "kind",
                     "category",
                     "asOf",
@@ -2464,12 +2493,17 @@
                     "category": {
                       "type": "string"
                     },
+                    "publisher": {
+                      "type": "string",
+                      "description": "Canonical lowercase publisher handle without @. Clients must verify it exactly matches the requested canonical handle before using the report."
+                    },
                     "asOf": {
                       "type": "integer",
                       "description": "Observation time (Unix milliseconds)"
                     },
                     "complete": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "description": "True if the full category browse order was exhausted and verified before filtering to this publisher. The filtered item count is never a category total."
                     },
                     "items": {
                       "type": "array",
@@ -2497,7 +2531,13 @@
             }
           },
           "400": {
-            "description": "Invalid kind or category"
+            "description": "Missing or invalid kind, category, or publisher"
+          },
+          "401": {
+            "description": "Missing or invalid bearer token"
+          },
+          "403": {
+            "description": "Not authorized for the requested publisher"
           },
           "429": {
             "description": "Rate limit exceeded"

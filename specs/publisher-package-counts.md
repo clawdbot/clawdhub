@@ -48,3 +48,9 @@ The dashboard, Add page, skill and plugin publishing, skill detail, skill securi
 Complete stored counters let these summary reads avoid loading skill and package rows. Publishers with incomplete legacy counters still use the existing catalog fallback. The API default continues to include the full inventory for callers that need it.
 
 The profile's skill display manifest reads no packages, and no skill rows unless a source has a renderable manifest. A mixed-kind request stops at the first public, published package. A renderable manifest still needs the full public skill set: group entries can match by slug, name, or path, and every unclaimed skill belongs in Other skills. Do not cap either the source list or the skill list without a way to continue through all groups in order.
+
+## Publisher-only category standings
+
+Catalog listings and their browse order stay public. The standings report is private: only the active personal owner or a current organization publisher, admin, or owner may read it. Use the same publisher scope and live artifact-ownership check as the daily report. Never treat a historical uploader, a profile handle, a label from a digest, or a platform role as proof of access. Recheck on ownership and membership changes; discard the open view on access loss.
+
+Assign positions in the bounded public browse order before filtering. This preserves the position a publisher can verify in the catalog without returning other publishers’ rows. Missing rows do not imply zero, and partial coverage does not establish a denominator. Private HTTP responses must not be shared or stored. The CLI must confirm the returned publisher before displaying any positions, including JSON. Release the compatible CLI before the server cutover; older clients must receive upgrade guidance and no standings.

@@ -50,12 +50,6 @@ A release can have multiple formats. Check the entry's `type` before fetching it
 `url`. Discovery is not a trust or installation decision. Downloads still enforce
 current access and moderation policy.
 
-### Category browse positions
-
-`GET /api/v1/packages/-/category-positions?kind=skill&category=automation` returns the verified positions in one category’s default anonymous browse order. Both parameters are required: use `skill`, `plugin`, or `template` and a supported browse category slug for that kind. Invalid combinations return `400`.
-
-The response contains `kind`, `category`, `asOf` (Unix milliseconds), `complete`, and ordered `items` with a public `ref` and one-based `position`. Skill refs use `@handle/slug`; plugin and template refs are canonical package names. Positions are browse ordinals, not download ranks. The response returns at most 20 skills or templates, or 25 plugins. Determining those positions may require checking additional candidates. If a bounded read cannot certify the order or a public ref, the result can be empty or have gaps, with `complete: false`. An omitted listing has no reported position. Do not use the length of a partial result as the category total.
-
 ### Hosted plugin feed
 
 `GET /v1/feeds/plugins` returns an anonymous, cacheable snapshot of official plugins.
@@ -65,6 +59,16 @@ Two optional fields on each plugin entry support filtering and ranking locally:
 - `downloads` is the non-negative integer from the list API’s `stats.downloads`, sampled when the feed is built. Sort it numerically in descending order for popularity; the feed itself remains ordered by entry ID. Zero is a measured count; a missing count is unknown.
 
 Older snapshots can omit both fields. The feed normally refreshes every six hours, not on each download. Check `generatedAt` for the snapshot’s age: missed publications, cached copies, or unprocessed download events can make a count older.
+
+## Category browse positions
+
+Starting with CLI 0.28.3, use `--publisher <handle>` and a registry login. Older clients that send neither the publisher nor credentials receive `401` with upgrade instructions, not a request to log in again.
+
+`GET /api/v1/packages/-/category-positions?kind=skill&category=automation&publisher=fixture-studio` returns only the selected publisher’s listings, with their one-based positions in the category’s default public browse order. Send a ClawHub API bearer token with the same publisher access required for [publisher stats](#publisher-stats). Responses use `Cache-Control: private, no-store` and `Vary: Authorization`.
+
+All three parameters are required: `kind` (`skill`, `plugin`, or `template`), a supported `category` slug for that kind, and a `publisher` handle. Invalid parameters return `400`. Missing or invalid credentials return `401`; a caller without access to the requested publisher receives `403`.
+
+The response contains `publisher` (the canonical lowercase handle without `@`), `kind`, `category`, `asOf` (Unix milliseconds), `complete`, and ordered `items` with `ref` and `position`. Skill refs use `@handle/slug`; plugin and template refs are canonical package names. Positions are browse ordinals, not download ranks: filtering out other publishers leaves gaps and never renumbers the remaining items. The bounded report covers at most the first 20 skills or templates, or 25 plugins. `complete: true` means the full category browse order was exhausted and verified before filtering. Even then, `items.length` is not a category total. An empty partial result means no position for this publisher was verified in the prefix examined. Clients must check that `publisher` exactly matches the requested canonical handle before displaying or forwarding results. A missing field may indicate an older registry returning global results.
 
 ## Publisher stats
 

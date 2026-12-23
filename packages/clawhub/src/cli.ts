@@ -313,9 +313,10 @@ registerCommand(program, ["unpin"])
   .action(withLockedSkillOpts((opts, slug) => cmdUnpin(opts, slug)));
 
 registerCommand(program, ["category-positions"])
-  .description("Show public positions in a listing category")
+  .description("Show a publisher’s positions in the public category browse order (requires login)")
   .addArgument(new Argument("<kind>", "Listing kind").choices(["skill", "plugin", "template"]))
   .argument("<category>", "Category slug")
+  .requiredOption("--publisher <handle>", "Publisher whose positions to show")
   .option("--json", "Output JSON")
   .action(
     withGlobalOpts((opts, kind, category, options) =>
@@ -930,7 +931,7 @@ applyCommandHelpGroups(program, {
   sync: "Publishing:",
   skill: "Publishing:",
   publisher: "Publishing:",
-  "category-positions": "Discovery:",
+  "category-positions": "Publishing:",
   package: "Packages:",
   delete: "Moderation:",
   hide: "Moderation:",

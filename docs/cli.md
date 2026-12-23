@@ -142,19 +142,21 @@ clawhub explore --owner @openclaw --limit 10
 clawhub explore --owner @openclaw --limit 10 --cursor '<nextCursor>' --json
 ```
 
-### `category-positions <kind> <category>`
+### `category-positions <kind> <category> --publisher <handle>`
 
-Shows positions in the default public browse order for one category. Choose `skill`, `plugin`, or `template` and a category slug for that kind:
+Shows where your publisher’s listings appear in a category’s default public browse order. Log in to the selected registry with `clawhub login` and pass a publisher you can access, as for [publisher stats](#publisher-stats-handle).
 
 ```sh
-clawhub category-positions skill automation
-clawhub category-positions plugin developer-tools --json
-clawhub category-positions template engineering
+clawhub category-positions skill automation --publisher fixture-studio
+clawhub category-positions plugin developer-tools --publisher fixture-studio --json
+clawhub category-positions template engineering --publisher fixture-studio
 ```
 
-The command makes an anonymous `GET /api/v1/packages/-/category-positions` request, even when you are logged in. It prints the observation time, coverage, and each reported position beside its public reference. These are browse positions, not download ranks. Partial coverage can leave gaps or return no positions at all: an omitted listing has no reported position, and the number of returned items is not a category total.
+Positions keep their original numbers, not a rank within your publisher: a first result of `7` means seventh in the category, not seventh by downloads. Other publishers’ listings are omitted. No results means no position was verified for your publisher in the portion examined.
 
-`--json` prints the response unchanged: `kind`, `category`, `asOf` (Unix milliseconds), `complete`, and `items` containing `ref` and `position`.
+The CLI checks that the registry confirms the requested publisher. If an older registry omits `publisher` or the response names a different publisher, the command exits without printing any positions in either output mode.
+
+`--json` prints `publisher` (canonical handle without `@`), `kind`, `category`, `asOf` (Unix milliseconds), `complete`, and `items` containing `ref` and `position`. `complete` describes whether the full category browse order was exhausted, before filtering to your publisher. Even when true, the item count is not a category total.
 
 ### `inspect @owner/slug`
 

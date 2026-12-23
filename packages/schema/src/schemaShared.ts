@@ -19,6 +19,7 @@ export const WellKnownConfigSchema = type({
 export type WellKnownConfig = (typeof WellKnownConfigSchema)[inferred];
 
 export const ApiV1CategoryPositionsResponseSchema = type({
+  publisher: "string",
   kind: "'skill' | 'plugin' | 'template'",
   category: "string",
   asOf: "number",

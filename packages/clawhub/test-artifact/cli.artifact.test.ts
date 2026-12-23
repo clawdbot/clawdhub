@@ -121,23 +121,32 @@ function writeJson(response: ServerResponse, status: number, body: unknown) {
 
 const categoryPositionFixtures = [
   {
+    publisher: "fixture-owner",
     kind: "skill",
     category: "automation",
     asOf: 1700000000000,
     complete: false,
     items: [
-      { ref: "@fixture-owner/fixture-a", position: 1 },
+      { ref: "@fixture-owner/fixture-a", position: 2 },
       { ref: "@fixture-owner/fixture-c", position: 4 },
     ],
   },
   {
+    publisher: "fixture-owner",
     kind: "plugin",
     category: "developer-tools",
     asOf: 1700000000000,
     complete: true,
-    items: [{ ref: "@fixture-org/fixture-plugin", position: 1 }],
+    items: [{ ref: "@fixture-owner/fixture-plugin", position: 7 }],
   },
-  { kind: "template", category: "engineering", asOf: 1700000000000, complete: false, items: [] },
+  {
+    publisher: "fixture-owner",
+    kind: "template",
+    category: "engineering",
+    asOf: 1700000000000,
+    complete: false,
+    items: [],
+  },
 ];
 
 const trustedPublisherFixture = {
@@ -171,7 +180,10 @@ const publisherStatsFixture = {
 async function startLocalRegistry(
   catalogItems?: unknown[],
   statsResponse: unknown = publisherStatsFixture,
-  beforeDownload?: () => Promise<void>,
+  {
+    beforeDownload,
+    positionsResponse,
+  }: { beforeDownload?: () => Promise<void>; positionsResponse?: unknown } = {},
 ) {
   const requests: RecordedRequest[] = [];
   const skillZip = zipSync({
@@ -217,11 +229,23 @@ async function startLocalRegistry(
     }
 
     if (request.method === "GET" && url.pathname === "/api/v1/packages/-/category-positions") {
+      response.setHeader("Cache-Control", "private, no-store");
+      response.setHeader("Vary", "Authorization");
+      if (request.headers.authorization !== "Bearer test-token") {
+        return writeJson(response, 401, { error: "Invalid registry token" });
+      }
+      if (url.searchParams.get("publisher") !== "fixture-owner") {
+        return writeJson(response, 403, { error: "Not authorized for this publisher" });
+      }
       const fixture = categoryPositionFixtures.find(
         ({ kind, category }) =>
           kind === url.searchParams.get("kind") && category === url.searchParams.get("category"),
       );
-      writeJson(response, fixture ? 200 : 400, fixture ?? { error: "Unknown fixture category" });
+      writeJson(
+        response,
+        fixture ? 200 : 400,
+        fixture ? (positionsResponse ?? fixture) : { error: "Unknown fixture category" },
+      );
       return;
     }
 
@@ -335,9 +359,9 @@ async function startLocalRegistry(
   };
 }
 
-async function writeConfigWithToken(root: string, registry: string) {
+async function writeConfigWithToken(root: string, registry: string, token = "test-token") {
   const configPath = join(root, "config.json");
-  await writeFile(configPath, JSON.stringify({ registry, token: "test-token" }), "utf8");
+  await writeFile(configPath, JSON.stringify({ registry, token }), "utf8");
   return configPath;
 }
 
@@ -371,9 +395,11 @@ describe("built CLI artifact", () => {
     const finishDownload = new Promise<void>((resolveFinished) => {
       releaseDownload = resolveFinished;
     });
-    const { registry } = await startLocalRegistry(undefined, publisherStatsFixture, async () => {
-      signalDownload();
-      await finishDownload;
+    const { registry } = await startLocalRegistry(undefined, publisherStatsFixture, {
+      beforeDownload: async () => {
+        signalDownload();
+        await finishDownload;
+      },
     });
     const args = [binPath, "--workdir", workdir, "--registry", registry, "--no-input"];
     const installing = runNodeAsync([...args, "install", "demo"]);
@@ -710,7 +736,7 @@ describe("built CLI artifact", () => {
   });
 
   it.each(categoryPositionFixtures)(
-    "reads anonymous $kind category positions without reranking",
+    "reads the publisher’s $kind category positions with its registry token without reranking",
     async (fixture) => {
       const { registry, requests } = await startLocalRegistry();
       const workdir = await makeTmpDir("clawhub-artifact-positions-");
@@ -724,6 +750,8 @@ describe("built CLI artifact", () => {
         "category-positions",
         fixture.kind,
         fixture.category,
+        "--publisher",
+        "@Fixture-Owner",
       ];
       const json = await runNodeAsync([...args, "--json"], env);
       expect(json.status, json.stderr).toBe(0);
@@ -733,16 +761,159 @@ describe("built CLI artifact", () => {
       const human = await runNodeAsync(args, env);
       expect(human.status, human.stderr).toBe(0);
       expect(human.stdout.trimEnd().split("\n")).toEqual([
-        `${fixture.kind} / ${fixture.category} — as of 2023-11-14T22:13:20.000Z`,
-        fixture.complete ? "Coverage: complete" : "Coverage: partial",
+        `@fixture-owner — ${fixture.kind} / ${fixture.category} — as of 2023-11-14T22:13:20.000Z`,
+        fixture.complete ? "Browse coverage: complete" : "Browse coverage: partial",
         ...(fixture.items.length
           ? fixture.items.map(({ ref, position }) => `${position}  ${ref}`)
           : ["No positions returned."]),
       ]);
-      const path = `/api/v1/packages/-/category-positions?kind=${fixture.kind}&category=${fixture.category}`;
+      const path = `/api/v1/packages/-/category-positions?kind=${fixture.kind}&category=${fixture.category}&publisher=fixture-owner`;
       expect(requests).toEqual([
-        { method: "GET", path },
-        { method: "GET", path },
+        { method: "GET", path, authorization: "Bearer test-token" },
+        { method: "GET", path, authorization: "Bearer test-token" },
+      ]);
+    },
+  );
+
+  it.each([
+    { scope: "legacy global", echoed: undefined },
+    { scope: "another publisher", echoed: "fixture-other" },
+    { scope: "noncanonical echo", echoed: "@Fixture-Owner" },
+  ])(
+    "rejects unconfirmed category positions ($scope) before printing text or JSON",
+    async ({ echoed }) => {
+      const { registry, requests } = await startLocalRegistry(undefined, undefined, {
+        positionsResponse: {
+          ...categoryPositionFixtures[0],
+          publisher: echoed,
+          items: [{ ref: "@fixture-other/unrelated-listing", position: 1 }],
+        },
+      });
+      const workdir = await makeTmpDir("clawhub-artifact-positions-");
+      const env = { CLAWHUB_CONFIG_PATH: await writeConfigWithToken(workdir, registry) };
+      const args = [
+        binPath,
+        "--registry",
+        registry,
+        "category-positions",
+        "skill",
+        "automation",
+        "--publisher",
+        "@Fixture-Owner",
+      ];
+      for (const flags of [[], ["--json"]]) {
+        const result = await runNodeAsync([...args, ...flags], env);
+        expect(result.status).toBe(1);
+        expect(result.stdout).toBe("");
+        expect(result.stderr).toMatch(
+          /use a registry that supports publisher-scoped category positions/i,
+        );
+        expect(result.stderr).not.toContain("unrelated-listing");
+      }
+      const expected = {
+        method: "GET",
+        path: "/api/v1/packages/-/category-positions?kind=skill&category=automation&publisher=fixture-owner",
+        authorization: "Bearer test-token",
+      };
+      expect(requests).toEqual([expected, expected]);
+    },
+  );
+
+  it("explains category positions require a publisher and login in help", () => {
+    const result = runNode([binPath, "category-positions", "--help"]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("--publisher <handle>");
+    expect(result.stdout).toMatch(/requires\s+login/i);
+  });
+
+  it.each([
+    {
+      savedRegistry: "missing",
+      args: ["--publisher", "fixture-owner"],
+      error: "Not logged in to this registry",
+    },
+    {
+      savedRegistry: "other",
+      args: ["--publisher", "fixture-owner"],
+      error: "Not logged in to this registry",
+    },
+    { savedRegistry: "target", args: [], error: "required option '--publisher <handle>'" },
+    {
+      savedRegistry: "target",
+      args: ["--publisher", "@"],
+      error: "--publisher requires a publisher handle",
+    },
+  ])(
+    "rejects category positions locally: $savedRegistry login, $args",
+    async ({ savedRegistry, args, error }) => {
+      const { registry, requests } = await startLocalRegistry();
+      const workdir = await makeTmpDir("clawhub-artifact-positions-");
+      const configPath =
+        savedRegistry === "missing"
+          ? join(workdir, "absent.json")
+          : await writeConfigWithToken(
+              workdir,
+              savedRegistry === "other" ? "https://other.example.invalid" : registry,
+            );
+      const result = await runNodeAsync(
+        [binPath, "--registry", registry, "category-positions", "skill", "automation", ...args],
+        { CLAWHUB_CONFIG_PATH: configPath },
+      );
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(error);
+      expect(result.stdout).toBe("");
+      expect(requests).toEqual([]);
+    },
+  );
+
+  it.each([
+    {
+      publisher: "fixture-owner",
+      category: "missing-category",
+      token: "test-token",
+      error: "Unknown fixture category",
+    },
+    {
+      publisher: "fixture-owner",
+      category: "automation",
+      token: "revoked-token",
+      error: "Invalid registry token",
+    },
+    {
+      publisher: "fixture-other",
+      category: "automation",
+      token: "test-token",
+      error: "Not authorized for this publisher",
+    },
+  ])(
+    "reports category positions error without fallback: $error",
+    async ({ publisher, category, token, error }) => {
+      const { registry, requests } = await startLocalRegistry();
+      const workdir = await makeTmpDir("clawhub-artifact-positions-");
+      const configPath = await writeConfigWithToken(workdir, registry, token);
+      const result = await runNodeAsync(
+        [
+          binPath,
+          "--registry",
+          registry,
+          "category-positions",
+          "skill",
+          category,
+          "--publisher",
+          publisher,
+          "--json",
+        ],
+        { CLAWHUB_CONFIG_PATH: configPath },
+      );
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(error);
+      expect(result.stdout).toBe("");
+      expect(requests).toEqual([
+        {
+          method: "GET",
+          path: `/api/v1/packages/-/category-positions?kind=skill&category=${category}&publisher=${publisher}`,
+          authorization: `Bearer ${token}`,
+        },
       ]);
     },
   );

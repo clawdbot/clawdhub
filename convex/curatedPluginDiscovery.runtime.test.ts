@@ -106,6 +106,32 @@ async function setup(fixtures: Fixture[], defaultCategory = "memory") {
   return t;
 }
 
+const readerToken = "clh_standings-plugin-fixture";
+const readerHeaders = { Authorization: `Bearer ${readerToken}` };
+async function ownerSession(t: Awaited<ReturnType<typeof setup>>) {
+  const id = await t.run(async (ctx) => {
+    const user = await ctx.db.query("users").first();
+    if (!user) throw new Error("Fixture missing");
+    await ctx.db.insert("publishers", {
+      kind: "user",
+      handle: "fixture-publisher",
+      linkedUserId: user._id,
+      displayName: "Fixture",
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    await ctx.db.insert("apiTokens", {
+      userId: user._id,
+      label: "test",
+      prefix: readerToken.slice(0, 12),
+      tokenHash: await hashToken(readerToken),
+      createdAt: 1,
+    });
+    return user._id;
+  });
+  return t.withIdentity({ subject: id });
+}
+
 describe("curated plugin discovery", () => {
   it("uses the merged anonymous download feed, not curated tiers, for Other", async () => {
     const t = await setup(
@@ -123,7 +149,10 @@ describe("curated plugin discovery", () => {
       "small-official",
     ]);
     expect(
-      await t.query(api.categoryStandings.getPublicCategoryStanding, {
+      await (
+        await ownerSession(t)
+      ).query(api.categoryStandings.getPublisherCategoryStanding, {
+        handle: "fixture-publisher",
         kind: "plugin",
         category: "other",
       }),
@@ -136,7 +165,29 @@ describe("curated plugin discovery", () => {
       complete: true,
     });
   });
-  it("dates anonymous category positions in browse order, not shared download ranks", async () => {
+  it("excludes other publishers even with the same uploader, retaining original ordinals", async () => {
+    const t = await setup([
+      { name: "foreign", officialPublisherKind: "org", downloads: 100 },
+      { name: "mine", downloads: 1 },
+    ]);
+    const session = await ownerSession(t);
+    const args = { kind: "plugin" as const, category: "memory", handle: "fixture-publisher" };
+    expect(
+      (await session.query(api.categoryStandings.getPublisherCategoryStanding, args)).items,
+    ).toEqual([{ key: "mine", position: 2 }]);
+    const res = await t.fetch(
+      "/api/v1/packages/-/category-positions?kind=plugin&category=memory&publisher=fixture-publisher",
+      { headers: readerHeaders },
+    );
+    expect((await res.json()).items).toEqual([{ ref: "mine", position: 2 }]);
+    await expect(
+      session.query(api.categoryStandings.getPublisherCategoryStanding, {
+        ...args,
+        handle: "fixture-0",
+      }),
+    ).rejects.toThrow(/Forbidden/);
+  });
+  it("dates publisher category positions in browse order, not shared download ranks", async () => {
     const t = await setup(
       [
         { name: "hidden", downloads: 999, private: true },
@@ -147,7 +198,10 @@ describe("curated plugin discovery", () => {
       ],
       "research",
     );
-    const positions = await t.query(api.categoryStandings.getPublicCategoryStanding, {
+    const positions = await (
+      await ownerSession(t)
+    ).query(api.categoryStandings.getPublisherCategoryStanding, {
+      handle: "fixture-publisher",
       kind: "plugin",
       category: "research",
     });
@@ -161,10 +215,12 @@ describe("curated plugin discovery", () => {
       ],
     });
     const response = await t.fetch(
-      "/api/v1/packages/-/category-positions?kind=plugin&category=research",
+      "/api/v1/packages/-/category-positions?kind=plugin&category=research&publisher=fixture-publisher",
+      { headers: readerHeaders },
     );
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
+      publisher: "fixture-publisher",
       kind: "plugin",
       category: "research",
       asOf: expect.any(Number),
@@ -546,13 +602,17 @@ describe("curated plugin discovery", () => {
     expect(payload.items).toEqual([]);
     expect(payload.nextCursor).toEqual(expect.any(String));
     expect(
-      await t.query(api.categoryStandings.getPublicCategoryStanding, {
+      await (
+        await ownerSession(t)
+      ).query(api.categoryStandings.getPublisherCategoryStanding, {
+        handle: "fixture-publisher",
         kind: "plugin",
         category: "memory",
       }),
     ).toMatchObject({ items: [], complete: false });
     const apiPage = await t.fetch(
-      "/api/v1/packages/-/category-positions?kind=plugin&category=memory",
+      "/api/v1/packages/-/category-positions?kind=plugin&category=memory&publisher=fixture-publisher",
+      { headers: readerHeaders },
     );
     expect(await apiPage.json()).toMatchObject({ items: [], complete: false });
     const second = await t.fetch(url + "&cursor=" + encodeURIComponent(payload.nextCursor));

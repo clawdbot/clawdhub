@@ -928,8 +928,17 @@ export function PublisherProfilePage({
             </div>
           </section>
 
-          {catalogTab !== "stars" && !isLoadingCatalog ? (
-            <PublisherCategoryStandings kind={PUBLISHED_KIND[catalogTab]} items={standingItems} />
+          {isAuthenticated &&
+          me &&
+          viewerCanAddToPublisher &&
+          catalogTab !== "stars" &&
+          !isLoadingCatalog ? (
+            <PublisherCategoryStandings
+              key={me._id}
+              handle={handle}
+              kind={PUBLISHED_KIND[catalogTab]}
+              items={standingItems}
+            />
           ) : null}
 
           <div className="publisher-profile-tab-bar">

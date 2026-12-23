@@ -3,9 +3,9 @@ import {
   isPluginCategorySlug,
   isTemplateCategorySlug,
 } from "clawhub-schema/catalogMetadata";
-import { useConvex } from "convex/react";
+import { useQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { useEffect, useState } from "react";
+import { useMemo } from "react";
 import { api } from "../../convex/_generated/api";
 import { getPluginCategoryBySlug, getSkillCategoriesForSkill } from "../lib/categories";
 import { presentationTitle } from "../lib/presentationTitle";
@@ -14,7 +14,7 @@ import type { PublicPublisherCatalogItem } from "../lib/publicUser";
 type Kind = PublicPublisherCatalogItem["kind"];
 type Category = { slug: string; label: string };
 type Group = Category & { items: Map<string, string> };
-type Snapshot = FunctionReturnType<typeof api.categoryStandings.getPublicCategoryStanding>;
+type Snapshot = FunctionReturnType<typeof api.categoryStandings.getPublisherCategoryStanding>;
 const snapshotTime = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
   timeStyle: "short",
@@ -55,9 +55,11 @@ function groupsFor(kind: Kind, items: PublicPublisherCatalogItem[]) {
 }
 
 export function PublisherCategoryStandings({
+  handle,
   kind,
   items,
 }: {
+  handle: string;
   kind: Kind;
   items: PublicPublisherCatalogItem[];
 }) {
@@ -69,7 +71,8 @@ export function PublisherCategoryStandings({
     .join(",");
   return (
     <StandingResults
-      key={kind + ":" + categories}
+      key={handle + ":" + kind + ":" + categories}
+      handle={handle}
       kind={kind}
       categories={categories}
       groups={groups}
@@ -78,35 +81,36 @@ export function PublisherCategoryStandings({
 }
 
 function StandingResults({
+  handle,
   kind,
   categories,
   groups,
 }: {
+  handle: string;
   kind: Kind;
   categories: string;
   groups: Group[];
 }) {
-  const client = useConvex();
-  const [snapshots, setSnapshots] = useState<Record<string, Snapshot>>({});
-  useEffect(() => {
-    let current = true;
-    for (const category of categories.split(",")) {
-      void client.query(api.categoryStandings.getPublicCategoryStanding, { kind, category }).then(
-        (snapshot) => {
-          if (current) setSnapshots((previous) => ({ ...previous, [category]: snapshot }));
-        },
-        () => {
-          /* Optional public data: keep the rest of the profile usable. */
-        },
-      );
-    }
-    return () => {
-      current = false;
-    };
-  }, [client, kind, categories]);
+  // Subscribe to the authorization read as well as the listing. A relink or
+  // revocation must remove an already rendered position without navigation.
+  const queries = useMemo(
+    () =>
+      Object.fromEntries(
+        categories.split(",").map((category) => [
+          category,
+          {
+            query: api.categoryStandings.getPublisherCategoryStanding,
+            args: { handle, kind, category },
+          },
+        ]),
+      ),
+    [handle, kind, categories],
+  );
+  const snapshots = useQueries(queries) as Record<string, Snapshot | Error | undefined>;
   const placements = groups.flatMap((group) => {
     const snapshot = snapshots[group.slug];
-    const matches = snapshot?.items
+    if (!snapshot || snapshot instanceof Error) return [];
+    const matches = snapshot.items
       .filter(
         ({ key, position }) =>
           group.items.has(key) && Number.isSafeInteger(position) && position > 0,
@@ -121,7 +125,7 @@ function StandingResults({
     <section className="publisher-standings" aria-label="Category standings">
       <h2>Category standings</h2>
       <p>
-        Positions of visible listings in up to three public categories. Ties follow catalog order.
+        Only visible to this publisher. Positions follow catalog order in up to three categories.
       </p>
       <ul>
         {placements.map(({ group, match, others, asOf }) => (

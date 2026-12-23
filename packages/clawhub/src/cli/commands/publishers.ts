@@ -7,6 +7,7 @@ import {
 import { requireAuthToken } from "../authToken.js";
 import { writeJsonIfRequested } from "../output.js";
 import { getRegistry } from "../registry.js";
+import { normalizePublisherHandle } from "../slug.js";
 import type { GlobalOpts } from "../types.js";
 
 type PublisherCreateOptions = {
@@ -15,7 +16,7 @@ type PublisherCreateOptions = {
 };
 
 function normalizePublisherHandleOrFail(handle: string) {
-  const normalized = handle.trim().replace(/^@+/, "").toLowerCase();
+  const normalized = normalizePublisherHandle(handle);
   if (!normalized) throw new Error("Publisher handle is required");
   return normalized;
 }

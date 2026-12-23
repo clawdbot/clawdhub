@@ -39,8 +39,12 @@ export function parseSkillRef(skillArg: string) {
   return { slug, ownerHandle };
 }
 
+export function normalizePublisherHandle(raw: string) {
+  return raw.trim().replace(/^@+/, "").toLowerCase();
+}
+
 export function normalizeOwnerHandle(raw: string | null | undefined) {
-  const handle = raw?.trim().replace(/^@+/, "").toLowerCase();
+  const handle = raw && normalizePublisherHandle(raw);
   if (!handle) return undefined;
   if (handle.includes("/") || handle.includes("\\") || handle.includes("..")) {
     fail(`Invalid owner handle: ${raw}`);
