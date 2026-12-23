@@ -141,6 +141,30 @@ it("checks the current publisher role on every read even for staff and existing 
   expect(await denied.text()).not.toContain("items");
 });
 
+it("rejects a former owner with a stale personal publisher id after relinking", async () => {
+  const { t, actor, stranger, session } = await reader();
+  const personalId = await t.run(async (ctx) => {
+    const id = await ctx.db.insert("publishers", {
+      kind: "user",
+      handle: "personal",
+      displayName: "Personal",
+      linkedUserId: actor,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    await ctx.db.patch(actor, { personalPublisherId: id });
+    return id;
+  });
+  const query = api.categoryStandings.getPublisherCategoryStanding;
+  const args = { handle: "personal", kind: "skill" as const, category: "automation" };
+  await expect(session.query(query, args)).resolves.toMatchObject({ items: [] });
+  await t.run((ctx) => ctx.db.patch(personalId, { linkedUserId: stranger }));
+  await expect(session.query(query, args)).rejects.toThrow(/Forbidden/);
+  await expect(t.withIdentity({ subject: stranger }).query(query, args)).resolves.toMatchObject({
+    items: [],
+  });
+});
+
 it("does not rank removed template URL filters against the unfiltered directory", async () => {
   const { session } = await reader();
   expect(
@@ -211,6 +235,7 @@ it("uses the native category's curated prefix and keeps same-slug skills distinc
   expect(response.headers.get("Cache-Control")).toBe("private, no-store");
   expect(response.headers.get("Vary")).toContain("Authorization");
   expect(await response.json()).toMatchObject({
+    publisher: "studio",
     kind: "skill",
     category: "automation",
     asOf: expect.any(Number),

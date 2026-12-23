@@ -3,7 +3,7 @@ import { ApiRoutes, ApiV1CategoryPositionsResponseSchema } from "../../schema/in
 import { requireAuthToken } from "../authToken.js";
 import { writeJsonIfRequested } from "../output.js";
 import { getRegistry } from "../registry.js";
-import { normalizeOwnerHandle } from "../slug.js";
+import { normalizePublisherHandle } from "../slug.js";
 import type { GlobalOpts } from "../types.js";
 
 export async function cmdCategoryPositions(
@@ -12,7 +12,7 @@ export async function cmdCategoryPositions(
   category: string,
   options: { publisher: string; json?: boolean },
 ) {
-  const publisher = normalizeOwnerHandle(options.publisher);
+  const publisher = normalizePublisherHandle(options.publisher);
   if (!publisher) throw new Error("--publisher requires a publisher handle");
   const registry = await getRegistry(opts, { cache: false });
   const token = await requireAuthToken(registry);
@@ -22,6 +22,9 @@ export async function cmdCategoryPositions(
     { method: "GET", path: `${ApiRoutes.categoryPositions}?${query}`, token },
     ApiV1CategoryPositionsResponseSchema,
   );
+  if (result.publisher !== publisher) {
+    throw new Error("Registry returned positions for a different publisher; no positions shown.");
+  }
   if (writeJsonIfRequested(options.json, result)) return;
 
   console.log(

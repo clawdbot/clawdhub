@@ -154,7 +154,9 @@ clawhub category-positions template engineering --publisher fixture-studio
 
 Positions keep their original numbers, not a rank within your publisher: a first result of `7` means seventh in the category, not seventh by downloads. Other publishers’ listings are omitted. No results means no position was verified for your publisher in the portion examined.
 
-`--json` prints `kind`, `category`, `asOf` (Unix milliseconds), `complete`, and `items` containing `ref` and `position`. `complete` describes whether the full category browse order was exhausted, before filtering to your publisher. Even when true, the item count is not a category total.
+The CLI checks that the registry confirms the requested publisher. If an older registry omits `publisher` or the response names a different publisher, the command exits without printing any positions in either output mode.
+
+`--json` prints `publisher` (canonical handle without `@`), `kind`, `category`, `asOf` (Unix milliseconds), `complete`, and `items` containing `ref` and `position`. `complete` describes whether the full category browse order was exhausted, before filtering to your publisher. Even when true, the item count is not a category total.
 
 ### `inspect @owner/slug`
 

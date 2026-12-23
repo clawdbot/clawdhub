@@ -3,9 +3,9 @@ import {
   isPluginCategorySlug,
   isTemplateCategorySlug,
 } from "clawhub-schema/catalogMetadata";
-import { useConvex } from "convex/react";
+import { useQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { useEffect, useState } from "react";
+import { useMemo } from "react";
 import { api } from "../../convex/_generated/api";
 import { getPluginCategoryBySlug, getSkillCategoriesForSkill } from "../lib/categories";
 import { presentationTitle } from "../lib/presentationTitle";
@@ -91,29 +91,26 @@ function StandingResults({
   categories: string;
   groups: Group[];
 }) {
-  const client = useConvex();
-  const [snapshots, setSnapshots] = useState<Record<string, Snapshot>>({});
-  useEffect(() => {
-    let current = true;
-    for (const category of categories.split(",")) {
-      void client
-        .query(api.categoryStandings.getPublisherCategoryStanding, { handle, kind, category })
-        .then(
-          (snapshot) => {
-            if (current) setSnapshots((previous) => ({ ...previous, [category]: snapshot }));
+  // Subscribe to the authorization read as well as the listing. A relink or
+  // revocation must remove an already rendered position without navigation.
+  const queries = useMemo(
+    () =>
+      Object.fromEntries(
+        categories.split(",").map((category) => [
+          category,
+          {
+            query: api.categoryStandings.getPublisherCategoryStanding,
+            args: { handle, kind, category },
           },
-          () => {
-            /* Optional publisher data: keep the rest of the profile usable. */
-          },
-        );
-    }
-    return () => {
-      current = false;
-    };
-  }, [client, handle, kind, categories]);
+        ]),
+      ),
+    [handle, kind, categories],
+  );
+  const snapshots = useQueries(queries) as Record<string, Snapshot | Error | undefined>;
   const placements = groups.flatMap((group) => {
     const snapshot = snapshots[group.slug];
-    const matches = snapshot?.items
+    if (!snapshot || snapshot instanceof Error) return [];
+    const matches = snapshot.items
       .filter(
         ({ key, position }) =>
           group.items.has(key) && Number.isSafeInteger(position) && position > 0,

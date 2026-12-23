@@ -2474,6 +2474,7 @@
                 "schema": {
                   "type": "object",
                   "required": [
+                    "publisher",
                     "kind",
                     "category",
                     "asOf",
@@ -2491,6 +2492,10 @@
                     },
                     "category": {
                       "type": "string"
+                    },
+                    "publisher": {
+                      "type": "string",
+                      "description": "Canonical lowercase publisher handle without @. Clients must verify it exactly matches the requested canonical handle before using the report."
                     },
                     "asOf": {
                       "type": "integer",

@@ -21,7 +21,7 @@ import { json, text } from "./lib/httpHeaders";
 import { getPackageByNormalizedName, type PublicPackageListItem } from "./lib/packageCatalogRead";
 import { listCuratedPluginCategoryPage } from "./lib/pluginDiscoveryQueries";
 import { requirePublisherReportScope } from "./lib/publisherReportScope";
-import { PUBLISHER_HANDLE_PATTERN } from "./lib/publishers";
+import { normalizePublisherHandle, PUBLISHER_HANDLE_PATTERN } from "./lib/publishers";
 import {
   getSkillBySlugForPublisher,
   resolvePublisherByOwnerHandle,
@@ -195,7 +195,7 @@ export const getPositionsHttp = httpAction(async (ctx, request): Promise<Respons
   const auth = await requireApiTokenUserOrResponse(ctx, request, headers);
   if (!auth.ok) return auth.response;
   const params = new URL(request.url).searchParams;
-  const handle = params.get("publisher");
+  const handle = normalizePublisherHandle(params.get("publisher"));
   if (!handle || params.size !== 3)
     return text("Expected publisher, kind and category", 400, headers);
   const kind = params.get("kind");
@@ -218,6 +218,7 @@ export const getPositionsHttp = httpAction(async (ctx, request): Promise<Respons
     );
     return json(
       {
+        publisher: handle,
         kind,
         category,
         asOf,

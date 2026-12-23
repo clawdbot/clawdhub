@@ -107,6 +107,7 @@ describe("ranked public Template pages", () => {
     );
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
+      publisher: "template-maker",
       kind: "template",
       category: "travel",
       asOf: expect.any(Number),

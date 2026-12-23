@@ -220,6 +220,7 @@ describe("curated plugin discovery", () => {
     );
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
+      publisher: "fixture-publisher",
       kind: "plugin",
       category: "research",
       asOf: expect.any(Number),

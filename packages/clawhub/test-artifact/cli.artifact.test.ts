@@ -121,6 +121,7 @@ function writeJson(response: ServerResponse, status: number, body: unknown) {
 
 const categoryPositionFixtures = [
   {
+    publisher: "fixture-owner",
     kind: "skill",
     category: "automation",
     asOf: 1700000000000,
@@ -131,13 +132,21 @@ const categoryPositionFixtures = [
     ],
   },
   {
+    publisher: "fixture-owner",
     kind: "plugin",
     category: "developer-tools",
     asOf: 1700000000000,
     complete: true,
     items: [{ ref: "@fixture-owner/fixture-plugin", position: 7 }],
   },
-  { kind: "template", category: "engineering", asOf: 1700000000000, complete: false, items: [] },
+  {
+    publisher: "fixture-owner",
+    kind: "template",
+    category: "engineering",
+    asOf: 1700000000000,
+    complete: false,
+    items: [],
+  },
 ];
 
 const trustedPublisherFixture = {
@@ -171,7 +180,10 @@ const publisherStatsFixture = {
 async function startLocalRegistry(
   catalogItems?: unknown[],
   statsResponse: unknown = publisherStatsFixture,
-  beforeDownload?: () => Promise<void>,
+  {
+    beforeDownload,
+    positionsResponse,
+  }: { beforeDownload?: () => Promise<void>; positionsResponse?: unknown } = {},
 ) {
   const requests: RecordedRequest[] = [];
   const skillZip = zipSync({
@@ -229,7 +241,11 @@ async function startLocalRegistry(
         ({ kind, category }) =>
           kind === url.searchParams.get("kind") && category === url.searchParams.get("category"),
       );
-      writeJson(response, fixture ? 200 : 400, fixture ?? { error: "Unknown fixture category" });
+      writeJson(
+        response,
+        fixture ? 200 : 400,
+        fixture ? (positionsResponse ?? fixture) : { error: "Unknown fixture category" },
+      );
       return;
     }
 
@@ -379,9 +395,11 @@ describe("built CLI artifact", () => {
     const finishDownload = new Promise<void>((resolveFinished) => {
       releaseDownload = resolveFinished;
     });
-    const { registry } = await startLocalRegistry(undefined, publisherStatsFixture, async () => {
-      signalDownload();
-      await finishDownload;
+    const { registry } = await startLocalRegistry(undefined, publisherStatsFixture, {
+      beforeDownload: async () => {
+        signalDownload();
+        await finishDownload;
+      },
     });
     const args = [binPath, "--workdir", workdir, "--registry", registry, "--no-input"];
     const installing = runNodeAsync([...args, "install", "demo"]);
@@ -754,6 +772,48 @@ describe("built CLI artifact", () => {
         { method: "GET", path, authorization: "Bearer test-token" },
         { method: "GET", path, authorization: "Bearer test-token" },
       ]);
+    },
+  );
+
+  it.each([
+    { scope: "legacy global", echoed: undefined },
+    { scope: "another publisher", echoed: "fixture-other" },
+    { scope: "noncanonical echo", echoed: "@Fixture-Owner" },
+  ])(
+    "rejects unconfirmed category positions ($scope) before printing text or JSON",
+    async ({ echoed }) => {
+      const { registry, requests } = await startLocalRegistry(undefined, undefined, {
+        positionsResponse: {
+          ...categoryPositionFixtures[0],
+          publisher: echoed,
+          items: [{ ref: "@fixture-other/unrelated-listing", position: 1 }],
+        },
+      });
+      const workdir = await makeTmpDir("clawhub-artifact-positions-");
+      const env = { CLAWHUB_CONFIG_PATH: await writeConfigWithToken(workdir, registry) };
+      const args = [
+        binPath,
+        "--registry",
+        registry,
+        "category-positions",
+        "skill",
+        "automation",
+        "--publisher",
+        "@Fixture-Owner",
+      ];
+      for (const flags of [[], ["--json"]]) {
+        const result = await runNodeAsync([...args, ...flags], env);
+        expect(result.status).toBe(1);
+        expect(result.stdout).toBe("");
+        expect(result.stderr).toMatch(/publisher/i);
+        expect(result.stderr).not.toContain("unrelated-listing");
+      }
+      const expected = {
+        method: "GET",
+        path: "/api/v1/packages/-/category-positions?kind=skill&category=automation&publisher=fixture-owner",
+        authorization: "Bearer test-token",
+      };
+      expect(requests).toEqual([expected, expected]);
     },
   );
 
