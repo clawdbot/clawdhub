@@ -101,8 +101,10 @@ export type EndorCommandDiagnostic = {
 // exit 1), so pre-rollout kills stay retryable, never false skips. The
 // one recovery path is a Docker auto-removal error (exit 125) masking
 // the wrapper status: the catch block then accepts only the named
-// container's daemon-recorded exited + reserved-code state, inspected
-// before fallback cleanup.
+// container's daemon-recorded exited/dead/removing + reserved-code
+// state, inspected before fallback cleanup. Dead/removing only occur
+// after the process has exited, while the daemon unwinds the failed
+// auto-removal, so widening the accepted states adds no spoof surface.
 export function isEndorResourceExhaustion(error: unknown): boolean {
   if (!(error instanceof CommandFailure) || error.timedOut) return false;
   return error.exitCode === ENDOR_OOM_EXIT_CODE;
@@ -317,11 +319,13 @@ export async function runEndorPluginScan(input: {
   const containerName = `clawhub-endor-${randomUUID()}`;
   const args = [
     "run",
-    // --rm: Docker auto-removes the exited container, so a successful or
-    // proven-OOM scan cannot leak a stopped container if this worker is
-    // interrupted before any follow-up removal. The failure/timeout path
-    // still force-removes as a fallback for a still-running container
-    // (killing the Docker CLI does not stop it); already-gone is harmless.
+    // --rm: Docker auto-removes the exited container, so a successful
+    // scan cannot leak a stopped container if this worker is interrupted
+    // and needs no follow-up removal. The catch path (failure, timeout,
+    // or a direct proven-OOM exit 75) still force-removes as a fallback
+    // for a still-running container (killing the Docker CLI does not
+    // stop it); already-gone is harmless, and a removal failure never
+    // demotes a proven skip.
     "--rm",
     "--name",
     containerName,
@@ -395,16 +399,22 @@ export async function runEndorPluginScan(input: {
     // A daemon auto-removal failure makes `docker run --rm` return 125,
     // masking the wrapper's own exit status. Before fallback cleanup
     // destroys the evidence, recover a proven cap kill from the named
-    // container's daemon-recorded state: only an exited container whose
-    // recorded exit is the wrapper's reserved code counts. That code can
-    // only come from the wrapper (scan.sh flattens every scanner status,
-    // including a scanner 75, to 1), and inspect reads daemon state, not
-    // scanner-controlled output, so this cannot be spoofed. State.OOMKilled
-    // is deliberately not read (not cap-specific). Inspect failure, a
-    // still-running container, or any other recorded exit is not proof:
-    // the original 125 stays a retryable failure. Timed-out runs never
-    // recover (the container may still be running).
-    const recoveredExit75 =
+    // container's daemon-recorded state: only a container recorded as
+    // exited, dead, or removing whose recorded exit is the wrapper's
+    // reserved code counts. Dead/removing are post-exit states the
+    // daemon sets while a failed writable-layer/filesystem removal
+    // unwinds, so they carry the same recorded exit as exited. That
+    // code can only come from the wrapper (scan.sh flattens every
+    // scanner status, including a scanner 75, to 1), and inspect reads
+    // daemon state, not scanner-controlled output, so this cannot be
+    // spoofed. State.OOMKilled is deliberately not read (not
+    // cap-specific). Inspect failure, any other recorded state
+    // (running/created/paused/restarting), or any other recorded exit
+    // is not proof: the original 125 stays a retryable failure.
+    // Timed-out runs never recover (the container may still be running).
+    // The matched state is kept so the diagnostic records exactly what
+    // the daemon reported (e.g. "dead 75").
+    const recoveredState =
       error instanceof CommandFailure &&
       !error.timedOut &&
       error.exitCode === DOCKER_AUTO_REMOVAL_EXIT_CODE
@@ -420,10 +430,15 @@ export async function runEndorPluginScan(input: {
               timeoutMs: DOCKER_REMOVE_TIMEOUT_MS,
             },
           ).then(
-            (inspectOutput) => inspectOutput.stdout.trim() === `exited ${ENDOR_OOM_EXIT_CODE}`,
-            () => false,
+            (inspectOutput) => {
+              const recorded = inspectOutput.stdout.trim();
+              return new RegExp(`^(exited|dead|removing) ${ENDOR_OOM_EXIT_CODE}$`).test(recorded)
+                ? recorded
+                : undefined;
+            },
+            () => undefined,
           )
-        : false;
+        : undefined;
     // Killing the Docker CLI leaves the container running, so remove it now.
     // Removal is best effort: the disposable runner covers a failure,
     // which is recorded with the scan error rather than failing the job.
@@ -455,22 +470,23 @@ export async function runEndorPluginScan(input: {
     // must not demote a proven skip back to a retryable failure (that would
     // re-enqueue the same over-limit artifact); record the cleanup failure
     // in the diagnostic instead, budgeted so long stderr cannot hide it.
-    if (isEndorResourceExhaustion(error) || recoveredExit75) {
+    if (isEndorResourceExhaustion(error) || recoveredState !== undefined) {
       // Preserve the scanner-stage failure signal: Endor died and produced no
       // report, so the worker summary must still count it even though the
       // stored result is a terminal advisory skip, not a thrown failure.
       // A recovered skip also records the auto-removal failure that masked
       // the wrapper exit, even when fallback removal then succeeds; both
       // cleanup errors stay operator-visible, warning budgeted first.
-      const autoRemovalMessage = recoveredExit75
-        ? error instanceof Error
-          ? error.message
-          : String(error)
-        : undefined;
+      const autoRemovalMessage =
+        recoveredState !== undefined
+          ? error instanceof Error
+            ? error.message
+            : String(error)
+          : undefined;
       const cleanupWarning = [
         ...(autoRemovalMessage
           ? [
-              `Endor container auto-removal failed after a proven OOM skip (docker run exited ${DOCKER_AUTO_REMOVAL_EXIT_CODE}; recovered wrapper exit ${ENDOR_OOM_EXIT_CODE} from the named container): ${autoRemovalMessage}`,
+              `Endor container auto-removal failed after a proven OOM skip (docker run exited ${DOCKER_AUTO_REMOVAL_EXIT_CODE}; recovered ${recoveredState} from the named container): ${autoRemovalMessage}`,
             ]
           : []),
         ...(removalMessage
@@ -481,7 +497,7 @@ export async function runEndorPluginScan(input: {
         error:
           "Endor scan was OOM-killed at the 3 GiB container memory limit; stored as skipped (terminal for backfill)." +
           (autoRemovalMessage
-            ? ` Docker auto-removal masked the wrapper exit (docker run exited ${DOCKER_AUTO_REMOVAL_EXIT_CODE}); recovered exited ${ENDOR_OOM_EXIT_CODE} from the named container: ${autoRemovalMessage}`
+            ? ` Docker auto-removal masked the wrapper exit (docker run exited ${DOCKER_AUTO_REMOVAL_EXIT_CODE}); recovered ${recoveredState} from the named container: ${autoRemovalMessage}`
             : "") +
           (removalMessage
             ? ` Endor container removal also failed: ${removalMessage}`

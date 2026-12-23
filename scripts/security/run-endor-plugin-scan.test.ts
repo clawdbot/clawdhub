@@ -487,6 +487,38 @@ describe("runEndorPluginScan", () => {
     await expectContainerForceRemoved(workspace, diagnostics);
   });
 
+  it.each([{ state: "dead" }, { state: "removing" }])(
+    "recovers a proven OOM skip when Docker records $state 75 behind a 125",
+    async ({ state }) => {
+      const workspace = await tempDir();
+      await packageRoot(workspace);
+      // Daemon failed to release the writable layer / remove the
+      // filesystem after the wrapper exited 75: the container is marked
+      // dead (or removing while removal unwinds) and docker run returns
+      // 125. Dead/removing only occur after the process has exited, so
+      // the recorded 75 is the same wrapper proof as exited 75.
+      await writeFile(
+        join(workspace, "docker-run-stderr"),
+        "Error response from daemon: cannot remove container: removal-wait failed\n",
+      );
+      await writeFile(join(workspace, "docker-run-exit"), "125");
+      await writeFile(join(workspace, "docker-inspect-stdout"), `${state} 75\n`);
+      const diagnostics: Array<Partial<EndorCommandDiagnostic>> = [];
+      await expect(
+        runScan(workspace, {}, (next) => diagnostics.push(next)),
+      ).resolves.toMatchObject({
+        status: "skipped",
+        reason: expect.stringContaining("was OOM-killed at the scanner's 3 GiB memory limit"),
+      });
+      const merged = Object.assign({}, ...diagnostics);
+      expect(merged.exitCode).toBe(125);
+      expect(merged.error).toContain("OOM-killed");
+      expect(merged.error).toContain(`recovered ${state} 75`);
+      expect(merged.stderr).toContain("auto-removal failed after a proven OOM skip");
+      await expectContainerForceRemoved(workspace, diagnostics);
+    },
+  );
+
   it("keeps a recovered OOM skip when fallback removal also fails under long stderr", async () => {
     const workspace = await tempDir();
     await packageRoot(workspace);
@@ -496,7 +528,9 @@ describe("runEndorPluginScan", () => {
         "x".repeat(25_000),
     );
     await writeFile(join(workspace, "docker-run-exit"), "125");
-    await writeFile(join(workspace, "docker-inspect-stdout"), "exited 75\n");
+    // Real failure state: the daemon marks the container dead when it
+    // cannot release the writable layer / remove the filesystem.
+    await writeFile(join(workspace, "docker-inspect-stdout"), "dead 75\n");
     await writeFile(
       join(workspace, "docker-rm-stderr"),
       "Error response from daemon: cannot remove container: daemon busy\n",
@@ -510,8 +544,10 @@ describe("runEndorPluginScan", () => {
     });
     const merged = Object.assign({}, ...diagnostics);
     expect(merged.error).toContain("OOM-killed");
-    // Both cleanup failures stay operator-visible.
+    // Both cleanup failures stay operator-visible, with the
+    // daemon-recorded state that proved the skip.
     expect(merged.error).toContain("auto-removal masked the wrapper exit");
+    expect(merged.error).toContain("recovered dead 75");
     expect(merged.error).toContain("Endor container removal also failed");
     expect(merged.stderr).toContain("auto-removal failed after a proven OOM skip");
     expect(merged.stderr).toContain("Endor container removal failed after a proven OOM skip");
@@ -521,8 +557,12 @@ describe("runEndorPluginScan", () => {
   it.each([
     { name: "a recorded scanner failure", inspect: "exited 1\n" },
     { name: "a recorded bare SIGKILL", inspect: "exited 137\n" },
+    { name: "a dead container with a scanner failure", inspect: "dead 1\n" },
+    { name: "a removing container with a bare SIGKILL", inspect: "removing 137\n" },
     { name: "a still-running container", inspect: "running 0\n" },
+    { name: "a paused container recording 75", inspect: "paused 75\n" },
     { name: "malformed inspect output", inspect: "exited 75 extra\n" },
+    { name: "malformed dead inspect output", inspect: "dead 75 extra\n" },
   ])(
     "keeps a 125 masking $name retryable",
     async (scenario) => {

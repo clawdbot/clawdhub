@@ -83,7 +83,7 @@ npm lockfile is present, though neither changes what npm resolves. Without a
 pnpm lockfile, these packages scan like any other npm package. Runtime
 dependencies are unchanged. The uploaded artifact remains the source of truth.
 
-Endor runs with `docker run --rm` (Docker auto-removes the exited container, so a successful or proven-OOM scan cannot leak a stopped container if the worker is interrupted) from a digest-pinned image built by the manual
+Endor runs with `docker run --rm` (Docker auto-removes the exited container on success, so a successful scan cannot leak a stopped container if the worker is interrupted; failure paths, including a proven OOM, still run the fallback removal below) from a digest-pinned image built by the manual
 `Endor Scanner Image` workflow (`scripts/security/endor/`). The worker does
 not load `scan.sh` from the checkout: a wrapper change only takes effect
 after that workflow rebuilds the image from `main` and
@@ -116,33 +116,41 @@ The wrapper accepts Endor's exit 128 (policy findings), treats empty output from
 a successful scan as no findings, and fails when Endor logs analysis or
 call-graph errors even if it exits zero.
 
-`--rm` auto-removes the container when it exits, including after a
-successful scan and a proven OOM kill, so no follow-up removal runs on
-those paths. If the scan fails or times out, the worker still
-force-removes as a fallback, because killing the Docker CLI does not stop
-a still-running container; already-gone (including auto-removal already
-in progress) is harmless. Removal is best effort: a failed removal is
-added to the recorded error. The one exception is a proven OOM skip: a
-fallback removal failure there is recorded in the diagnostic (error and
-stderr, warning budgeted first within the diagnostic limit) but does not
-demote the terminal `skipped` result back to a retryable `failed`, which
-would re-enqueue the same over-limit artifact.
+`--rm` auto-removes the container when it exits, so after a successful
+scan no follow-up removal runs. Every non-success path goes through the
+worker's catch block — a failed scan, a timeout, and a direct
+proven-OOM wrapper exit 75 alike — and there the worker still runs the
+fallback `docker rm --force`, because killing the Docker CLI does not
+stop a still-running container; already-gone (including auto-removal
+already in progress) is harmless. Removal is best effort: a failed
+removal is added to the recorded error. The one exception is a proven
+OOM skip: a fallback removal failure there is recorded in the
+diagnostic (error and stderr, warning budgeted first within the
+diagnostic limit) but does not demote the terminal `skipped` result
+back to a retryable `failed`, which would re-enqueue the same
+over-limit artifact.
 
 Auto-removal can itself fail in the daemon (writable-layer release or
 container-filesystem removal), in which case `docker run --rm` returns
 125 and masks the wrapper's exit status — including a proven-OOM 75,
-which would otherwise be saved `failed` and re-enqueued by backfill. On
-a non-timeout 125 the worker therefore inspects the named container
-before fallback cleanup and recovers the terminal skip only when the
-daemon recorded `State.Status` `exited` with `State.ExitCode` 75, the
-wrapper's reserved code (scanner text cannot forge it; see the result
-contract). `State.OOMKilled` is not read. Inspect failure, a
-still-running container, or any other recorded exit leaves the original
-125 a retryable `failed`; timeouts never recover. A recovered skip
-records both cleanup errors in the diagnostic — the masking
-auto-removal failure and any fallback removal failure — warning
-budgeted first within the diagnostic limit, and keeps the
-scanner-stage failure count. If the timeout lands while Docker is still
+which would otherwise be saved `failed` and re-enqueued by backfill. In
+that failure the daemon may also mark the container `dead`, or
+`removing` while the removal unwinds, before the CLI reports the wait
+failure. On a non-timeout 125 the worker therefore inspects the named
+container before fallback cleanup and recovers the terminal skip only
+when the daemon recorded `State.Status` `exited`, `dead`, or `removing`
+with `State.ExitCode` 75, the wrapper's reserved code (scanner text
+cannot forge it; see the result contract). Dead/removing only occur
+after the process has exited, so they carry the same recorded exit as
+`exited` and widening the accepted states adds no spoof surface.
+`State.OOMKilled` is not read. Inspect failure, any other recorded
+state (`running`/`created`/`paused`/`restarting`), or any other
+recorded exit leaves the original 125 a retryable `failed`; timeouts
+never recover, and a direct exit 75 never inspects. A recovered skip
+records the daemon-recorded state and exit (e.g. `dead 75`) and both
+cleanup errors in the diagnostic — the masking auto-removal failure
+and any fallback removal failure — warning budgeted first within the
+diagnostic limit, and keeps the scanner-stage failure count. If the timeout lands while Docker is still
 creating the container, the daemon can finish creating it after the removal.
 That container is never started, so it runs nothing; the disposable runner
 discards it at job end.
