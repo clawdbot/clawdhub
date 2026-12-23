@@ -902,7 +902,16 @@ Query params:
   official organization badges. Pins appear once even when official. Category browse
   started without an overview `previewCursor` retains all listing languages. The
   response includes category metadata with optional ordered `pinnedPackages`.
-  Follow a non-null `nextCursor` even when a bounded scan returns an empty page.
+  Without a capability filter, follow a non-null `nextCursor` even if a bounded scan returns an empty page.
+
+Every plugin in `items` includes `capabilities: string[]`, whether or not the request filters by capability.
+This is the complete list of recognized slugs contributed by its selected published release (for example,
+`["tools", "web-fetch", "web-search"]`), or `[]` if it contributes none. Older servers can omit the field.
+With one recognized capability, the page fills `limit` or exhausts the matching results.
+With multiple recognized capabilities (all-of), a page may contain fewer than `limit` items,
+including zero, when the server reaches its per-request scan budget. This is HTTP 200: follow
+any non-null `nextCursor` with the same filters to continue from the saved position. Only
+`nextCursor: null` means the traversal is complete; do not stop based on the item count.
 
 Legacy v1 filter aliases remain accepted on read endpoints:
 
@@ -1083,7 +1092,8 @@ Notes:
   accepted.
 - Category filtering is a real API filter backed by plugin category digest
   rows, not a search-query rewrite.
-- `results` contains matching plugins in relevance order and does not paginate.
+- `results` contains matching plugins in relevance order and does not paginate. Each
+  `results[].package.capabilities` is the same complete slug array as a browse item, including `[]`.
 - `connections` is separate from plugin results and their filters. An exact app name or
   reviewed alias (for example, `gmail` or `gcal`), ignoring request words like `install`
   and `plugin`, can return one app (`slug`, `name`, optional HTTPS `iconUrl`) and its

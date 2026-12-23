@@ -5,7 +5,10 @@ import { expect, test } from "@playwright/test";
 const exec = promisify(execFile);
 test.skip(process.env.VITE_ENABLE_DEV_AUTH !== "1", "Requires the disposable local Convex runner");
 
-test("a Web Fetch deep link filters the Web category and can be cleared", async ({ page }) => {
+test("a Web Fetch deep link filters the Web category and can be cleared", async ({
+  page,
+  request,
+}) => {
   test.setTimeout(120_000);
   expect(new URL(process.env.VITE_CONVEX_URL!).hostname).toBe("127.0.0.1");
   const run = async (...args: string[]) =>
@@ -50,6 +53,7 @@ test("a Web Fetch deep link filters the Web category and can be cleared", async 
             ? "Fetch a web page by URL."
             : "Search the web for links.",
         categories: ["web"],
+        topics: ["capability-page-fixture"],
         channel: "community",
         publicationStatus: "published",
         files: [],
@@ -65,6 +69,28 @@ test("a Web Fetch deep link filters the Web category and can be cleared", async 
       }),
     );
   }
+  const site = process.env.VITE_CONVEX_SITE_URL!;
+  expect(new URL(site).hostname).toBe("127.0.0.1");
+  for (const query of ["", "&curated=true&sort=downloads"]) {
+    const response = await request.get(
+      new URL(
+        "/api/v1/plugins?category=web&topic=capability-page-fixture&capabilities=web-fetch&limit=2" +
+          query,
+        site,
+      ).href,
+    );
+    expect(response.ok()).toBe(true);
+    expect(await response.json()).toMatchObject({
+      items: [{ name: "reader-fixture", capabilities: ["web-fetch"] }],
+      nextCursor: null,
+    });
+  }
+  const search = await request.get(
+    new URL("/api/v1/plugins/search?q=reader-fixture&topic=capability-page-fixture", site).href,
+  );
+  expect(await search.json()).toMatchObject({
+    results: [{ package: { name: "reader-fixture", capabilities: ["web-fetch"] } }],
+  });
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto("/plugins?category=web&capabilities=web-fetch");
   await expect(page.getByText("Page Reader", { exact: true }).first()).toBeVisible();
