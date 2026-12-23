@@ -1710,36 +1710,41 @@ function buildPackageTopicDigestQuery(
   );
 }
 
+type CategoryPhaseFilters = {
+  family?: PackageFamily;
+  channel?: PackageChannel;
+  category: PluginCategorySlug;
+  topic?: string;
+  capabilities?: string[];
+  capabilityIndex?: boolean;
+  sort?: "updated" | "downloads" | "recommended" | "installs" | "trending";
+};
+
+function buildCategoryPhaseQuery(ctx: DbReaderCtx, args: CategoryPhaseFilters) {
+  if (args.capabilityIndex && args.family && args.capabilities?.[0])
+    return buildCapabilityDigestQuery(ctx, args.family, args.capabilities[0], args.sort);
+  const { family, channel, sort } = args;
+  return args.topic
+    ? buildPackageTopicDigestQuery(ctx, { family, channel, sort, topic: args.topic })
+    : buildPackagePluginCategoryDigestQuery(ctx, {
+        family,
+        channel,
+        sort,
+        category: args.category,
+      });
+}
+
 async function mayHaveVisiblePackageCategoryDigest(
   ctx: DbReaderCtx,
-  args: {
-    family?: PackageFamily;
-    channel?: PackageChannel;
+  args: CategoryPhaseFilters & {
     isOfficial?: boolean;
-    category: PluginCategorySlug;
-    topic?: string;
     excludedScanStatuses?: PackageListScanStatus[];
-    sort?: "updated" | "downloads" | "recommended" | "installs" | "trending";
     viewerUserId?: Id<"users">;
   },
 ) {
   const membershipCache = new Map<string, Promise<boolean>>();
   const readCache = createPackageListReadCache();
-  const digests = await (
-    args.topic
-      ? buildPackageTopicDigestQuery(ctx, {
-          topic: args.topic,
-          family: args.family,
-          channel: args.channel,
-          sort: args.sort,
-        })
-      : buildPackagePluginCategoryDigestQuery(ctx, {
-          category: args.category,
-          family: args.family,
-          channel: args.channel,
-          sort: args.sort,
-        })
-  )
+  const digests = await buildCategoryPhaseQuery(ctx, args)
     .order("desc")
     .take(MAX_PUBLIC_LIST_PAGE_SIZE);
 
@@ -1755,14 +1760,9 @@ async function mayHaveVisiblePackageCategoryDigest(
 
 async function takeVisiblePackageCategoryDigestPage(
   ctx: DbReaderCtx,
-  args: {
-    family?: PackageFamily;
-    channel?: PackageChannel;
+  args: CategoryPhaseFilters & {
     isOfficial?: boolean;
-    category: PluginCategorySlug;
-    topic?: string;
     excludedScanStatuses?: PackageListScanStatus[];
-    sort?: "updated" | "downloads" | "recommended" | "installs" | "trending";
     viewerUserId?: Id<"users">;
     numItems: number;
   },
@@ -1774,23 +1774,7 @@ async function takeVisiblePackageCategoryDigestPage(
   const membershipCache = new Map<string, Promise<boolean>>();
   const readCache = createPackageListReadCache();
   const scanPageSize = MAX_PUBLIC_LIST_PAGE_SIZE;
-  const digests = await (
-    args.topic
-      ? buildPackageTopicDigestQuery(ctx, {
-          topic: args.topic,
-          family: args.family,
-          channel: args.channel,
-          sort: args.sort,
-        })
-      : buildPackagePluginCategoryDigestQuery(ctx, {
-          category: args.category,
-          family: args.family,
-          channel: args.channel,
-          sort: args.sort,
-        })
-  )
-    .order("desc")
-    .take(scanPageSize);
+  const digests = await buildCategoryPhaseQuery(ctx, args).order("desc").take(scanPageSize);
 
   const page: PublicPackageListItem[] = [];
   let consumed = 0;
@@ -4456,14 +4440,9 @@ async function listPackagePageImpl(
 
 async function listOfficialFirstPackageCategoryPage(
   ctx: DbReaderCtx,
-  args: {
-    family?: PackageFamily;
-    channel?: PackageChannel;
+  args: CategoryPhaseFilters & {
     highlightedOnly?: boolean;
-    category: PluginCategorySlug;
-    topic?: string;
     excludedScanStatuses?: PackageListScanStatus[];
-    sort?: "updated" | "downloads" | "recommended" | "installs" | "trending";
     viewerUserId?: Id<"users">;
     paginationOpts: { cursor: string | null; numItems: number };
   },

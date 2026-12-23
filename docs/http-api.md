@@ -907,9 +907,11 @@ Query params:
 Every plugin in `items` includes `capabilities: string[]`, whether or not the request filters by capability.
 This is the complete list of recognized slugs contributed by its selected published release (for example,
 `["tools", "web-fetch", "web-search"]`), or `[]` if it contributes none. Older servers can omit the field.
-With a recognized capability filter, a successful page fills `limit` or exhausts the matching results.
-Keep the same filters when following the opaque cursor. If the server cannot establish a page within its
-bounded read budget, it returns HTTP 503, not a successful incomplete result.
+With one recognized capability, the page fills `limit` or exhausts the matching results.
+With multiple recognized capabilities (all-of), a page may contain fewer than `limit` items,
+including zero, when the server reaches its per-request scan budget. This is HTTP 200: follow
+any non-null `nextCursor` with the same filters to continue from the saved position. Only
+`nextCursor: null` means the traversal is complete; do not stop based on the item count.
 
 Legacy v1 filter aliases remain accepted on read endpoints:
 

@@ -219,6 +219,7 @@ it("fills pages from sparse category members in curated and non-curated order", 
   for (const shape of [
     "web-fetch",
     "web-fetch&sort=updated",
+    "web-fetch&sort=downloads&officialFirst=true",
     "web-fetch&sort=downloads&curated=true",
     "tools,web-fetch",
     "tools,web-fetch&sort=downloads&curated=true",

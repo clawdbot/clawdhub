@@ -460,6 +460,7 @@ type PackageListQueryArgs = {
   highlightedOnly?: boolean;
   category?: string;
   capabilities?: string[];
+  capabilityIndex?: boolean;
   topic?: string;
   officialFirst?: boolean;
   excludedScanStatuses?: Array<(typeof PACKAGE_SCAN_STATUS_VALUES)[number]>;
@@ -1099,44 +1100,47 @@ type CatalogWindow<T> = { page: T[]; isDone: boolean; continueCursor: string | n
 type WindowOptions = { cursor: string | null; numItems: number };
 const MAX_CAPABILITY_WINDOWS = 64;
 const CAPABILITY_WINDOW_PREFIX = "pkgcapwindow:";
-class CapabilityScanBudgetExceeded extends Error {}
 
 // Curated and fixed-family readers may return sparse internal windows. Keep the
 // native cursor plus the offset in any unconsumed window (not a list of results).
 async function readSingleCatalogPage<T>(
   opts: WindowOptions,
-  filtered: boolean,
-  read: (opts: WindowOptions) => Promise<CatalogWindow<T>>,
+  capabilityCount: number,
+  read: (opts: WindowOptions, capabilityIndex?: true) => Promise<CatalogWindow<T>>,
   preserveCursor = false,
 ) {
-  if (!filtered) return read(opts);
+  if (!capabilityCount) return read(opts);
+  const maxWindows = capabilityCount > 1 ? MAX_CAPABILITY_WINDOWS : undefined;
   if (preserveCursor) {
     // Keep the curated cursor's validated scope, tier, and pin/group boundary intact.
     const items: T[] = [];
     let cursor = opts.cursor;
-    for (let i = 0; i < MAX_CAPABILITY_WINDOWS; i++) {
+    for (let windows = 1; ; windows++) {
       const window = await read({ cursor, numItems: opts.numItems - items.length });
       items.push(...window.page);
-      if (window.isDone || items.length === opts.numItems) return { ...window, page: items };
+      if (window.isDone || items.length === opts.numItems || windows === maxWindows)
+        return { ...window, page: items };
       cursor = window.continueCursor;
     }
-    throw new CapabilityScanBudgetExceeded();
   }
   const wrapped = opts.cursor?.startsWith(CAPABILITY_WINDOW_PREFIX);
+  const payload = wrapped
+    ? parsePrefixedCursorPayload(opts.cursor, CAPABILITY_WINDOW_PREFIX)
+    : null;
+  const capabilityIndex =
+    !opts.cursor || readObjectField(payload, "capabilityIndex") === true ? true : undefined;
   const state = wrapped
-    ? normalizeCatalogSourceCursorState(
-        parsePrefixedCursorPayload(opts.cursor, CAPABILITY_WINDOW_PREFIX),
-      )
+    ? normalizeCatalogSourceCursorState(payload)
     : { ...defaultCatalogSourceCursorState(), cursor: opts.cursor };
   state.pageSize = Math.max(32, Math.min(100, state.pageSize ?? opts.numItems));
   const source = initCatalogSource<T>(state);
   const items = await mergeCatalogSources({
     limit: opts.numItems,
+    maxPagesPerSource: maxWindows,
     left: {
       source,
       fetchPage: async (cursor, numItems) => {
-        if (source.pagesRead > MAX_CAPABILITY_WINDOWS) throw new CapabilityScanBudgetExceeded();
-        const window = await read({ cursor, numItems });
+        const window = await read({ cursor, numItems }, capabilityIndex);
         return { ...window, continueCursor: window.continueCursor ?? "" };
       },
     },
@@ -1148,7 +1152,9 @@ async function readSingleCatalogPage<T>(
   return {
     page: items,
     isDone: done,
-    continueCursor: done ? null : CAPABILITY_WINDOW_PREFIX + JSON.stringify(next),
+    continueCursor: done
+      ? null
+      : CAPABILITY_WINDOW_PREFIX + JSON.stringify({ ...next, capabilityIndex }),
   };
 }
 
@@ -1251,7 +1257,7 @@ async function listPackages(
     }
     const result = await readSingleCatalogPage(
       { cursor: rawCursor, numItems: limit },
-      !!capabilitySlugs.length,
+      capabilitySlugs.length,
       (paginationOpts) =>
         runQueryRef<CatalogWindow<CatalogListItem>>(
           ctx,
@@ -1458,7 +1464,7 @@ async function listPackages(
   if (!effectiveFamily && options?.pluginFamilies?.length && highlightedOnly) {
     const result = await readSingleCatalogPage(
       { cursor: rawCursor, numItems: limit },
-      !!capabilitySlugs.length,
+      capabilitySlugs.length,
       (paginationOpts) =>
         runQueryRef<CatalogWindow<CatalogListItem>>(
           ctx,
@@ -1535,11 +1541,7 @@ async function listPackages(
     const decodedCursor = decodePluginCatalogCursor(cursor);
     // Existing aggregate cursors may contain offsets into a category-index window.
     // Keep them on that index until exhausted; only fresh filtered traversals switch.
-    const capabilityIndex =
-      !!capabilitySlugs.length &&
-      !officialFirst.value &&
-      (!cursor || decodedCursor.capabilityIndex);
-    let capabilityWindows = 0;
+    const capabilityIndex = !!capabilitySlugs.length && (!cursor || decodedCursor.capabilityIndex);
     const codePluginSource = initCatalogSource<CatalogListItem>(decodedCursor.codePlugins);
     const bundlePluginSource = initCatalogSource<CatalogListItem>(decodedCursor.bundlePlugins);
     if (capabilitySlugs.length) {
@@ -1569,8 +1571,6 @@ async function listPackages(
       pageCursor: string | null,
       numItems: number,
     ) => {
-      if (capabilitySlugs.length && ++capabilityWindows > MAX_CAPABILITY_WINDOWS)
-        throw new CapabilityScanBudgetExceeded();
       const result = await runQueryRef<{
         page: CatalogListItem[];
         isDone: boolean;
@@ -1599,10 +1599,16 @@ async function listPackages(
 
     const items = await mergeCatalogSources({
       limit,
+      // A single capability owns the traversal; an all-of filter may have long gaps.
+      // Divide its budget between sources so neither can starve the other. The merge
+      // checkpoints each consumed prefix without dropping an unranked sibling head.
       maxPagesPerSource:
-        !capabilitySlugs.length && (typeof isOfficial.value === "boolean" || officialFirst.value)
-          ? MAX_OFFICIAL_FILTER_PAGES_PER_SOURCE
-          : undefined,
+        capabilitySlugs.length > 1
+          ? Math.floor(MAX_CAPABILITY_WINDOWS / options.pluginFamilies.length)
+          : !capabilitySlugs.length &&
+              (typeof isOfficial.value === "boolean" || officialFirst.value)
+            ? MAX_OFFICIAL_FILTER_PAGES_PER_SOURCE
+            : undefined,
       left: options.pluginFamilies.includes("code-plugin")
         ? {
             source: codePluginSource,
@@ -1655,8 +1661,8 @@ async function listPackages(
   const cursor = isLegacyInstallSortRequest ? decodeLegacyInstallPageCursor(rawCursor) : rawCursor;
   const result = await readSingleCatalogPage(
     { cursor, numItems: limit },
-    !!capabilitySlugs.length,
-    (paginationOpts) =>
+    capabilitySlugs.length,
+    (paginationOpts, capabilityIndex) =>
       runQueryRef<CatalogWindow<CatalogListItem>>(
         ctx,
         internalRefs.packages.listPageForViewerInternal,
@@ -1668,6 +1674,7 @@ async function listPackages(
           category,
           topic,
           ...capabilityFilter,
+          ...(capabilityIndex ? { capabilityIndex } : {}),
           officialFirst: officialFirst.value,
           excludedScanStatuses: excludedScanStatuses.value,
           sort: effectiveSort,
@@ -2111,17 +2118,11 @@ export async function exportPluginsV1Handler(ctx: ActionCtx, request: Request) {
 }
 
 export async function listPluginsV1Handler(ctx: ActionCtx, request: Request) {
-  try {
-    return await listPackages(ctx, request, undefined, {
-      defaultSort: "recommended",
-      includeSkills: false,
-      pluginFamilies: ["code-plugin", "bundle-plugin"],
-    });
-  } catch (error) {
-    if (error instanceof CapabilityScanBudgetExceeded)
-      return text("Capability page exceeded the catalog read budget", 503);
-    throw error;
-  }
+  return await listPackages(ctx, request, undefined, {
+    defaultSort: "recommended",
+    includeSkills: false,
+    pluginFamilies: ["code-plugin", "bundle-plugin"],
+  });
 }
 
 export async function listCodePluginsV1Handler(ctx: ActionCtx, request: Request) {
