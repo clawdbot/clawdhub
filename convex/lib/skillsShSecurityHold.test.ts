@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getSkillsShSecurityHold } from "./skillsShSecurityHold";
+import { getGitHubRepositorySecurityHold, getSkillsShSecurityHold } from "./skillsShSecurityHold";
 
 describe("LeaderboardCoup source holds", () => {
   it.each([
@@ -7,6 +7,7 @@ describe("LeaderboardCoup source holds", () => {
     { sourceHost: "AI-VIDEO-GEN-KIT.SURGE.SH." },
     { owner: "Adrian8697", repo: "OLLAMA-LOCAL-LLM-KIT.git" },
     { externalId: "skills-sh:buruviqis88/agent-skills-kit/new-slug" },
+    { externalId: "skills-sh:OrbitWalrusWeb8/agent-skills-kit/3d-web-experience" },
     { externalId: "/skills-sh/adrian8697/ollama-local-llm-kit/renamed" },
     { canonicalRepoUrl: "https://github.com/adrian8697/ollama-local-llm-kit.git" },
     { sourceUrl: "https://skills.sh/adrian8697/ollama-local-llm-kit/renamed" },
@@ -27,5 +28,12 @@ describe("LeaderboardCoup source holds", () => {
     { sourceUrl: "malformed URL" },
   ])("keeps unrelated source identities eligible for ordinary review", (source) => {
     expect(getSkillsShSecurityHold(source)).toBeUndefined();
+  });
+
+  it("holds the newly listed GitHub repository under its normalized identity", () => {
+    expect(getGitHubRepositorySecurityHold("OrbitWalrusWeb8/agent-skills-kit.git")).toBe(
+      "leaderboardcoup",
+    );
+    expect(getGitHubRepositorySecurityHold("other-owner/agent-skills-kit")).toBeUndefined();
   });
 });

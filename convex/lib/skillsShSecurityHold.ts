@@ -297,6 +297,7 @@ const campaignRepositories = new Set([
   "openid9729/auth-better-auth-kit",
   "openidumber/tailwind-shadcn-kit",
   "orbitgrebe/pika-labs-animation-comfyui-video-workflow-kit",
+  "orbitwalrusweb8/agent-skills-kit",
   "orville95/cloudflare-ai-workers-cloudflare-vectorize-rag-kit",
   "oscarjennings32/nuget-cloudflare-d1-sqlite-kit",
   "osprey-valley/typescript-nodejs-kit",
