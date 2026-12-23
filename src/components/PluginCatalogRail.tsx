@@ -12,7 +12,6 @@ import { buildPluginSecurityAuditHref } from "../lib/pluginRoutes";
 import { GitHubIcon } from "./BrandIcons";
 import { CatalogDetailFact, useCatalogDateFormatter } from "./CatalogDetailLayout";
 import { DetailSecuritySummary, DetailSecuritySummaryLabel } from "./DetailSecuritySummary";
-import { WorkflowPublicationFact } from "./WorkflowPublicationFact";
 
 function RailLink({
   href,
@@ -134,7 +133,6 @@ export function PluginCatalogRail({
       {pkg.stats ? (
         <CatalogDetailFact label="Downloads">{compactCount(pkg.stats.downloads)}</CatalogDetailFact>
       ) : null}
-      <WorkflowPublicationFact version={release?.version} publication={release?.publication} />
       {categories.length ? (
         // Full row like Topics: half of the 248px sidebar is narrower than labels such as
         // "Documents & files", which used to wrap inside their fixed-height chip.
