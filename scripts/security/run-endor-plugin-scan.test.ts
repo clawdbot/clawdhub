@@ -406,6 +406,40 @@ describe("runEndorPluginScan", () => {
     expect((merged.stderr ?? "").length).toBeLessThanOrEqual(20_064);
   });
 
+  it("preserves a proven OOM skip when container removal fails", async () => {
+    const workspace = await tempDir();
+    await packageRoot(workspace);
+    // Proven cap kill (wrapper evidence line) plus a real removal failure:
+    // the skip is terminal for backfill and must survive the cleanup
+    // failure, which stays operator-visible in the diagnostic instead of
+    // demoting the result to a retryable failure.
+    await writeFile(
+      join(workspace, "docker-run-stderr"),
+      "Killed\nEndor exited 137\nEndor OOM-killed at container memory cap (cgroup cap 0->1, oom_kill 0->1)\n" +
+        "x".repeat(25_000),
+    );
+    await writeFile(join(workspace, "docker-run-exit"), "1");
+    await writeFile(
+      join(workspace, "docker-rm-stderr"),
+      "Error response from daemon: cannot remove container: daemon busy\n",
+    );
+    const diagnostics: Array<Partial<EndorCommandDiagnostic>> = [];
+    await expect(
+      runScan(workspace, {}, (next) => diagnostics.push(next)),
+    ).resolves.toMatchObject({
+      status: "skipped",
+      reason: expect.stringContaining("was OOM-killed at the scanner's 3 GiB memory limit"),
+    });
+    const merged = Object.assign({}, ...diagnostics);
+    expect(merged.exitCode).toBe(1);
+    expect(merged.error).toContain("OOM-killed");
+    expect(merged.error).toContain("Endor container removal also failed");
+    expect(merged.stderr).toContain(
+      "Endor container removal failed after a proven OOM skip",
+    );
+    expect((merged.stderr ?? "").length).toBeLessThanOrEqual(20_064);
+  });
+
   it("lets the container user read files the artifact stored as owner-only", async () => {
     const workspace = await tempDir();
     const root = await packageRoot(workspace);

@@ -80,15 +80,17 @@ git -C "$scan_root" add --all --force
 git -C "$scan_root" commit -q --allow-empty -m "ClawScan scan snapshot"
 git -C "$scan_root" remote add origin "$source_url"
 cd "$scan_root"
-# Cap-specific OOM evidence for this scan's own cgroup. oom_kill alone is
-# not enough: a host-wide OOM can kill a process in this container while it
-# is below its memory cap and still increment oom_kill. The cap counter
-# only moves when this cgroup's own limit is hit (cgroup v2 memory.events
-# "oom"; cgroup v1 memory.failcnt), so terminal evidence requires both
-# counters to move. Resolve the scan's own cgroup from /proc/self/cgroup:
-# the fixed mount root is the host root under Docker's v1 host cgroup
-# namespace, not this container. Unreadable counters mean no evidence and
-# the failure stays retryable.
+# Cap-specific OOM evidence for this scan's own cgroup, cgroup v2 only.
+# oom_kill alone is not enough: a host-wide OOM can kill a process in this
+# container while it is below its memory cap and still increment oom_kill.
+# The v2 memory.events "oom" counter only moves when this cgroup's own
+# limit triggers an OOM, so terminal evidence requires both counters to
+# move. Resolve the scan's own cgroup from /proc/self/cgroup. Cgroup v1
+# is deliberately not evidence: memory.failcnt also increments on limit
+# hits that recover through reclaim, so a later host-wide kill below the
+# cap would look terminal, and a container-rooted controller mount makes
+# the membership path unreliable to resolve. V1 kills stay retryable.
+# Unreadable counters likewise mean no evidence and a retryable failure.
 memory_counters() {
   while IFS=: read -r _ controllers cgroup_path; do
     case ",$controllers," in
@@ -97,16 +99,6 @@ memory_counters() {
         if [ -r "$events" ]; then
           awk '$1 == "oom" { cap = $2 } $1 == "oom_kill" { kill = $2 }
                END { if (cap != "" && kill != "") print cap, kill }' "$events"
-        fi
-        return
-        ;;
-      *,memory,*)
-        dir="/sys/fs/cgroup/memory${cgroup_path%/}"
-        if [ -r "$dir/memory.failcnt" ] && [ -r "$dir/memory.oom_control" ]; then
-          kill=$(awk '$1 == "oom_kill" { print $2 }' "$dir/memory.oom_control")
-          if [ -n "$kill" ]; then
-            printf '%s %s\n' "$(cat "$dir/memory.failcnt")" "$kill"
-          fi
         fi
         return
         ;;

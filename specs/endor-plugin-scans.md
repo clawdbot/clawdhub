@@ -39,8 +39,8 @@ releases whose Endor result is missing or `failed` (see
   later, and owners or admins can request a rescan.
 - Proven resource exhaustion is the exception: when cap-specific OOM
   evidence tied to the scan exists — the wrapper's memory-cap line, emitted
-  only when this container's own cgroup cap counter (v2 `memory.events`
-  `oom`, v1 `memory.failcnt`) and `oom_kill` both move during the scan — the
+  only when this container's own cgroup v2 cap counter (`memory.events`
+  `oom`) and `oom_kill` both move during the scan — the
   result is
   saved as `skipped` with a reason naming the limit, while the scanner-stage
   failure count still records that Endor died. A bare SIGKILL (exit 137,
@@ -52,7 +52,11 @@ releases whose Endor result is missing or `failed` (see
   it is below the cap, so that failure stays `failed` and retryable. Docker
   `State.OOMKilled` proves no more (on cgroup v2 it is published from
   `oom_kill` alone), so a direct container kill that never lets the wrapper
-  record cap evidence also stays `failed`.
+  record cap evidence also stays `failed`. Cgroup v1 is not evidence
+  either: `memory.failcnt` increments on limit hits that recover through
+  reclaim, so it cannot attribute a later kill to this container's cap
+  (and a container-rooted controller mount makes the membership path
+  unreliable to resolve), so v1 kills stay `failed` and retryable.
 - A later scan replaces the stored result; this is not a report archive. The
   previous result stays visible while replacement work is queued or running.
 
@@ -107,7 +111,10 @@ call-graph errors even if it exits zero.
 
 If the scan fails or times out, the worker force-removes the container, because
 killing the Docker CLI does not stop it. Removal is best effort: a failed removal
-is added to the recorded error. After a successful scan the same removal runs;
+is added to the recorded error. The one exception is a proven OOM skip: a
+removal failure there is recorded in the diagnostic (error and stderr) but
+does not demote the terminal `skipped` result back to a retryable `failed`,
+which would re-enqueue the same over-limit artifact. After a successful scan the same removal runs;
 a real removal failure (anything but already-gone) is recorded in the scan
 diagnostic while the valid report is kept, so a leaked container is visible
 to operators instead of silently suppressed. If the timeout lands while Docker is still

@@ -81,7 +81,9 @@ export type EndorCommandDiagnostic = {
 // v2 the runtime publishes it from oom_kill alone, so a host-wide OOM below
 // the cap sets it too. A direct container kill that never lets the wrapper
 // record cap evidence therefore stays a retryable failure, as does a bare
-// 137.
+// 137. The wrapper only records evidence on cgroup v2: v1 memory.failcnt
+// increments on reclaimable limit hits, so it cannot attribute a later
+// kill to this container's cap, and v1 kills stay retryable.
 export function isEndorResourceExhaustion(error: unknown): boolean {
   if (!(error instanceof CommandFailure) || error.timedOut) return false;
   return /^Endor OOM-killed at container memory cap \(cgroup cap \d+->\d+, oom_kill \d+->\d+\)$/m.test(
@@ -384,25 +386,38 @@ export async function runEndorPluginScan(input: {
     // The container may already be gone (daemon restart); that is not an error.
     const alreadyRemoved =
       removalError instanceof CommandFailure && /no such container/i.test(removalError.stderr);
-    if (removalError !== undefined && !alreadyRemoved) {
-      const scanMessage = error instanceof Error ? error.message : String(error);
-      const removalMessage =
-        removalError instanceof Error ? removalError.message : String(removalError);
-      throw new Error(`${scanMessage}; Endor container removal also failed: ${removalMessage}`, {
-        cause: error,
-      });
-    }
+    const removalMessage =
+      removalError !== undefined && !alreadyRemoved
+        ? removalError instanceof Error
+          ? removalError.message
+          : String(removalError)
+        : undefined;
     // Resource exhaustion is saved as skipped, like the pnpm case above:
     // backfill only re-enqueues missing or failed reports, so an unchanged
     // artifact is not retried under the same cap every pass. A manual rescan
-    // still re-runs Endor, e.g. after the cap changes.
+    // still re-runs Endor, e.g. after the cap changes. A removal failure
+    // must not demote a proven skip back to a retryable failure (that would
+    // re-enqueue the same over-limit artifact); record the cleanup failure
+    // in the diagnostic instead, budgeted so long stderr cannot hide it.
     if (isEndorResourceExhaustion(error)) {
       // Preserve the scanner-stage failure signal: Endor died and produced no
       // report, so the worker summary must still count it even though the
       // stored result is a terminal advisory skip, not a thrown failure.
       input.onDiagnostic?.({
         error:
-          "Endor scan was OOM-killed at the 3 GiB container memory limit; stored as skipped (terminal for backfill).",
+          "Endor scan was OOM-killed at the 3 GiB container memory limit; stored as skipped (terminal for backfill)." +
+          (removalMessage
+            ? ` Endor container removal also failed: ${removalMessage}`
+            : ""),
+        ...(removalMessage && error instanceof CommandFailure
+          ? {
+              stderr: redactEndorDiagnosticWithWarning(
+                error.stderr,
+                `\nEndor container removal failed after a proven OOM skip: ${removalMessage}`,
+                env,
+              ),
+            }
+          : {}),
       });
       return {
         status: "skipped",
@@ -410,6 +425,12 @@ export async function runEndorPluginScan(input: {
         reason:
           "Endor dependency analysis was OOM-killed at the scanner's 3 GiB memory limit (container OOM evidence recorded), so no dependency report was produced. This does not affect publication. The unchanged artifact will not be retried automatically; publish a version with a smaller resolved dependency tree, or request a rescan after the limit changes.",
       };
+    }
+    if (removalMessage) {
+      const scanMessage = error instanceof Error ? error.message : String(error);
+      throw new Error(`${scanMessage}; Endor container removal also failed: ${removalMessage}`, {
+        cause: error,
+      });
     }
     throw error;
   }
