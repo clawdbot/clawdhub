@@ -40,8 +40,8 @@ releases whose Endor result is missing or `failed` (see
 - Proven resource exhaustion is the exception: when cap-specific OOM
   evidence tied to the scan exists — the wrapper's memory-cap line, emitted
   only when this container's own cgroup cap counter (v2 `memory.events`
-  `oom`, v1 `memory.failcnt`) and `oom_kill` both move during the scan, or
-  Docker `State.OOMKilled` for the exact container — the result is
+  `oom`, v1 `memory.failcnt`) and `oom_kill` both move during the scan — the
+  result is
   saved as `skipped` with a reason naming the limit, while the scanner-stage
   failure count still records that Endor died. A bare SIGKILL (exit 137,
   e.g. an operator stop below the cap) proves nothing and stays `failed`.
@@ -49,7 +49,10 @@ releases whose Endor result is missing or `failed` (see
   artifact is not retried under the same cap on every pass. A manual rescan
   still re-runs Endor, e.g. after the cap changes. An `oom_kill`-only delta
   proves nothing: a host-wide OOM can kill a process in the container while
-  it is below the cap, so that failure stays `failed` and retryable.
+  it is below the cap, so that failure stays `failed` and retryable. Docker
+  `State.OOMKilled` proves no more (on cgroup v2 it is published from
+  `oom_kill` alone), so a direct container kill that never lets the wrapper
+  record cap evidence also stays `failed`.
 - A later scan replaces the stored result; this is not a report archive. The
   previous result stays visible while replacement work is queued or running.
 
@@ -70,7 +73,7 @@ npm lockfile is present, though neither changes what npm resolves. Without a
 pnpm lockfile, these packages scan like any other npm package. Runtime
 dependencies are unchanged. The uploaded artifact remains the source of truth.
 
-Endor runs with `docker run` (no `--rm`: `State.OOMKilled` is inspected before the runner removes the container) from a digest-pinned image built by the manual
+Endor runs with `docker run` (no `--rm`: the runner removes the container itself so a removal failure is recorded in the diagnostic) from a digest-pinned image built by the manual
 `Endor Scanner Image` workflow (`scripts/security/endor/`). The worker does
 not load `scan.sh` from the checkout: a wrapper change only takes effect
 after that workflow rebuilds the image from `main` and

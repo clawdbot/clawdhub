@@ -250,12 +250,6 @@ describe("runEndorPluginScan", () => {
       exit: "1",
       inspect: "false\n",
     },
-    {
-      name: "Docker State.OOMKilled on a direct container exit",
-      stderr: "Killed\n",
-      exit: "137",
-      inspect: "true\n",
-    },
   ])(
     "skips instead of failing when OOM is proven via $name",
     async (scenario) => {
@@ -297,6 +291,14 @@ describe("runEndorPluginScan", () => {
       stderr: "Killed\nEndor exited 137\nEndor OOM-killed (cgroup oom_kill 0->1)\n",
       exit: "1",
     },
+    {
+      // Docker State.OOMKilled is published from oom_kill alone on cgroup
+      // v2, so a host-wide OOM below the cap sets it too: not cap evidence.
+      name: "Docker State.OOMKilled on a direct container exit",
+      stderr: "Killed\n",
+      exit: "137",
+      inspect: "true\n",
+    },
   ])(
     "keeps $name retryable: SIGKILL alone does not prove OOM",
     async (scenario) => {
@@ -304,7 +306,10 @@ describe("runEndorPluginScan", () => {
       await packageRoot(workspace);
       await writeFile(join(workspace, "docker-run-stderr"), scenario.stderr);
       await writeFile(join(workspace, "docker-run-exit"), scenario.exit);
-      await writeFile(join(workspace, "docker-inspect-stdout"), "false\n");
+      await writeFile(
+        join(workspace, "docker-inspect-stdout"),
+        "inspect" in scenario ? scenario.inspect : "false\n",
+      );
       const diagnostics: Array<Partial<EndorCommandDiagnostic>> = [];
       await expect(
         runScan(workspace, {}, (next) => diagnostics.push(next)),
@@ -382,6 +387,24 @@ describe("runEndorPluginScan", () => {
       );
     },
   );
+
+  it("preserves the removal warning when scanner stderr exceeds the diagnostic limit", async () => {
+    const workspace = await tempDir();
+    await packageRoot(workspace);
+    await writeFile(join(workspace, "docker-run-stdout"), report());
+    await writeFile(join(workspace, "docker-run-stderr"), "x".repeat(25_000));
+    await writeFile(
+      join(workspace, "docker-rm-stderr"),
+      "Error response from daemon: cannot remove container: daemon busy\n",
+    );
+    const diagnostics: Array<Partial<EndorCommandDiagnostic>> = [];
+    await expect(
+      runScan(workspace, {}, (next) => diagnostics.push(next)),
+    ).resolves.toMatchObject({ status: "completed" });
+    const merged = Object.assign({}, ...diagnostics);
+    expect(merged.stderr).toContain("Endor container removal failed after a successful scan");
+    expect((merged.stderr ?? "").length).toBeLessThanOrEqual(20_064);
+  });
 
   it("lets the container user read files the artifact stored as owner-only", async () => {
     const workspace = await tempDir();

@@ -77,21 +77,16 @@ export type EndorCommandDiagnostic = {
 // container's own cgroup cap counter and oom_kill both move during the
 // scan, covering an endorctl kill the wrapper flattens to exit 1; an
 // oom_kill-only delta can be a host-wide OOM below the cap and proves
-// nothing) or Docker's State.OOMKilled
-// for the exact container (covering a kill of the container itself, read via
-// inspect before removal). A bare 137 stays a retryable failure.
-export function isEndorResourceExhaustion(
-  error: unknown,
-  containerOomKilled: boolean,
-): boolean {
+// nothing). Docker's State.OOMKilled is NOT cap evidence either: on cgroup
+// v2 the runtime publishes it from oom_kill alone, so a host-wide OOM below
+// the cap sets it too. A direct container kill that never lets the wrapper
+// record cap evidence therefore stays a retryable failure, as does a bare
+// 137.
+export function isEndorResourceExhaustion(error: unknown): boolean {
   if (!(error instanceof CommandFailure) || error.timedOut) return false;
-  if (
-    /^Endor OOM-killed at container memory cap \(cgroup cap \d+->\d+, oom_kill \d+->\d+\)$/m.test(
-      error.stderr,
-    )
-  )
-    return true;
-  return containerOomKilled && error.exitCode === 137;
+  return /^Endor OOM-killed at container memory cap \(cgroup cap \d+->\d+, oom_kill \d+->\d+\)$/m.test(
+    error.stderr,
+  );
 }
 
 export function isEndorPluginScanEnabled(family: string | undefined): boolean {
@@ -191,13 +186,35 @@ function dockerEnv(workspace: string, source: NodeJS.ProcessEnv, extraKeys: read
   return env;
 }
 
-function redactEndorDiagnosticText(value: string, env: NodeJS.ProcessEnv) {
+function redactEndorDiagnosticText(
+  value: string,
+  env: NodeJS.ProcessEnv,
+  maxChars = MAX_ENDOR_DIAGNOSTIC_CHARS,
+) {
   let redacted = value;
   for (const key of ENDOR_SECRET_ENV_KEYS) {
     const secret = env[key];
     if (secret) redacted = redacted.replaceAll(secret, "[redacted-secret]");
   }
-  return redactWorkerPublicText(redacted, MAX_ENDOR_DIAGNOSTIC_CHARS);
+  return redactWorkerPublicText(redacted, maxChars);
+}
+
+// Redact a diagnostic whose trailing warning must survive truncation: the
+// redacted warning is budgeted first and the scanner output gets whatever
+// room remains (less the truncation marker), so a long stderr can never
+// push the warning past the diagnostic limit.
+function redactEndorDiagnosticWithWarning(
+  value: string,
+  warning: string,
+  env: NodeJS.ProcessEnv,
+) {
+  if (!warning) return redactEndorDiagnosticText(value, env);
+  const redactedWarning = redactEndorDiagnosticText(warning, env);
+  const headBudget = Math.max(
+    0,
+    MAX_ENDOR_DIAGNOSTIC_CHARS - redactedWarning.length - 64,
+  );
+  return `${redactEndorDiagnosticText(value, env, headBudget)}${redactedWarning}`;
 }
 
 function normalizeSeverity(value: string | undefined) {
@@ -281,7 +298,8 @@ export async function runEndorPluginScan(input: {
   const containerName = `clawhub-endor-${randomUUID()}`;
   const args = [
     "run",
-    // No --rm: State.OOMKilled must be inspected before removal (below).
+    // No --rm: the runner removes the container itself so a removal
+    // failure is recorded instead of vanishing with auto-removal.
     "--name",
     containerName,
     "--network",
@@ -351,21 +369,6 @@ export async function runEndorPluginScan(input: {
         timedOut: error.timedOut,
       });
     }
-    // Read OOM evidence for this exact container before removing it. Best
-    // effort: an inspect failure leaves the kill unproven, hence retryable.
-    const containerOomKilled = await runWorkerCommand(
-      "docker",
-      ["inspect", "--format", "{{.State.OOMKilled}}", containerName],
-      {
-        commandLabel: "Endor container inspect",
-        cwd: input.workspace,
-        env: dockerEnv(input.workspace, env, []),
-        timeoutMs: DOCKER_REMOVE_TIMEOUT_MS,
-      },
-    ).then(
-      (result) => result.stdout.trim() === "true",
-      () => false,
-    );
     // Killing the Docker CLI leaves the container running, so remove it now.
     // Removal is best effort: the disposable runner covers a failure,
     // which is recorded with the scan error rather than failing the job.
@@ -393,7 +396,7 @@ export async function runEndorPluginScan(input: {
     // backfill only re-enqueues missing or failed reports, so an unchanged
     // artifact is not retried under the same cap every pass. A manual rescan
     // still re-runs Endor, e.g. after the cap changes.
-    if (isEndorResourceExhaustion(error, containerOomKilled)) {
+    if (isEndorResourceExhaustion(error)) {
       // Preserve the scanner-stage failure signal: Endor died and produced no
       // report, so the worker summary must still count it even though the
       // stored result is a terminal advisory skip, not a thrown failure.
@@ -410,7 +413,7 @@ export async function runEndorPluginScan(input: {
     }
     throw error;
   }
-  // No --rm (inspect-before-remove above), so remove the exited container.
+  // No --rm (see above), so remove the exited container.
   // A removal failure must not discard the valid report, but it also must
   // not vanish: record it in the diagnostic (not the error field, which
   // would count a scanner-stage failure for a completed scan) so operators
@@ -434,7 +437,7 @@ export async function runEndorPluginScan(input: {
       : "";
   input.onDiagnostic?.({
     exitCode: 0,
-    stderr: redactEndorDiagnosticText(`${output.stderr}${removalDiagnostic}`, env),
+    stderr: redactEndorDiagnosticWithWarning(output.stderr, removalDiagnostic, env),
     stdout: redactEndorDiagnosticText(output.stdout, env),
   });
 
