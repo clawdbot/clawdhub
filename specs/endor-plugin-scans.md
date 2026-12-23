@@ -38,10 +38,10 @@ releases whose Endor result is missing or `failed` (see
   does not fail or immediately retry the job; the backfill cron re-enqueues it
   later, and owners or admins can request a rescan.
 - Proven resource exhaustion is the exception: when cap-specific OOM
-  evidence tied to the scan exists — the wrapper's memory-cap line, emitted
-  only when this container's own cgroup v2 cap counter (`memory.events`
-  `oom`) and `oom_kill` both move during the scan — the
-  result is
+  evidence tied to the scan exists — the wrapper's reserved exit code 75,
+  emitted only when endorctl is SIGKILLed while this container's own
+  cgroup v2 cap counter (`memory.events` `oom`) and `oom_kill` both move
+  during the scan — the result is
   saved as `skipped` with a reason naming the limit, while the scanner-stage
   failure count still records that Endor died. A bare SIGKILL (exit 137,
   e.g. an operator stop below the cap) proves nothing and stays `failed`.
@@ -56,7 +56,13 @@ releases whose Endor result is missing or `failed` (see
   either: `memory.failcnt` increments on limit hits that recover through
   reclaim, so it cannot attribute a later kill to this container's cap
   (and a container-rooted controller mount makes the membership path
-  unreliable to resolve), so v1 kills stay `failed` and retryable.
+  unreliable to resolve), so v1 kills stay `failed` and retryable. The
+  wrapper's stderr cap line is an operator diagnostic only and carries no
+  terminal authority: scanner/plugin text shares stderr and could spoof
+  the line, so classification reads the wrapper-owned exit code, never
+  stderr. Every other scanner status flattens to exit 1 in the wrapper,
+  including a scanner exit of 75 without counter proof, so the reserved
+  code cannot self-certify.
 - A later scan replaces the stored result; this is not a report archive. The
   previous result stays visible while replacement work is queued or running.
 
@@ -77,15 +83,16 @@ npm lockfile is present, though neither changes what npm resolves. Without a
 pnpm lockfile, these packages scan like any other npm package. Runtime
 dependencies are unchanged. The uploaded artifact remains the source of truth.
 
-Endor runs with `docker run` (no `--rm`: the runner removes the container itself so a removal failure is recorded in the diagnostic) from a digest-pinned image built by the manual
+Endor runs with `docker run --rm` (Docker auto-removes the exited container, so a successful or proven-OOM scan cannot leak a stopped container if the worker is interrupted) from a digest-pinned image built by the manual
 `Endor Scanner Image` workflow (`scripts/security/endor/`). The worker does
 not load `scan.sh` from the checkout: a wrapper change only takes effect
 after that workflow rebuilds the image from `main` and
 `CODEX_SECURITY_SCAN_ENDOR_IMAGE` is updated to the new digest in every
 environment that enables Endor (see Hosted configuration). Until the pin
-moves, the old wrapper's behavior stands — with the cap-evidence change,
-an endorctl-only kill under the old image emits no accepted evidence and
-stays `failed`/retryable, never a false terminal skip. The container:
+moves, the old wrapper's behavior stands — an old wrapper never emits the
+reserved exit code 75 (it flattens kills to exit 1, whatever diagnostic
+line it prints), so an endorctl-only kill under the old image stays
+`failed`/retryable, never a false terminal skip. The container:
 
 - mounts the normalized package read-only and works on a fresh Git snapshot,
   discarding submitted `.git` and `node_modules`;
@@ -109,15 +116,17 @@ The wrapper accepts Endor's exit 128 (policy findings), treats empty output from
 a successful scan as no findings, and fails when Endor logs analysis or
 call-graph errors even if it exits zero.
 
-If the scan fails or times out, the worker force-removes the container, because
-killing the Docker CLI does not stop it. Removal is best effort: a failed removal
-is added to the recorded error. The one exception is a proven OOM skip: a
-removal failure there is recorded in the diagnostic (error and stderr) but
-does not demote the terminal `skipped` result back to a retryable `failed`,
-which would re-enqueue the same over-limit artifact. After a successful scan the same removal runs;
-a real removal failure (anything but already-gone) is recorded in the scan
-diagnostic while the valid report is kept, so a leaked container is visible
-to operators instead of silently suppressed. If the timeout lands while Docker is still
+`--rm` auto-removes the container when it exits, including after a
+successful scan and a proven OOM kill, so no follow-up removal runs on
+those paths. If the scan fails or times out, the worker still
+force-removes as a fallback, because killing the Docker CLI does not stop
+a still-running container; already-gone (including auto-removal already
+in progress) is harmless. Removal is best effort: a failed removal is
+added to the recorded error. The one exception is a proven OOM skip: a
+fallback removal failure there is recorded in the diagnostic (error and
+stderr, warning budgeted first within the diagnostic limit) but does not
+demote the terminal `skipped` result back to a retryable `failed`, which
+would re-enqueue the same over-limit artifact. If the timeout lands while Docker is still
 creating the container, the daemon can finish creating it after the removal.
 That container is never started, so it runs nothing; the disposable runner
 discards it at job end.

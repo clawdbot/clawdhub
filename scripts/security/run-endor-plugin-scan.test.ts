@@ -3,7 +3,12 @@ import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createTestTempDirectories } from "../lib/testTempDirectories";
-import { runEndorPluginScan, type EndorCommandDiagnostic } from "./run-endor-plugin-scan";
+import { CommandFailure } from "../lib/runWorkerCommand";
+import {
+  isEndorResourceExhaustion,
+  runEndorPluginScan,
+  type EndorCommandDiagnostic,
+} from "./run-endor-plugin-scan";
 
 const tempDirs = createTestTempDirectories("clawhub-endor-plugin-test-");
 const claimedRelease = {
@@ -174,7 +179,7 @@ describe("runEndorPluginScan", () => {
       '"lockfileVersion":3',
     );
     const runArgs = await dockerRunArgs(workspace);
-    expect(runArgs).not.toContain("--rm"); // inspect-before-remove needs the exited container
+    expect(runArgs).toContain("--rm"); // Docker auto-removes the exited container
     // Without a cap, concurrent large scans exhaust the hosted runner's memory;
     // a swap limit equal to the memory limit keeps the container off swap.
     expect(runArgs).toEqual(expect.arrayContaining(["--memory", "--memory-swap"]));
@@ -192,8 +197,11 @@ describe("runEndorPluginScan", () => {
     expect(await readFile(join(workspace, "docker-run-env"), "utf8")).toBe(
       "fixture-namespace|fixture-token|||/tmp/fixture-home|/tmp/fixture-docker-config|\n",
     );
-    // No --rm, so the runner removes the exited container itself.
-    await expectContainerForceRemoved(workspace, diagnostics);
+    // --rm auto-removes on success: no follow-up removal is attempted, so
+    // an interrupted worker cannot leak the stopped container.
+    await expect(readFile(join(workspace, "docker-rm-args"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     expect(Object.assign({}, ...diagnostics)).toMatchObject({ exitCode: 0 });
     expect(JSON.stringify(diagnostics)).not.toContain("fixture-token");
   });
@@ -241,13 +249,21 @@ describe("runEndorPluginScan", () => {
 
   it.each([
     {
-      name: "the wrapper memory-cap line",
-      // scan.sh flattens endorctl's kill to exit 1 and records cap-specific
-      // evidence: this container's own cgroup cap counter and oom_kill both
-      // moved. An oom_kill-only delta is not evidence (see below).
+      name: "the wrapper reserved exit code with its diagnostic cap line",
+      // scan.sh exits 75 only when endorctl is SIGKILLed while this
+      // container's own cgroup v2 cap counter and oom_kill both move. The
+      // stderr cap line is an operator diagnostic, not the evidence.
       stderr:
         "Killed\nEndor exited 137\nEndor OOM-killed at container memory cap (cgroup cap 0->1, oom_kill 0->1)\n",
-      exit: "1",
+      exit: "75",
+      inspect: "false\n",
+    },
+    {
+      name: "the wrapper reserved exit code alone, without any stderr line",
+      // The exit code is the wrapper-owned outcome channel; classification
+      // must not depend on stderr text being present or well-formed.
+      stderr: "Killed\n",
+      exit: "75",
       inspect: "false\n",
     },
   ])(
@@ -289,6 +305,16 @@ describe("runEndorPluginScan", () => {
       // oom_kill-only line (pre-cap-evidence wrapper) must stay retryable.
       name: "a wrapper 137 with an oom_kill-only delta",
       stderr: "Killed\nEndor exited 137\nEndor OOM-killed (cgroup oom_kill 0->1)\n",
+      exit: "1",
+    },
+    {
+      // Scanner/plugin text shares stderr and can spoof the wrapper's
+      // diagnostic cap line verbatim; without the reserved exit code it
+      // must not classify as a proven cap kill. This is also exactly what
+      // an old pinned wrapper emits, so pre-rollout kills stay retryable.
+      name: "a spoofed memory-cap stderr line without the reserved exit code",
+      stderr:
+        "Killed\nEndor exited 137\nEndor OOM-killed at container memory cap (cgroup cap 0->1, oom_kill 0->1)\n",
       exit: "1",
     },
     {
@@ -355,44 +381,13 @@ describe("runEndorPluginScan", () => {
     expect(message.includes("Endor container removal also failed")).toBe(scenario.recorded);
   });
 
-  it.each([
-    {
-      removal: "already removed",
-      stderr: "Error response from daemon: No such container: x\n",
-      recorded: false,
-    },
-    {
-      removal: "failing",
-      stderr: "Error response from daemon: cannot remove container: daemon busy\n",
-      recorded: true,
-    },
-  ])(
-    "keeps the report and records only real removal failures after a successful scan when the container is $removal",
-    async (scenario) => {
-      const workspace = await tempDir();
-      await packageRoot(workspace);
-      await writeFile(join(workspace, "docker-run-stdout"), report());
-      await writeFile(join(workspace, "docker-rm-stderr"), scenario.stderr);
-      const diagnostics: Array<Partial<EndorCommandDiagnostic>> = [];
-      await expect(
-        runScan(workspace, {}, (next) => diagnostics.push(next)),
-      ).resolves.toMatchObject({ status: "completed" });
-      const merged = Object.assign({}, ...diagnostics);
-      expect(merged.exitCode).toBe(0);
-      // The cleanup failure is operator-visible in the diagnostic, without
-      // the error field that would count a scanner-stage failure.
-      expect(merged.error).toBeUndefined();
-      expect((merged.stderr ?? "").includes("Endor container removal failed")).toBe(
-        scenario.recorded,
-      );
-    },
-  );
-
-  it("preserves the removal warning when scanner stderr exceeds the diagnostic limit", async () => {
+  it("keeps the report on success without a follow-up removal (--rm auto-removes)", async () => {
     const workspace = await tempDir();
     await packageRoot(workspace);
     await writeFile(join(workspace, "docker-run-stdout"), report());
     await writeFile(join(workspace, "docker-run-stderr"), "x".repeat(25_000));
+    // Even if a removal would fail, none is attempted after success:
+    // Docker's --rm owns cleanup of the exited container.
     await writeFile(
       join(workspace, "docker-rm-stderr"),
       "Error response from daemon: cannot remove container: daemon busy\n",
@@ -402,14 +397,19 @@ describe("runEndorPluginScan", () => {
       runScan(workspace, {}, (next) => diagnostics.push(next)),
     ).resolves.toMatchObject({ status: "completed" });
     const merged = Object.assign({}, ...diagnostics);
-    expect(merged.stderr).toContain("Endor container removal failed after a successful scan");
-    expect((merged.stderr ?? "").length).toBeLessThanOrEqual(20_064);
+    expect(merged.exitCode).toBe(0);
+    expect(merged.error).toBeUndefined();
+    expect(merged.stderr ?? "").not.toContain("Endor container removal failed");
+    await expect(readFile(join(workspace, "docker-rm-args"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(await dockerRunArgs(workspace)).toContain("--rm");
   });
 
   it("preserves a proven OOM skip when container removal fails", async () => {
     const workspace = await tempDir();
     await packageRoot(workspace);
-    // Proven cap kill (wrapper evidence line) plus a real removal failure:
+    // Proven cap kill (wrapper reserved exit code) plus a real removal failure:
     // the skip is terminal for backfill and must survive the cleanup
     // failure, which stays operator-visible in the diagnostic instead of
     // demoting the result to a retryable failure.
@@ -418,7 +418,7 @@ describe("runEndorPluginScan", () => {
       "Killed\nEndor exited 137\nEndor OOM-killed at container memory cap (cgroup cap 0->1, oom_kill 0->1)\n" +
         "x".repeat(25_000),
     );
-    await writeFile(join(workspace, "docker-run-exit"), "1");
+    await writeFile(join(workspace, "docker-run-exit"), "75");
     await writeFile(
       join(workspace, "docker-rm-stderr"),
       "Error response from daemon: cannot remove container: daemon busy\n",
@@ -431,7 +431,7 @@ describe("runEndorPluginScan", () => {
       reason: expect.stringContaining("was OOM-killed at the scanner's 3 GiB memory limit"),
     });
     const merged = Object.assign({}, ...diagnostics);
-    expect(merged.exitCode).toBe(1);
+    expect(merged.exitCode).toBe(75);
     expect(merged.error).toContain("OOM-killed");
     expect(merged.error).toContain("Endor container removal also failed");
     expect(merged.stderr).toContain(
@@ -479,5 +479,24 @@ describe("runEndorPluginScan", () => {
     await expect(readFile(join(workspace, "docker-run-args"))).rejects.toMatchObject({
       code: "ENOENT",
     });
+  });
+
+  it("classifies only the reserved wrapper exit code, never stderr or timeouts", () => {
+    const failure = (exitCode: number | null, stderr: string, timedOut = false) =>
+      new CommandFailure("Endor scan failed", exitCode, "", stderr, timedOut);
+    expect(isEndorResourceExhaustion(failure(75, ""))).toBe(true);
+    // Spoofed diagnostic line, bare SIGKILL, and a timed-out 75 all stay
+    // retryable: stderr carries no terminal authority.
+    expect(
+      isEndorResourceExhaustion(
+        failure(
+          1,
+          "Endor OOM-killed at container memory cap (cgroup cap 0->1, oom_kill 0->1)\n",
+        ),
+      ),
+    ).toBe(false);
+    expect(isEndorResourceExhaustion(failure(137, "Killed\n"))).toBe(false);
+    expect(isEndorResourceExhaustion(failure(75, "", true))).toBe(false);
+    expect(isEndorResourceExhaustion(new Error("boom"))).toBe(false);
   });
 });

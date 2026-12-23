@@ -32,6 +32,12 @@ const ENDOR_CONTAINER_MEMORY = "3g";
 const MAX_ENDOR_REPORT_BYTES = 64 * 1024 * 1024;
 const MAX_ENDOR_COMMAND_DIAGNOSTIC_BYTES = 128 * 1024;
 const MAX_ENDOR_DIAGNOSTIC_CHARS = 20_000;
+// Reserved wrapper exit code for a proven container-cap OOM kill. Only
+// scripts/security/endor/scan.sh emits it, and only when endorctl exits
+// 137 while this container's own cgroup v2 cap counter and oom_kill both
+// move; every other scanner status is flattened to 1 by the wrapper, so
+// scanner/plugin output can never self-certify a terminal skip.
+const ENDOR_OOM_EXIT_CODE = 75;
 const MAX_SUMMARY_FINDINGS = 50;
 const MAX_SUMMARY_TEXT_CHARS = 2_000;
 const REACHABLE_FUNCTION_TAG = "FINDING_TAGS_REACHABLE_FUNCTION";
@@ -72,23 +78,26 @@ export type EndorCommandDiagnostic = {
 // Exit 137 is SIGKILL, which alone does not prove memory exhaustion: an
 // operator stop or daemon restart below the cap also returns 137, and that
 // artifact could succeed on retry. Terminal classification therefore needs
-// cap-specific OOM evidence tied to this scan: either the wrapper's
-// memory-cap line (scripts/security/endor/scan.sh emits it only when this
-// container's own cgroup cap counter and oom_kill both move during the
-// scan, covering an endorctl kill the wrapper flattens to exit 1; an
+// cap-specific OOM evidence tied to this scan, carried on the wrapper's
+// reserved exit code (ENDOR_OOM_EXIT_CODE): scan.sh emits it only when
+// endorctl is SIGKILLed while this container's own cgroup v2 cap counter
+// (memory.events "oom") and oom_kill both move during the scan. An
 // oom_kill-only delta can be a host-wide OOM below the cap and proves
-// nothing). Docker's State.OOMKilled is NOT cap evidence either: on cgroup
-// v2 the runtime publishes it from oom_kill alone, so a host-wide OOM below
-// the cap sets it too. A direct container kill that never lets the wrapper
-// record cap evidence therefore stays a retryable failure, as does a bare
-// 137. The wrapper only records evidence on cgroup v2: v1 memory.failcnt
+// nothing. The wrapper's stderr cap line is diagnostic only and carries
+// no terminal authority: scanner/plugin text shares stderr and could
+// spoof the line, so stderr is never classified. Docker's
+// State.OOMKilled is NOT cap evidence either: on cgroup v2 the runtime
+// publishes it from oom_kill alone, so a host-wide OOM below the cap sets
+// it too. A direct container kill that never lets the wrapper record cap
+// evidence therefore stays a retryable failure, as does a bare 137. The
+// wrapper only records evidence on cgroup v2: v1 memory.failcnt
 // increments on reclaimable limit hits, so it cannot attribute a later
-// kill to this container's cap, and v1 kills stay retryable.
+// kill to this container's cap, and v1 kills stay retryable. An old
+// pinned wrapper never emits the reserved code (it flattens kills to
+// exit 1), so pre-rollout kills stay retryable, never false skips.
 export function isEndorResourceExhaustion(error: unknown): boolean {
   if (!(error instanceof CommandFailure) || error.timedOut) return false;
-  return /^Endor OOM-killed at container memory cap \(cgroup cap \d+->\d+, oom_kill \d+->\d+\)$/m.test(
-    error.stderr,
-  );
+  return error.exitCode === ENDOR_OOM_EXIT_CODE;
 }
 
 export function isEndorPluginScanEnabled(family: string | undefined): boolean {
@@ -300,8 +309,12 @@ export async function runEndorPluginScan(input: {
   const containerName = `clawhub-endor-${randomUUID()}`;
   const args = [
     "run",
-    // No --rm: the runner removes the container itself so a removal
-    // failure is recorded instead of vanishing with auto-removal.
+    // --rm: Docker auto-removes the exited container, so a successful or
+    // proven-OOM scan cannot leak a stopped container if this worker is
+    // interrupted before any follow-up removal. The failure/timeout path
+    // still force-removes as a fallback for a still-running container
+    // (killing the Docker CLI does not stop it); already-gone is harmless.
+    "--rm",
     "--name",
     containerName,
     "--network",
@@ -385,7 +398,10 @@ export async function runEndorPluginScan(input: {
     );
     // The container may already be gone (daemon restart); that is not an error.
     const alreadyRemoved =
-      removalError instanceof CommandFailure && /no such container/i.test(removalError.stderr);
+      removalError instanceof CommandFailure &&
+      /no such container|removal of container .* is already in progress/i.test(
+        removalError.stderr,
+      );
     const removalMessage =
       removalError !== undefined && !alreadyRemoved
         ? removalError instanceof Error
@@ -434,31 +450,12 @@ export async function runEndorPluginScan(input: {
     }
     throw error;
   }
-  // No --rm (see above), so remove the exited container.
-  // A removal failure must not discard the valid report, but it also must
-  // not vanish: record it in the diagnostic (not the error field, which
-  // would count a scanner-stage failure for a completed scan) so operators
-  // can see the leaked container. Already-gone is harmless, as above.
-  const removalError = await runWorkerCommand("docker", ["rm", "--force", containerName], {
-    commandLabel: "Endor container removal",
-    cwd: input.workspace,
-    env: dockerEnv(input.workspace, env, []),
-    timeoutMs: DOCKER_REMOVE_TIMEOUT_MS,
-  }).then(
-    () => undefined,
-    (reason: unknown) => reason,
-  );
-  const alreadyRemoved =
-    removalError instanceof CommandFailure && /no such container/i.test(removalError.stderr);
-  const removalDiagnostic =
-    removalError !== undefined && !alreadyRemoved
-      ? `\nEndor container removal failed after a successful scan: ${
-          removalError instanceof Error ? removalError.message : String(removalError)
-        }`
-      : "";
+  // --rm auto-removes the exited container; no follow-up removal runs on
+  // the success path, so there is no removal failure to record and an
+  // interrupted worker cannot leak the stopped container.
   input.onDiagnostic?.({
     exitCode: 0,
-    stderr: redactEndorDiagnosticWithWarning(output.stderr, removalDiagnostic, env),
+    stderr: redactEndorDiagnosticText(output.stderr, env),
     stdout: redactEndorDiagnosticText(output.stdout, env),
   });
 

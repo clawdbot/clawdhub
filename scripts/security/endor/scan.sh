@@ -117,11 +117,15 @@ status_file=$(mktemp)
   printf '%s\n' "$status" >"$status_file"
 } 2>&1 | tee "$diagnostic" >&2
 status=$(cat "$status_file")
-# Emit terminal evidence only when endorctl was SIGKILLed and both the cap
-# counter and oom_kill moved during this scan: this container hit its own
-# memory limit. A host-wide OOM below the cap moves oom_kill alone and
-# stays a retryable failure, as does a bare SIGKILL (operator stop /
-# daemon restart).
+# Emit the terminal outcome only when endorctl was SIGKILLed and both the
+# cap counter and oom_kill moved during this scan: this container hit its
+# own memory limit. The outcome travels on this wrapper's reserved exit
+# code 75, never on stderr: scanner/plugin text shares stderr and could
+# spoof a diagnostic line, but only this wrapper can choose the container
+# exit code, and it does so only with counter proof. The stderr line below
+# is an operator diagnostic only. A host-wide OOM below the cap moves
+# oom_kill alone and stays a retryable failure, as does a bare SIGKILL
+# (operator stop / daemon restart).
 counters_after=$(memory_counters || true)
 case "$counters_before" in *' '*) ;; *) counters_before='' ;; esac
 case "$counters_after" in *' '*) ;; *) counters_after='' ;; esac
@@ -135,12 +139,15 @@ if [ "$status" -eq 137 ] && [ -n "$counters_before" ] && [ -n "$counters_after" 
     *)
       if [ "$cap_after" -gt "$cap_before" ] && [ "$kill_after" -gt "$kill_before" ]; then
         echo "Endor OOM-killed at container memory cap (cgroup cap $cap_before->$cap_after, oom_kill $kill_before->$kill_after)" >&2
+        exit 75
       fi
       ;;
   esac
 fi
 # A successful scan with no findings can emit nothing; the worker requires JSON.
 # Endor's 128 means policy findings; analysis failures must still fail the scanner.
+# Every other endorctl status flattens to exit 1 here, including a scanner
+# exit of 75 without counter proof, so 75 can never self-certify.
 node - "$status" "$report" "$diagnostic" <<'JS'
 const fs = require("node:fs");
 const [status, reportPath, diagnosticPath] = process.argv.slice(2);
