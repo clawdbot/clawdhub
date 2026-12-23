@@ -8,6 +8,15 @@ on:
       timezone: "America/Los_Angeles"
   workflow_dispatch:
     inputs:
+      publication_mode:
+        description: "Refresh an open catalog, import with the catalog closed, or explicitly verify and activate"
+        required: true
+        default: refresh
+        type: choice
+        options:
+          - refresh
+          - import-only
+          - verify-and-activate
       deploy_experiment_sha:
         description: "Temporary Patrick-authorized overlap experiment: exact reviewed main SHA"
         required: false
@@ -72,19 +81,25 @@ jobs:
           EXPERIMENT_CONFIRM: ${{ inputs.deploy_experiment_confirm }}
           EXPERIMENT_CI_RUN: ${{ inputs.deploy_experiment_ci_run }}
           EXPERIMENT_TEST_RUN: ${{ inputs.deploy_experiment_test_run }}
+          PUBLICATION_MODE: ${{ inputs.publication_mode || 'refresh' }}
         run: |
           set -euo pipefail
           if [[ -z "$EXPERIMENT_SHA" && -n "${EXPERIMENT_CONFIRM}${EXPERIMENT_CI_RUN}${EXPERIMENT_TEST_RUN}" ]]; then
             echo "::error::Incomplete controlled deployment experiment request."
             exit 1
           fi
+          if [[ -n "$EXPERIMENT_SHA" && "$PUBLICATION_MODE" != "refresh" ]]; then
+            echo "::error::The deployment experiment requires the refresh publication mode."
+            exit 1
+          fi
 
       - uses: ./.github/actions/setup-bun
 
-      - name: Synchronize and automatically verify the production corpus
+      - name: Synchronize the production corpus
         if: inputs.deploy_experiment_sha == ''
         env:
           CLAWHUB_SKILLS_SH_SYNC_OUTPUT: skills-sh-sync-proof.json
+          CLAWHUB_SKILLS_SH_SYNC_PUBLICATION_MODE: ${{ inputs.publication_mode || 'refresh' }}
           CLAWHUB_SKILLS_SH_SYNC_REASON: skills.sh production sync ${{ github.run_id }} attempt ${{ github.run_attempt }}
           CLAWHUB_SKILLS_SH_SYNC_URL: https://clawhub.ai/ops/skills-sh/mirror
         run: |

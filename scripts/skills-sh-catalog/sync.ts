@@ -27,6 +27,7 @@ const MAX_ACTIVATION_RECONCILE_POLLS = 360;
 type MirrorRun = Record<string, unknown>;
 type SyncFetch = (input: string, init: RequestInit) => Promise<Response>;
 type SyncAuthorization = string | ((forceRefresh?: boolean) => Promise<string>);
+type PublicationMode = "refresh" | "import-only" | "verify-and-activate";
 
 const OIDC_REFRESH_SKEW_MS = 2 * 60_000;
 
@@ -66,6 +67,115 @@ function requiredInteger(value: unknown, name: string) {
 
 function optionalRecord(value: unknown) {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : null;
+}
+
+function assertImportOnlyState(status: MirrorRun, requirePaused: boolean) {
+  const invariants = optionalRecord(status.invariants);
+  if (invariants?.publicVisible !== false || invariants.installable !== false) {
+    throw new UnsafeSkillsShCorpusError("import-only sync requires a closed public gate");
+  }
+  if (invariants.scanPlanningEnabled !== false || invariants.scanAdmissionEnabled !== false) {
+    throw new UnsafeSkillsShCorpusError("import-only sync requires disabled scan controls");
+  }
+  if (requirePaused) {
+    const control = optionalRecord(status.control);
+    if (control?.enabled !== false || control.paused !== true) {
+      throw new UnsafeSkillsShCorpusError("import-only sync did not pause mirror ingestion");
+    }
+  }
+}
+
+function receiptFields(value: unknown, keys: string[]) {
+  const record = optionalRecord(value);
+  if (!record) return null;
+  return Object.fromEntries(
+    keys.filter((key) => Object.hasOwn(record, key)).map((key) => [key, record[key]]),
+  );
+}
+
+// The workflow publishes its receipt. Closed-catalog imports must keep sampled
+// listings, conflict details and encoded source snapshots out of successful receipts.
+function importOnlyStatusReceipt(status: MirrorRun) {
+  return {
+    control: receiptFields(status.control, ["enabled", "paused"]),
+    invariants: receiptFields(status.invariants, [
+      "publicVisible",
+      "installable",
+      "scanPlanningEnabled",
+      "scanAdmissionEnabled",
+    ]),
+  };
+}
+
+function importOnlyRunReceipt(run: MirrorRun) {
+  return {
+    ...receiptFields(run, [
+      "runId",
+      "sourceView",
+      "status",
+      "sourceTotal",
+      "sourceSnapshotHash",
+      "startedAt",
+      "completedAt",
+      "updatedAt",
+      "page",
+      "offset",
+    ]),
+    counts: receiptFields(run.counts, [
+      "observed",
+      "inserted",
+      "updated",
+      "unchanged",
+      "rejected",
+      "quarantined",
+      "quarantinedPreserved",
+      "conflicts",
+      "detailsInserted",
+      "detailsUpdated",
+      "detailsUnchanged",
+      "detailsMissing",
+      "detailsTruncated",
+      "tombstoned",
+      "reactivated",
+      "trendingJoined",
+      "trendingUpdated",
+      "trendingUnchanged",
+      "trendingMissing",
+      "trendingStaleRejected",
+      "trendingHydrationAttempts",
+      "trendingHydrated",
+      "trendingHydrationFailed",
+      "scansPlanned",
+      "scansAdmitted",
+    ]),
+    operations: receiptFields(run.operations, [
+      "functionCalls",
+      "dbReads",
+      "dbWrites",
+      "sourceRequests",
+      "sourceBytes",
+    ]),
+    syncProof: run.syncProof,
+  };
+}
+
+function importOnlyNativeReceipt(preflight: MirrorRun) {
+  const nativeTrending = optionalRecord(preflight.nativeTrending);
+  const pool = optionalRecord(nativeTrending?.nativePool);
+  return {
+    nativeTrending: {
+      ...receiptFields(nativeTrending, ["status", "snapshotId"]),
+      sourceCounts: receiptFields(nativeTrending?.sourceCounts, [
+        "clawhubTrending",
+        "clawhubRising",
+        "skillsShTrending",
+      ]),
+      nativePool: {
+        ...receiptFields(pool, ["poolId"]),
+        sourceCounts: receiptFields(pool?.sourceCounts, ["clawhubTrending", "clawhubRising"]),
+      },
+    },
+  };
 }
 
 function batchLeaseExpiresAt(run: MirrorRun) {
@@ -193,6 +303,7 @@ export async function runSkillsShSync(options: {
   targetUrl: string;
   authorization: SyncAuthorization;
   reason: string;
+  publicationMode?: PublicationMode;
   fetchImpl?: SyncFetch;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
@@ -495,12 +606,18 @@ export async function runSkillsShSync(options: {
   if (typeof publicVisible !== "boolean") {
     throw new Error("skills.sh mirror status is missing the public visibility invariant");
   }
+  const publicationMode = options.publicationMode ?? "refresh";
+  const importOnly = publicationMode === "import-only";
+  if (importOnly) assertImportOnlyState(before, false);
+  if (publicationMode === "refresh" && !publicVisible) {
+    throw new Error("the public gate is closed; choose import-only or verify-and-activate");
+  }
   const recoverable = findRecoverableMirrorRun(before) as
     | (MirrorRun & { sourceView?: "leaderboard" | "trending" })
     | null;
   let nativeBefore: Record<string, unknown> | null = null;
-  await call({ operation: "configure", enabled: true, reason: options.reason });
   try {
+    await call({ operation: "configure", enabled: true, reason: options.reason });
     if (!publicVisible) {
       const preflightReason = `${options.reason} native-only preflight`;
       try {
@@ -532,33 +649,47 @@ export async function runSkillsShSync(options: {
       await call({ operation: "start-trending", reason: options.reason }),
       "trending",
     );
-    let activation: MirrorRun;
-    try {
-      activation = await call({ operation: "verify-activate", reason: options.reason });
-    } catch (error) {
-      if (isTransportTimeout(error)) {
-        activation = await reconcileTimedOutActivation(
-          requiredString((leaderboard as MirrorRun).runId, "leaderboard.runId"),
-          requiredString((trending as MirrorRun).runId, "trending.runId"),
-        );
-      } else {
-        throw new UnsafeSkillsShCorpusError(error instanceof Error ? error.message : String(error));
+    let activation: MirrorRun | null = null;
+    if (!importOnly) {
+      if (publicationMode === "refresh") {
+        const latest = await call({ operation: "status" });
+        if (optionalRecord(latest.invariants)?.publicVisible !== true) {
+          throw new UnsafeSkillsShCorpusError("the public gate closed during synchronization");
+        }
+      }
+      try {
+        activation = await call({ operation: "verify-activate", reason: options.reason });
+      } catch (error) {
+        if (isTransportTimeout(error)) {
+          activation = await reconcileTimedOutActivation(
+            requiredString((leaderboard as MirrorRun).runId, "leaderboard.runId"),
+            requiredString((trending as MirrorRun).runId, "trending.runId"),
+          );
+        } else {
+          throw new UnsafeSkillsShCorpusError(
+            error instanceof Error ? error.message : String(error),
+          );
+        }
       }
     }
     await call({ operation: "configure", enabled: false, reason: `${options.reason} complete` });
     const after = await call({ operation: "status" });
+    if (importOnly) assertImportOnlyState(after, true);
     return {
       ok: true as const,
+      publicationMode,
       startedAt: new Date(startedAt).toISOString(),
       completedAt: new Date(now()).toISOString(),
       durationMs: now() - startedAt,
-      before,
-      ...(nativeBefore ? { nativeBefore } : {}),
-      ...(recovered ? { recovered } : {}),
-      leaderboard,
-      trending,
+      before: importOnly ? importOnlyStatusReceipt(before) : before,
+      ...(nativeBefore
+        ? { nativeBefore: importOnly ? importOnlyNativeReceipt(nativeBefore) : nativeBefore }
+        : {}),
+      ...(recovered ? { recovered: importOnly ? importOnlyRunReceipt(recovered) : recovered } : {}),
+      leaderboard: importOnly ? importOnlyRunReceipt(leaderboard) : leaderboard,
+      trending: importOnly ? importOnlyRunReceipt(trending) : trending,
       activation,
-      after,
+      after: importOnly ? importOnlyStatusReceipt(after) : after,
       scansPlanned: 0 as const,
       scansAdmitted: 0 as const,
     };
@@ -598,7 +729,16 @@ if (import.meta.main) {
         requestToken: requireEnv("ACTIONS_ID_TOKEN_REQUEST_TOKEN"),
       });
     const reason = process.env.CLAWHUB_SKILLS_SH_SYNC_REASON?.trim() || "scheduled skills.sh sync";
-    proof = await runSkillsShSync({ targetUrl, authorization, reason });
+    const publicationMode =
+      process.env.CLAWHUB_SKILLS_SH_SYNC_PUBLICATION_MODE?.trim() || "refresh";
+    if (
+      publicationMode !== "refresh" &&
+      publicationMode !== "import-only" &&
+      publicationMode !== "verify-and-activate"
+    ) {
+      throw new Error("Invalid CLAWHUB_SKILLS_SH_SYNC_PUBLICATION_MODE");
+    }
+    proof = await runSkillsShSync({ targetUrl, authorization, reason, publicationMode });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     proof = {
