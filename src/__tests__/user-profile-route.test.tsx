@@ -186,6 +186,59 @@ describe("user profile route", () => {
     expect(within(screen.getByLabelText("Publisher stats")).getByText("Unavailable")).toBeTruthy();
   });
 
+  function signInAsPublisher() {
+    const fallback = queryMock.getMockImplementation();
+    authStatusMock.mockReturnValue({ isAuthenticated: true, me: { _id: "viewer" } });
+    queryMock.mockImplementation((q, args) =>
+      getFunctionName(q) === "publishers:listMine"
+        ? [{ publisher: loaderDataMock().publisher, role: "publisher" }]
+        : fallback?.(q, args),
+    );
+  }
+  it("does not request positions for a visitor or an unrelated account, and clears them on sign-out", async () => {
+    signInAsPublisher();
+    const Component = (await loadRoute()).__config.component as ComponentType;
+    paginatedQueryMock.mockReturnValue({
+      results: [
+        {
+          ...createPublishedItemDefaults(),
+          _id: "s1",
+          kind: "skill",
+          slug: "planner",
+          displayName: "Planner",
+          href: "/sample/planner",
+          publicCategoryListing: true,
+          categories: ["automation"],
+        },
+      ],
+      status: "Exhausted",
+      loadMore: vi.fn(),
+    });
+    const fallback = queryMock.getMockImplementation();
+    let member = false;
+    queryMock.mockImplementation((q, args) =>
+      getFunctionName(q) === "publishers:listMine" && !member ? [] : fallback?.(q, args),
+    );
+    oneShotClient.query.mockResolvedValue({
+      asOf: 1,
+      items: [{ key: "s1", position: 9 }],
+      complete: true,
+    });
+    const { rerender } = render(<Component />);
+    expect(oneShotClient.query).not.toHaveBeenCalled();
+    member = true;
+    rerender(<Component />);
+    expect(await screen.findByText("#9")).toBeTruthy();
+    authStatusMock.mockReturnValue({ isAuthenticated: false, me: null });
+    rerender(<Component />);
+    expect(screen.queryByText("#9")).toBeNull();
+    expect(oneShotClient.query).toHaveBeenCalledTimes(1);
+    member = false;
+    authStatusMock.mockReturnValue({ isAuthenticated: true, me: { _id: "different" } });
+    rerender(<Component />);
+    expect(screen.queryByText("#9")).toBeNull();
+    expect(oneShotClient.query).toHaveBeenCalledTimes(1);
+  });
   it("shows a visible skill's position in its public category, even in a partial result", async () => {
     const skill = {
       ...createPublishedItemDefaults(),
@@ -212,6 +265,7 @@ describe("user profile route", () => {
         { key: "skills:planner", position: 4 },
       ],
     });
+    signInAsPublisher();
     const Component = (await loadRoute()).__config.component as ComponentType;
     render(<Component />);
 
@@ -227,8 +281,8 @@ describe("user profile route", () => {
     expect(standings.queryByText("#1")).toBeNull();
     expect(standings.queryByText(/of [0-9]/)).toBeNull();
     const [[fn, args]] = oneShotClient.query.mock.calls;
-    expect(getFunctionName(fn)).toBe("categoryStandings:getPublicCategoryStanding");
-    expect(args).toEqual({ kind: "skill", category: "automation" });
+    expect(getFunctionName(fn)).toBe("categoryStandings:getPublisherCategoryStanding");
+    expect(args).toEqual({ handle: "nvidia", kind: "skill", category: "automation" });
   });
 
   it("exposes each verified visible listing in the same category without another read", async () => {
@@ -242,7 +296,11 @@ describe("user profile route", () => {
       categories: ["automation"],
       href: "/studio/planner-" + i,
     }));
-    paginatedQueryMock.mockReturnValue({ results: items, status: "Exhausted", loadMore: vi.fn() });
+    paginatedQueryMock.mockReturnValue({
+      results: items,
+      status: "Exhausted",
+      loadMore: vi.fn(),
+    });
     oneShotClient.query.mockResolvedValue({
       asOf: 1,
       complete: false,
@@ -251,6 +309,7 @@ describe("user profile route", () => {
         { key: "skills:1", position: 5 },
       ],
     });
+    signInAsPublisher();
     const Component = (await loadRoute()).__config.component as ComponentType;
     render(<Component />);
     const standings = within(await screen.findByRole("region", { name: "Category standings" }));
@@ -298,6 +357,7 @@ describe("user profile route", () => {
         { key: "@studio/lens", position: kind === "plugin" ? 3 : 7 },
       ],
     }));
+    signInAsPublisher();
     const Component = (await loadRoute()).__config.component as ComponentType;
     render(<Component />);
     let standings = within(await screen.findByRole("region", { name: "Category standings" }));
@@ -359,6 +419,7 @@ describe("user profile route", () => {
         { key: "skills:home", position: 2 },
       ],
     });
+    signInAsPublisher();
     const Component = (await loadRoute()).__config.component as ComponentType;
     render(<Component />);
     const standings = within(await screen.findByRole("region", { name: "Category standings" }));
@@ -414,6 +475,7 @@ describe("user profile route", () => {
         complete: true,
         items: [{ key: eligible._id, position: 4 }],
       });
+      signInAsPublisher();
       const Component = (await loadRoute()).__config.component as ComponentType;
       render(<Component />);
       expect(
@@ -423,7 +485,7 @@ describe("user profile route", () => {
       expect(standings.getByText("Source Planner")).toBeTruthy();
       expect(standings.getByText("#4")).toBeTruthy();
       expect(oneShotClient.query.mock.calls.map(([, args]) => args)).toEqual([
-        { kind: "skill", category: "research" },
+        { handle: "nvidia", kind: "skill", category: "research" },
       ]);
     },
   );
@@ -439,13 +501,18 @@ describe("user profile route", () => {
       href: "/studio/" + category,
       categories: [category],
     }));
-    paginatedQueryMock.mockReturnValue({ results: skills, status: "Exhausted", loadMore: vi.fn() });
+    paginatedQueryMock.mockReturnValue({
+      results: skills,
+      status: "Exhausted",
+      loadMore: vi.fn(),
+    });
     let available = true;
     oneShotClient.query.mockImplementation(async (_fn, { category }) => {
       if (available && category === "automation")
         return { asOf: 1, complete: true, items: [{ key: "skills:automation", position: 3 }] };
       throw new Error("Category unavailable");
     });
+    signInAsPublisher();
     const Component = (await loadRoute()).__config.component as ComponentType;
     render(<Component />);
     await screen.findByText("#3");
@@ -489,6 +556,7 @@ describe("user profile route", () => {
       complete: false,
       items: [{ key: "skills:development", position: category === "development" ? 8 : 1 }],
     }));
+    signInAsPublisher();
     const Component = (await loadRoute()).__config.component as ComponentType;
     render(<Component />);
     const standings = within(await screen.findByRole("region", { name: "Category standings" }));
@@ -546,6 +614,7 @@ describe("user profile route", () => {
         { key: "personal-tool", position: 9 },
       ],
     });
+    signInAsPublisher();
     const Component = (await loadRoute()).__config.component as ComponentType;
     render(<Component />);
     const standings = within(await screen.findByRole("region", { name: "Category standings" }));

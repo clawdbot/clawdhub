@@ -4,7 +4,6 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx, QueryCtx } from "./_generated/server";
 import { action, internalQuery } from "./functions";
-import { requireActiveUserById } from "./lib/access";
 import { installSource, installSources } from "./lib/installSource";
 import { toDayKey } from "./lib/leaderboards";
 import {
@@ -12,13 +11,7 @@ import {
   readDailyCursor,
   type DailyArtifact,
 } from "./lib/publisherDailyInventory";
-import {
-  canAccessPublisherOwnerScope,
-  getPublisherByHandle,
-  normalizePublisherHandle,
-  PUBLISHER_HANDLE_PATTERN,
-} from "./lib/publishers";
-
+import { requirePublisherReportScope } from "./lib/publisherReportScope";
 const DAY = 86_400_000;
 const kind = v.union(v.literal("skill"), v.literal("plugin"), v.literal("template"));
 const argsValidator = v.object({
@@ -117,20 +110,11 @@ async function daily(
   today: number,
   args: Infer<typeof argsValidator>,
 ) {
-  const user = await requireActiveUserById(ctx, actorUserId);
-  const handle = normalizePublisherHandle(args.handle);
-  if (!handle || !PUBLISHER_HANDLE_PATTERN.test(handle))
-    throw new ConvexError("Invalid publisher handle");
-  const publisher = await getPublisherByHandle(ctx, handle);
-  if (
-    !publisher ||
-    !(await canAccessPublisherOwnerScope(ctx, {
-      publisher,
-      userId: user._id,
-      legacyOwnerUserId: user.personalPublisherId === publisher._id ? user._id : undefined,
-    }))
-  )
-    throw new ConvexError("Forbidden");
+  const { user, publisher, handle } = await requirePublisherReportScope(
+    ctx,
+    actorUserId,
+    args.handle,
+  );
   const cursor = readDailyCursor(args.cursor);
   const last = args.to === undefined ? (cursor?.last ?? today - 1) : dayOf(args.to);
   const first = args.from === undefined ? (cursor?.first ?? last - 6) : dayOf(args.from);

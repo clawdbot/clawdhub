@@ -6,6 +6,7 @@ import { convexTest } from "convex-test";
 import { deflateSync, inflateSync, strFromU8, strToU8 } from "fflate";
 import { describe, expect, it, vi } from "vitest";
 import { api, internal } from "./_generated/api";
+import { hashToken } from "./lib/tokens";
 import schema from "./schema";
 
 vi.mock("./lib/verifiedClientIp", () => ({
@@ -70,12 +71,12 @@ async function fixture() {
     const body = (await response.json()) as { results: Array<{ package: { name: string } }> };
     return body.results.map((entry) => entry.package.name).sort();
   };
-  return { t, publish, listNames, searchNames };
+  return { t, publish, listNames, searchNames, userId };
 }
 
 describe("ranked public Template pages", () => {
   it("only projects profile standings metadata for a live directory-eligible Template", async () => {
-    const { t, publish } = await fixture();
+    const { t, publish, userId } = await fixture();
     const pending = await publish("1.0.0", ["travel"], "staged");
     const withdrawn = await publish("1.0.0", ["travel"], "withdrawn");
     const foreign = await publish("1.0.0", ["travel"], "foreign");
@@ -90,8 +91,19 @@ describe("ranked public Template pages", () => {
     });
     const browse = await t.query(api.templateCatalogPage.get, { category: "travel", limit: 20 });
     expect(browse.items.map((item) => item.name)).toEqual(["@template-maker/visible"]);
+    const token = "clh_standings-template-fixture";
+    await t.run(async (ctx) => {
+      await ctx.db.insert("apiTokens", {
+        userId,
+        label: "test",
+        prefix: token.slice(0, 12),
+        tokenHash: await hashToken(token),
+        createdAt: 1,
+      });
+    });
     const response = await t.fetch(
-      "/api/v1/packages/-/category-positions?kind=template&category=travel",
+      "/api/v1/packages/-/category-positions?kind=template&category=travel&publisher=template-maker",
+      { headers: { Authorization: `Bearer ${token}` } },
     );
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
@@ -137,7 +149,7 @@ describe("ranked public Template pages", () => {
     },
   );
   it("finds a rare published match beyond 500 unrelated legacy family rows", async () => {
-    const { t, publish } = await fixture();
+    const { t, publish, userId } = await fixture();
     const { packageId } = await publish("1.0.0", ["travel"], "needle");
     await t.run(async (ctx) => {
       const source = (await ctx.db.get(packageId))!;
@@ -157,10 +169,13 @@ describe("ranked public Template pages", () => {
     // A publisher profile must not initiate the unbounded catalog traversal or
     // report the projected needle as #1 before ruling out higher legacy entries.
     expect(
-      await t.query(api.categoryStandings.getPublicCategoryStanding, {
-        kind: "template",
-        category: "travel",
-      }),
+      await t
+        .withIdentity({ subject: userId })
+        .query(api.categoryStandings.getPublisherCategoryStanding, {
+          handle: "template-maker",
+          kind: "template",
+          category: "travel",
+        }),
     ).toMatchObject({ items: [], complete: false });
     const response = await t.fetch("/api/v1/templates/catalog-page?q=needle");
     expect(response.status).toBe(200);
@@ -211,7 +226,7 @@ describe("ranked public Template pages", () => {
     });
   });
   it("retains the popularity order of a real publication snapshot while excluding withdrawn releases", async () => {
-    const { t, publish } = await fixture();
+    const { t, publish, userId } = await fixture();
     const a = await publish("1.0.0", ["travel"], "trip-a");
     const b = await publish("1.0.0", ["travel"], "trip-b");
     const c = await publish("1.0.0", ["travel"], "trip-c");
@@ -233,10 +248,13 @@ describe("ranked public Template pages", () => {
     // The two zero-install Templates use the browse reader's canonical-name tie-break.
     expect(
       (
-        await t.query(api.categoryStandings.getPublicCategoryStanding, {
-          kind: "template",
-          category: "travel",
-        })
+        await t
+          .withIdentity({ subject: userId })
+          .query(api.categoryStandings.getPublisherCategoryStanding, {
+            handle: "template-maker",
+            kind: "template",
+            category: "travel",
+          })
       ).items,
     ).toEqual([
       { key: "@template-maker/trip-d", position: 1 },

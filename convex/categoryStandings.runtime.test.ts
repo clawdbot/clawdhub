@@ -6,6 +6,7 @@ import { expect, it, vi } from "vitest";
 vi.mock("./lib/verifiedClientIp", () => ({ getVerifiedClientIp: async () => "203.0.113.1" }));
 import { api } from "./_generated/api";
 import { syncSkillSearchDigestForSkill } from "./lib/skillSearchDigest";
+import { hashToken } from "./lib/tokens";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -86,10 +87,65 @@ it("never projects blocked published package categories or lets them displace th
   );
 });
 
-it("does not rank removed template URL filters against the unfiltered directory", async () => {
+const token = "clh_test-standings-reader";
+const headers = { Authorization: `Bearer ${token}` };
+async function reader() {
   const t = convexTest(schema, modules);
+  registerRateLimiter(t, "rateLimiterV2");
+  const ids = await t.run(async (ctx) => {
+    const actor = await ctx.db.insert("users", { handle: "editor" });
+    const stranger = await ctx.db.insert("users", { handle: "stranger", role: "admin" });
+    const publisherId = await ctx.db.insert("publishers", {
+      kind: "org",
+      handle: "studio",
+      displayName: "Studio",
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    const membership = await ctx.db.insert("publisherMembers", {
+      publisherId,
+      userId: actor,
+      role: "publisher",
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    await ctx.db.insert("apiTokens", {
+      userId: actor,
+      label: "test",
+      prefix: token.slice(0, 12),
+      tokenHash: await hashToken(token),
+      createdAt: 1,
+    });
+    return { actor, stranger, membership, publisherId };
+  });
+  return { t, ...ids, session: t.withIdentity({ subject: ids.actor }) };
+}
+
+it("checks the current publisher role on every read even for staff and existing tokens", async () => {
+  const { t, session, stranger, actor, membership } = await reader();
+  const query = api.categoryStandings.getPublisherCategoryStanding;
+  const args = { kind: "plugin" as const, category: "memory", handle: "studio" };
+  const path = "/api/v1/packages/-/category-positions?kind=plugin&category=memory&publisher=studio";
+  await expect(t.query(query, args)).rejects.toThrow(/Unauthorized/);
+  const other = t.withIdentity({ subject: stranger });
+  await expect(other.query(query, args)).rejects.toThrow(/Forbidden/);
+  const spoofed = { ...args, actorUserId: actor };
+  await expect(other.query(query, spoofed)).rejects.toThrow();
+  await expect(session.query(query, args)).resolves.toMatchObject({ items: [] });
+  expect((await t.fetch(path, { headers })).status).toBe(200);
+  await t.run((ctx) => ctx.db.delete(membership));
+  await expect(session.query(query, args)).rejects.toThrow(/Forbidden/);
+  const denied = await t.fetch(path, { headers });
+  expect(denied.status).toBe(403);
+  expect(denied.headers.get("cache-control")).toContain("no-store");
+  expect(await denied.text()).not.toContain("items");
+});
+
+it("does not rank removed template URL filters against the unfiltered directory", async () => {
+  const { session } = await reader();
   expect(
-    await t.query(api.categoryStandings.getPublicCategoryStanding, {
+    await session.query(api.categoryStandings.getPublisherCategoryStanding, {
+      handle: "studio",
       kind: "template",
       category: "personal",
     }),
@@ -99,22 +155,28 @@ it("does not rank removed template URL filters against the unfiltered directory"
 it.each([
   "",
   "kind=plugin",
+  "kind=plugin&category=other&publisher=studio",
   "kind=unknown&category=other",
   "kind=template&category=personal",
   "kind=skill&category=unknown",
 ])("rejects an unknown or missing browse filter: %s", async (params) => {
-  const t = convexTest(schema, modules);
-  registerRateLimiter(t, "rateLimiterV2");
-  expect((await t.fetch("/api/v1/packages/-/category-positions?" + params)).status).toBe(400);
+  const { t } = await reader();
+  expect(
+    (await t.fetch("/api/v1/packages/-/category-positions?publisher=studio&" + params, { headers }))
+      .status,
+  ).toBe(400);
 });
 
 it("uses the native category's curated prefix and keeps same-slug skills distinct", async () => {
-  const t = convexTest(schema, modules);
-  registerRateLimiter(t, "rateLimiterV2");
+  const { t, session, publisherId, actor } = await reader();
   const ids = await t.run(async (ctx) => {
     const insert = async (handle: string | undefined, highlighted: boolean) => {
-      const ownerUserId = await ctx.db.insert("users", { handle, name: "Synthetic editor" });
+      const ownerUserId =
+        handle === "studio"
+          ? actor
+          : await ctx.db.insert("users", { handle, name: "Synthetic editor" });
       const id = await ctx.db.insert("skills", {
+        ownerPublisherId: handle === "studio" ? publisherId : undefined,
         slug: "shared",
         displayName: "Shared",
         categories: ["automation"],
@@ -132,30 +194,39 @@ it("uses the native category's curated prefix and keeps same-slug skills distinc
     return [
       await insert(undefined, true),
       await insert("featured-studio", true),
-      await insert("community-studio", false),
+      await insert("studio", false),
     ];
   });
-  const positions = await t.query(api.categoryStandings.getPublicCategoryStanding, {
+  const positions = await session.query(api.categoryStandings.getPublisherCategoryStanding, {
+    handle: "studio",
     kind: "skill",
     category: "automation",
   });
-  expect(positions.items).toEqual([
-    { key: ids[1], position: 1 },
-    { key: ids[0], position: 2 },
-    { key: ids[2], position: 3 },
-  ]);
+  expect(positions.items).toEqual([{ key: ids[2], position: 3 }]);
   const response = await t.fetch(
-    "/api/v1/packages/-/category-positions?kind=skill&category=automation",
+    "/api/v1/packages/-/category-positions?kind=skill&category=automation&publisher=studio",
+    { headers },
   );
   expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({
+  expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+  expect(response.headers.get("Vary")).toContain("Authorization");
+  expect(await response.json()).toMatchObject({
     kind: "skill",
     category: "automation",
     asOf: expect.any(Number),
-    complete: false,
-    items: [
-      { ref: "@featured-studio/shared", position: 1 },
-      { ref: "@community-studio/shared", position: 3 },
-    ],
+    items: [{ ref: "@studio/shared", position: 3 }],
   });
+});
+
+it("never returns positions to anonymous clients, including the previous public URL", async () => {
+  const t = convexTest(schema, modules);
+  registerRateLimiter(t, "rateLimiterV2");
+  for (const suffix of ["", "&publisher=fixture"]) {
+    const response = await t.fetch(
+      "/api/v1/packages/-/category-positions?kind=skill&category=automation" + suffix,
+    );
+    expect(response.status).toBe(401);
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    expect(await response.text()).not.toContain("items");
+  }
 });
