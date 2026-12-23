@@ -49,11 +49,7 @@ bounded traversal may return fewer results (even none) with a continuation. Adva
 the consumed candidate positions, not just the last returned item. Preserve unread
 family heads so a sparse source cannot reorder the cross-family merge.
 
-On rollout deploy the additive schema and triggers first. Before distributing filtered
-links, dry-run and then run the resumable `migrations:backfillPluginCapabilities` via
-`migrations:run`. Unfiltered reads remain available; filtered results may be incomplete
-until the backfill finishes. No migration is scheduled by the deploy workflow. If a
-historical release has neither a summary nor extracted contract data, check its stored
+If a historical release has neither a summary nor extracted contract data, check its stored
 manifest using the existing `migrations:runPluginManifestSummaryBackfill` dry run.
 
 Browser Back/Forward restores the number of pages previously loaded in that

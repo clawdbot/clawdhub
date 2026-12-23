@@ -59,7 +59,7 @@ it("filters the gateway's browse and search endpoints before the page cut and fo
     });
   const both = { webFetchProviders: ["reader"], webSearchProviders: ["search"] };
   await publish("catalog-reader", both);
-  const bundle = await publish("catalog-bundle", both, "bundle-plugin");
+  await publish("catalog-bundle", both, "bundle-plugin");
   await publish("catalog-private", both, "code-plugin", "private");
   await publish("catalog-finder", { webSearchProviders: ["search"] });
   await publish("catalog-empty", {});
@@ -156,34 +156,6 @@ it("filters the gateway's browse and search endpoints before the page cut and fo
     "1.1.0",
   );
   expect(await browse(caps + "&sort=downloads")).toEqual(["catalog-bundle"]);
-
-  // Simulate a pre-index bundled release whose raw manifest predates summary generation.
-  await t.run(async (ctx) => {
-    const release = await ctx.db.get(bundle.releaseId);
-    await ctx.db.patch(bundle.releaseId, {
-      pluginManifestSummary: undefined,
-      extractedPluginManifest: { contracts: both },
-    });
-    const rows = await ctx.db
-      .query("packageCapabilitySearchDigest")
-      .withIndex("by_package", (q) => q.eq("packageId", release!.packageId))
-      .collect();
-    for (const row of rows) await ctx.db.delete(row._id);
-    const digest = await ctx.db
-      .query("packageSearchDigest")
-      .withIndex("by_package", (q) => q.eq("packageId", release!.packageId))
-      .unique();
-    await ctx.db.patch(digest!._id, { capabilitySlugs: undefined });
-  });
-  expect(await browse(caps + "&sort=downloads")).toEqual([]);
-  for (let pass = 0; pass < 2; pass++) {
-    await t.mutation(internal.migrations.backfillPluginCapabilities, {
-      cursor: null,
-      oneBatchOnly: true,
-      dryRun: false,
-    });
-    expect(await browse(caps + "&sort=downloads")).toEqual(["catalog-bundle"]);
-  }
 });
 
 it("fills pages from sparse category members in curated and non-curated order", async () => {
