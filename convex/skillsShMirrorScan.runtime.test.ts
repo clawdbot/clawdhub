@@ -165,11 +165,12 @@ async function setup() {
     vi.stubGlobal("fetch", fetcher);
     return fetcher;
   };
-  const admit = (force = false, actorUserId = ids.admin) =>
+  const admit = (force = false, actorUserId = ids.admin, background = false) =>
     t.action(internal.githubSkillSyncNode.admitSkillsShMirrorScanInternal, {
       externalId,
       actorUserId,
       force,
+      background,
     }) as Promise<{
       requestId: Id<"skillScanRequests">;
       jobId: Id<"securityScanJobs">;
@@ -486,6 +487,10 @@ describe("skills.sh mirror scan admission", () => {
     expect(fetcher).not.toHaveBeenCalled();
     const admitted = await f.admit();
     expect(admitted.reused).toBe(false);
+    expect(await f.t.run((ctx) => ctx.db.get(admitted.jobId))).toMatchObject({
+      source: "manual",
+      priority: 100,
+    });
     expect(await f.getDetail()).toBeNull();
     const request = await f.t.query(internal.securityScan.getJobTargetInternal, {
       jobId: admitted.jobId,
@@ -532,6 +537,87 @@ describe("skills.sh mirror scan admission", () => {
     });
     expect(await f.getDetail()).toMatchObject({ kind: "external", entry: { content: null } });
     expect(await f.admit()).toEqual({ ...admitted, reused: true });
+  });
+
+  it("routes background mirror scans behind native publishes and retains adverse results", async () => {
+    const f = await setup();
+    f.fetchArchive();
+    const admitted = await f.admit(false, f.admin, true);
+    expect(await f.t.run((ctx) => ctx.db.get(admitted.requestId))).toMatchObject({
+      requestedJobSource: "backfill",
+      requestedJobPriority: 0,
+    });
+    expect(await f.t.run((ctx) => ctx.db.get(admitted.jobId))).toMatchObject({
+      targetKind: "skillScanRequest",
+      source: "backfill",
+      priority: 0,
+    });
+    expect(await f.admit(false, f.admin, true)).toEqual({ ...admitted, reused: true });
+    const publishId = await f.t.run((ctx) =>
+      ctx.db.insert("securityScanJobs", {
+        targetKind: "skillVersion",
+        status: "queued",
+        source: "publish",
+        priority: 0,
+        hasMaliciousSignal: false,
+        nextRunAt: Date.now(),
+        attempts: 0,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      }),
+    );
+    const priority = await f.t.action(api.securityScan.claimCodexScanJobLeases, {
+      token,
+      workerId: "priority-worker",
+      lane: "priority",
+      limit: 2,
+    });
+    expect(priority.map((job) => job._id)).toEqual([publishId]);
+    const lease = await f.claim();
+    expect(lease._id).toBe(admitted.jobId);
+    await f.finish(lease, "suspicious");
+    expect(await f.admit(false, f.admin, true)).toEqual({ ...admitted, reused: true });
+    expect((await f.getDigest())?.scan?.status).toBe("suspicious");
+    expect(await f.getDetail()).toBeNull();
+
+    const forced = await f.admit(true, f.admin, true);
+    const failedLease = await f.claim();
+    expect(failedLease._id).toBe(forced.jobId);
+    await f.t.run((ctx) => ctx.db.patch(failedLease._id, { attempts: 3 }));
+    expect(
+      await f.t.action(api.securityScan.failCodexScanJob, {
+        token,
+        jobId: failedLease._id,
+        leaseToken: failedLease.leaseToken,
+        error: "fixture worker failure",
+      }),
+    ).toMatchObject({ retry: false });
+    expect((await f.getDigest())?.scan?.status).toBe("pending");
+    expect(await f.admit(false, f.admin, true)).toEqual({ ...forced, reused: true });
+    expect(await f.getDetail()).toBeNull();
+  });
+
+  it("keeps active mirror scan files through expiry and prunes the completed request", async () => {
+    const f = await setup();
+    f.fetchArchive();
+    const admitted = await f.admit(false, f.admin, true);
+    const expire = () => f.t.run((ctx) => ctx.db.patch(admitted.requestId, { expiresAt: 0 }));
+    const prune = () =>
+      f.t.mutation(internal.securityScan.pruneExpiredSkillScanRequestsInternal, { batchSize: 10 });
+    await expire();
+    expect(await prune()).toMatchObject({ deletedRequests: 0, deferredRequests: 1 });
+    const retained = await f.t.run((ctx) => ctx.db.get(admitted.requestId));
+    expect(retained?.expiresAt).toBeGreaterThan(Date.now());
+    expect(await prune()).toMatchObject({ done: true, deferredRequests: 0 });
+    const lease = await f.claim();
+    await expire();
+    expect(await prune()).toMatchObject({ deletedRequests: 0, deferredRequests: 1 });
+    await f.finish(lease);
+    await expire();
+    expect(await prune()).toMatchObject({ deletedRequests: 1, deletedJobs: 1, deletedFiles: 3 });
+    expect(await f.t.run((ctx) => ctx.db.get(admitted.requestId))).toBeNull();
+    expect(await f.t.run((ctx) => ctx.db.get(admitted.jobId))).toBeNull();
+    expect((await f.getDigest())?.scan?.status).toBe("clean");
   });
 
   it("does not publish incomplete, adverse, or superseded results", async () => {

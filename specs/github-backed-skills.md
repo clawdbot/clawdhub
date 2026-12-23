@@ -161,7 +161,8 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
   Import and activation never admit scans, create native skills, attach
   publishers, or start claims.
 - The operator-only `githubSkillSyncNode:admitSkillsShMirrorScanInternal` action
-  accepts `externalId`, an active admin's `actorUserId`, and optional `force`.
+  accepts `externalId`, an active admin's `actorUserId`, and optional `force`
+  and `background` flags.
   It verifies the public canonical repository and owner IDs around a pinned
   archive fetch, computes the installed GitHub folder digest, validates portable
   paths, and queues the same exact files through the ordinary ClawScan worker.
@@ -169,16 +170,23 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
   Each bounded chunk attaches to a durable request during upload. Finalization
   recomputes the folder hash and verifies the displayed Markdown file before
   it admits the worker job. Failed preparations expire through request pruning.
-  A repeated request reuses the active or completed clean scan. `force` refreshes
-  a clean scan or supersedes an interrupted preparation. Beginning a new scan hides the previous result. Mirror sync and
-  the controlled Test-only scanner admission controls remain independent.
+  A repeated request reuses the active or completed clean scan. Background
+  admission also reuses completed adverse results and terminal worker failures
+  unless an operator explicitly sets `force`. Background jobs join the existing
+  backfill queue behind native publishes. The reserved priority worker never
+  claims these jobs. Keep operator batches bounded so new backfill work can
+  continue to progress. Ordinary single-item admissions retain manual priority.
+  `force` refreshes a completed scan or supersedes an interrupted preparation.
+  Beginning a new scan hides the previous result. Mirror sync and the controlled
+  Test-only scanner admission controls remain independent.
 - The worker authenticates with its existing token and lease. Completion checks
   linked request, job, digest, newest scan, and source identity in a single
   mutation. A missing, incomplete, failed, suspicious, malicious, canceled, or
   superseded result cannot release a row. The synthesized verdict must be clean,
   its mapped status must agree, and SkillSpector evidence must be usable and
   complete. Scanner request retention can remove stored file payloads and job
-  records after seven days. The digest receipt retains its exact identity,
+  records after seven days. A queued or running mirror job extends the request
+  expiry so a delayed worker can still read its files. The digest receipt retains its exact identity,
   source hashes, completed time, and request/job IDs.
 - The local/preview-only seed marks its synthetic receipt `local-fixture`.
   Detail, install, and verification responses label that simulated evidence.

@@ -1755,6 +1755,7 @@ export const prepareSkillsShMirrorScanInternal = internalMutation({
     markdownPath: v.string(),
     markdownSha256: v.string(),
     force: v.optional(v.boolean()),
+    background: v.optional(v.boolean()),
     markdown: v.string(),
     markdownBytes: v.number(),
     truncated: v.boolean(),
@@ -1797,7 +1798,11 @@ export const prepareSkillsShMirrorScanInternal = internalMutation({
     ) {
       const existingJob = digest.scan.jobId ? await ctx.db.get(digest.scan.jobId) : null;
       if (
-        (!args.force && digest.scan.status === "clean" && digest.scan.jobId) ||
+        (!args.force &&
+          digest.scan.jobId &&
+          (digest.scan.status === "clean" ||
+            (args.background &&
+              (digest.scan.status !== "pending" || existingJob?.status === "failed")))) ||
         (digest.scan.status === "pending" &&
           (existingJob?.status === "queued" || existingJob?.status === "running"))
       ) {
@@ -1819,6 +1824,8 @@ export const prepareSkillsShMirrorScanInternal = internalMutation({
       actorUserId: args.actorUserId,
       sourceKind: "upload",
       skillsShMirrorDigestId: digest._id,
+      requestedJobSource: args.background ? "backfill" : "manual",
+      requestedJobPriority: args.background ? 0 : 100,
       update: false,
       writtenBack: false,
       status: "queued",
@@ -1970,7 +1977,11 @@ export const finalizeSkillsShMirrorScanInternal = internalMutation({
     ) {
       throw new ConvexError("skills.sh scan artifact does not match the pinned Git tree");
     }
-    const jobId = await enqueueSkillScanRequestJob(ctx, request._id);
+    const source = request.requestedJobSource === "backfill" ? "backfill" : "manual";
+    const jobId = await enqueueSkillScanRequestJob(ctx, request._id, {
+      source,
+      priority: source === "backfill" ? 0 : 100,
+    });
     const now = Date.now();
     await ctx.db.patch(digest._id, { scan: { ...scan, jobId }, updatedAt: now });
     await ctx.db.insert("auditLogs", {
@@ -1981,6 +1992,7 @@ export const finalizeSkillsShMirrorScanInternal = internalMutation({
       metadata: {
         requestId: request._id,
         jobId,
+        source,
         repo: scan.repo,
         path: scan.path,
         commit: scan.commit,
@@ -2821,10 +2833,13 @@ export const pruneExpiredSkillScanRequestsInternal = internalMutation({
     for (const request of requests) {
       const job = request.securityScanJobId ? await ctx.db.get(request.securityScanJobId) : null;
       if (
-        request.sourceKind === "skills-sh-catalog" &&
+        (request.sourceKind === "skills-sh-catalog" ||
+          (request.sourceKind === "upload" && request.skillsShMirrorDigestId)) &&
         job?.targetKind === "skillScanRequest" &&
         (job.status === "queued" || job.status === "running")
       ) {
+        // Move active artifacts beyond the expired index window before continuing the sweep.
+        await ctx.db.patch(request._id, { expiresAt: skillScanRequestExpiresAt(now) });
         deferredRequests += 1;
         continue;
       }
