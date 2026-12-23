@@ -126,7 +126,23 @@ added to the recorded error. The one exception is a proven OOM skip: a
 fallback removal failure there is recorded in the diagnostic (error and
 stderr, warning budgeted first within the diagnostic limit) but does not
 demote the terminal `skipped` result back to a retryable `failed`, which
-would re-enqueue the same over-limit artifact. If the timeout lands while Docker is still
+would re-enqueue the same over-limit artifact.
+
+Auto-removal can itself fail in the daemon (writable-layer release or
+container-filesystem removal), in which case `docker run --rm` returns
+125 and masks the wrapper's exit status — including a proven-OOM 75,
+which would otherwise be saved `failed` and re-enqueued by backfill. On
+a non-timeout 125 the worker therefore inspects the named container
+before fallback cleanup and recovers the terminal skip only when the
+daemon recorded `State.Status` `exited` with `State.ExitCode` 75, the
+wrapper's reserved code (scanner text cannot forge it; see the result
+contract). `State.OOMKilled` is not read. Inspect failure, a
+still-running container, or any other recorded exit leaves the original
+125 a retryable `failed`; timeouts never recover. A recovered skip
+records both cleanup errors in the diagnostic — the masking
+auto-removal failure and any fallback removal failure — warning
+budgeted first within the diagnostic limit, and keeps the
+scanner-stage failure count. If the timeout lands while Docker is still
 creating the container, the daemon can finish creating it after the removal.
 That container is never started, so it runs nothing; the disposable runner
 discards it at job end.
