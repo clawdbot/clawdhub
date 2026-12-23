@@ -80,6 +80,19 @@ function nativeTrendingPreparation() {
   });
 }
 
+function closedMirrorStatus() {
+  return {
+    control: { enabled: false, paused: true },
+    runs: [],
+    invariants: {
+      publicVisible: false,
+      installable: false,
+      scanPlanningEnabled: false,
+      scanAdmissionEnabled: false,
+    },
+  };
+}
+
 describe("skills.sh synchronization runner", () => {
   it("refreshes GitHub OIDC authorization before the cached token expires", async () => {
     let now = 1_000_000;
@@ -110,7 +123,7 @@ describe("skills.sh synchronization runner", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(3);
   });
 
-  it("completes leaderboard and Trending before automatic activation", async () => {
+  it("completes leaderboard and Trending before explicit activation of a closed catalog", async () => {
     const operations: string[] = [];
     const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
@@ -153,6 +166,7 @@ describe("skills.sh synchronization runner", () => {
 
     await expect(
       runSkillsShSync({
+        publicationMode: "verify-and-activate",
         targetUrl: "https://clawhub.ai/ops/skills-sh/mirror",
         authorization: "github-oidc",
         reason: "scheduled proof",
@@ -184,6 +198,217 @@ describe("skills.sh synchronization runner", () => {
       "configure",
       "status",
     ]);
+  });
+
+  it("imports both sources with the public gate closed and pauses ingestion", async () => {
+    const requests: Record<string, unknown>[] = [];
+    const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      requests.push(body);
+      if (body.operation === "status") return response(closedMirrorStatus());
+      if (body.operation === "configure") return response({ ok: true });
+      if (body.operation === "prepare-native-trending") return nativeTrendingPreparation();
+      if (body.operation === "start") return response(completedRun("leaderboard"));
+      if (body.operation === "start-trending") return response(completedRun("trending"));
+      throw new Error(`unexpected operation ${String(body.operation)}`);
+    });
+
+    await expect(
+      runSkillsShSync({
+        targetUrl: "https://clawhub.ai/ops/skills-sh/mirror",
+        authorization: "github-oidc",
+        reason: "manual import",
+        publicationMode: "import-only",
+        fetchImpl,
+      }),
+    ).resolves.toMatchObject({
+      ok: true,
+      publicationMode: "import-only",
+      activation: null,
+      leaderboard: { status: "completed" },
+      trending: { status: "completed" },
+      scansPlanned: 0,
+      scansAdmitted: 0,
+      after: {
+        control: closedMirrorStatus().control,
+        invariants: closedMirrorStatus().invariants,
+      },
+    });
+    expect(requests.map((body) => body.operation)).toEqual([
+      "status",
+      "configure",
+      "prepare-native-trending",
+      "start",
+      "start-trending",
+      "configure",
+      "status",
+    ]);
+    expect(requests[1]?.enabled).toBe(true);
+    expect(requests[5]?.enabled).toBe(false);
+  });
+
+  it("requires an explicit mode when the public gate starts closed", async () => {
+    const fetchImpl = vi.fn(async () => response(closedMirrorStatus()));
+    await expect(
+      runSkillsShSync({
+        targetUrl: "https://clawhub.ai/ops/skills-sh/mirror",
+        authorization: "github-oidc",
+        reason: "scheduled sync",
+        fetchImpl,
+      }),
+    ).rejects.toThrow("the public gate is closed");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps recovered source snapshots out of import-only receipts", async () => {
+    const hiddenSnapshot = "skills-sh:fixture-hidden-snapshot";
+    const requests: string[] = [];
+    const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      requests.push(String(body.operation));
+      if (body.operation === "status") {
+        return response({
+          ...closedMirrorStatus(),
+          runs: requests.length === 1 ? [runningLeaderboardCheckpoint(hiddenSnapshot, 0, 0)] : [],
+        });
+      }
+      if (body.operation === "configure") return response({ ok: true });
+      if (body.operation === "prepare-native-trending") return nativeTrendingPreparation();
+      if (body.operation === "step") {
+        return response({ ...completedRun("leaderboard"), snapshotId: hiddenSnapshot });
+      }
+      if (body.operation === "start-trending") return response(completedRun("trending"));
+      throw new Error(`unexpected operation ${String(body.operation)}`);
+    });
+
+    const receipt = await runSkillsShSync({
+      targetUrl: "https://clawhub.ai/ops/skills-sh/mirror",
+      authorization: "github-oidc",
+      reason: "manual import",
+      publicationMode: "import-only",
+      fetchImpl,
+    });
+    expect(receipt.recovered).toMatchObject({ runId: "run-leaderboard", status: "completed" });
+    expect(JSON.stringify(receipt)).not.toContain(hiddenSnapshot);
+    expect(requests).not.toContain("start");
+  });
+
+  it.each([
+    [{ publicVisible: true, installable: true }, "closed public gate"],
+    [{ scanAdmissionEnabled: true }, "disabled scan controls"],
+  ] as const)(
+    "refuses import-only with incompatible initial controls %j",
+    async (change, message) => {
+      const status = closedMirrorStatus();
+      const fetchImpl = vi.fn(async () =>
+        response({ ...status, invariants: { ...status.invariants, ...change } }),
+      );
+      await expect(
+        runSkillsShSync({
+          targetUrl: "https://clawhub.ai/ops/skills-sh/mirror",
+          authorization: "github-oidc",
+          reason: "manual import",
+          publicationMode: "import-only",
+          fetchImpl,
+        }),
+      ).rejects.toThrow(message);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([
+    [
+      { invariants: { ...closedMirrorStatus().invariants, publicVisible: true } },
+      "closed public gate",
+    ],
+    [
+      { invariants: { ...closedMirrorStatus().invariants, scanPlanningEnabled: true } },
+      "disabled scan controls",
+    ],
+    [{ control: { enabled: true, paused: false } }, "did not pause mirror ingestion"],
+  ] as const)("fails closed on unexpected import-only final state %j", async (change, message) => {
+    const operations: string[] = [];
+    const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      operations.push(String(body.operation));
+      if (body.operation === "status") {
+        return response(
+          operations.length === 1 ? closedMirrorStatus() : { ...closedMirrorStatus(), ...change },
+        );
+      }
+      if (body.operation === "configure" || body.operation === "deactivate")
+        return response({ ok: true });
+      if (body.operation === "prepare-native-trending") return nativeTrendingPreparation();
+      if (body.operation === "start") return response(completedRun("leaderboard"));
+      if (body.operation === "start-trending") return response(completedRun("trending"));
+      throw new Error(`unexpected operation ${String(body.operation)}`);
+    });
+    await expect(
+      runSkillsShSync({
+        targetUrl: "https://clawhub.ai/ops/skills-sh/mirror",
+        authorization: "github-oidc",
+        reason: "manual import",
+        publicationMode: "import-only",
+        fetchImpl,
+      }),
+    ).rejects.toThrow(message);
+    expect(operations).not.toContain("verify-activate");
+    expect(operations.slice(-2)).toEqual(["deactivate", "configure"]);
+  });
+
+  it("starts cleanup when enabling ingestion has an ambiguous failure", async () => {
+    const requests: Record<string, unknown>[] = [];
+    const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      requests.push(body);
+      if (body.operation === "status") return response(closedMirrorStatus());
+      if (body.operation === "configure" && body.enabled) {
+        throw new DOMException("The operation timed out.", "TimeoutError");
+      }
+      if (body.operation === "configure") return response({ ok: true });
+      throw new Error(`unexpected operation ${String(body.operation)}`);
+    });
+    await expect(
+      runSkillsShSync({
+        targetUrl: "https://clawhub.ai/ops/skills-sh/mirror",
+        authorization: "github-oidc",
+        reason: "manual import",
+        publicationMode: "import-only",
+        fetchImpl,
+      }),
+    ).rejects.toThrow("timed out");
+    expect(requests.map((body) => body.operation)).toEqual(["status", "configure", "configure"]);
+    expect(requests.at(-1)?.enabled).toBe(false);
+  });
+
+  it("skips activation if the public gate closes during a refresh", async () => {
+    const operations: string[] = [];
+    const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      operations.push(String(body.operation));
+      if (body.operation === "status") {
+        return response(
+          operations.length === 1
+            ? { runs: [], invariants: { publicVisible: true } }
+            : closedMirrorStatus(),
+        );
+      }
+      if (body.operation === "configure" || body.operation === "deactivate")
+        return response({ ok: true });
+      if (body.operation === "start") return response(completedRun("leaderboard"));
+      if (body.operation === "start-trending") return response(completedRun("trending"));
+      throw new Error(`unexpected operation ${String(body.operation)}`);
+    });
+    await expect(
+      runSkillsShSync({
+        targetUrl: "https://clawhub.ai/ops/skills-sh/mirror",
+        authorization: "github-oidc",
+        reason: "scheduled sync",
+        fetchImpl,
+      }),
+    ).rejects.toThrow("the public gate closed during synchronization");
+    expect(operations).not.toContain("verify-activate");
+    expect(operations.slice(-2)).toEqual(["deactivate", "configure"]);
   });
 
   it("waits for a timed-out native preflight to finish without starting it twice", async () => {
@@ -242,6 +467,7 @@ describe("skills.sh synchronization runner", () => {
 
     await expect(
       runSkillsShSync({
+        publicationMode: "verify-and-activate",
         targetUrl: "https://clawhub.ai/ops/skills-sh/mirror",
         authorization: "github-oidc",
         reason: "scheduled proof",
@@ -304,6 +530,7 @@ describe("skills.sh synchronization runner", () => {
 
     await expect(
       runSkillsShSync({
+        publicationMode: "verify-and-activate",
         targetUrl: "https://clawhub.ai/ops/skills-sh/mirror",
         authorization: "github-oidc",
         reason: "scheduled proof",
@@ -336,6 +563,7 @@ describe("skills.sh synchronization runner", () => {
 
     await expect(
       runSkillsShSync({
+        publicationMode: "verify-and-activate",
         targetUrl: "https://clawhub.ai/ops/skills-sh/mirror",
         authorization: "github-oidc",
         reason: "scheduled proof",
@@ -378,6 +606,7 @@ describe("skills.sh synchronization runner", () => {
 
     await expect(
       runSkillsShSync({
+        publicationMode: "verify-and-activate",
         targetUrl: "https://clawhub.ai/ops/skills-sh/mirror",
         authorization: "github-oidc",
         reason: "scheduled proof",
@@ -423,6 +652,7 @@ describe("skills.sh synchronization runner", () => {
 
     await expect(
       runSkillsShSync({
+        publicationMode: "verify-and-activate",
         targetUrl: "https://clawhub.ai/ops/skills-sh/mirror",
         authorization: "github-oidc",
         reason: "scheduled recovery",
@@ -514,6 +744,7 @@ describe("skills.sh synchronization runner", () => {
       "run",
       "step",
       "start-trending",
+      "status",
       "verify-activate",
       "configure",
       "status",
@@ -564,6 +795,7 @@ describe("skills.sh synchronization runner", () => {
 
     await expect(
       runSkillsShSync({
+        publicationMode: "verify-and-activate",
         targetUrl: "https://clawhub.ai/ops/skills-sh/mirror",
         authorization: "github-oidc",
         reason: "scheduled recovery",
@@ -835,6 +1067,7 @@ describe("skills.sh synchronization runner", () => {
 
     await expect(
       runSkillsShSync({
+        publicationMode: "verify-and-activate",
         targetUrl: "https://clawhub.ai/ops/skills-sh/mirror",
         authorization: "github-oidc",
         reason: "scheduled recovery",
@@ -876,6 +1109,7 @@ describe("skills.sh synchronization runner", () => {
 
     await expect(
       runSkillsShSync({
+        publicationMode: "verify-and-activate",
         targetUrl: "https://clawhub.ai/ops/skills-sh/mirror",
         authorization: "github-oidc",
         reason: "scheduled proof",
@@ -914,6 +1148,7 @@ describe("skills.sh synchronization runner", () => {
 
     await expect(
       runSkillsShSync({
+        publicationMode: "verify-and-activate",
         targetUrl: "https://clawhub.ai/ops/skills-sh/mirror",
         authorization: "github-oidc",
         reason: "scheduled proof",
@@ -979,6 +1214,7 @@ describe("skills.sh synchronization runner", () => {
 
     await expect(
       runSkillsShSync({
+        publicationMode: "verify-and-activate",
         targetUrl: "https://clawhub.ai/ops/skills-sh/mirror",
         authorization: "github-oidc",
         reason: "scheduled proof",
@@ -1039,6 +1275,7 @@ describe("skills.sh synchronization runner", () => {
 
     await expect(
       runSkillsShSync({
+        publicationMode: "verify-and-activate",
         targetUrl: "https://clawhub.ai/ops/skills-sh/mirror",
         authorization: "github-oidc",
         reason: "scheduled proof",

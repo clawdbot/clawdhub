@@ -266,6 +266,112 @@ describe("skills.sh synchronization CLI receipts", () => {
     expect(result.operations).toEqual([]);
   });
 
+  it("selects import-only mode from the environment and records the closed gate", async () => {
+    const hidden = "fixture-hidden-catalog-content";
+    const sourceSnapshot = `skills-sh:${Buffer.from(hidden).toString("base64url")}`;
+    const result = await runCli(
+      (body) => {
+        if (body.operation === "status") {
+          return {
+            payload: {
+              runs: [],
+              sampleDigests: [{ summary: hidden }],
+              sampleConflicts: [{ reason: hidden }],
+              latestRunConflicts: [{ externalId: hidden }],
+              extra: hidden,
+              control: {
+                enabled: false,
+                paused: true,
+                reason: hidden,
+                activationLockToken: hidden,
+              },
+              invariants: {
+                publicVisible: false,
+                installable: false,
+                scanPlanningEnabled: false,
+                scanAdmissionEnabled: false,
+                extra: hidden,
+              },
+            },
+          };
+        }
+        if (body.operation === "prepare-native-trending") {
+          return {
+            payload: {
+              extra: hidden,
+              nativeTrending: {
+                status: "ready",
+                snapshotId: "fixture-native",
+                sourceCounts: {
+                  clawhubTrending: 1,
+                  clawhubRising: 1,
+                  skillsShTrending: 0,
+                  extra: hidden,
+                },
+                nativePool: {
+                  poolId: "fixture-native",
+                  sourceCounts: { clawhubTrending: 1, clawhubRising: 1, extra: hidden },
+                  extra: hidden,
+                },
+              },
+            },
+          };
+        }
+        if (body.operation === "start" || body.operation === "start-trending") {
+          const run = successfulReply(body).payload;
+          return {
+            payload: {
+              ...run,
+              snapshotId: sourceSnapshot,
+              extra: hidden,
+              counts: { ...(run.counts as Record<string, unknown>), extra: hidden },
+              operations: { dbReads: 2, extra: hidden },
+            },
+          };
+        }
+        return successfulReply(body);
+      },
+      { CLAWHUB_SKILLS_SH_SYNC_PUBLICATION_MODE: "import-only" },
+    );
+    expect(result.code).toBe(0);
+    expect(result.proof).toMatchObject({
+      ok: true,
+      publicationMode: "import-only",
+      activation: null,
+      after: { control: { enabled: false, paused: true }, invariants: { publicVisible: false } },
+      leaderboard: {
+        runId: "fixture-leaderboard",
+        counts: { observed: 1 },
+        operations: { dbReads: 2 },
+      },
+      trending: { runId: "fixture-trending", counts: { observed: 1 }, operations: { dbReads: 2 } },
+      scansPlanned: 0,
+      scansAdmitted: 0,
+    });
+    for (const output of [result.raw, result.stdout]) {
+      expect(output).not.toContain(hidden);
+      expect(output).not.toContain(sourceSnapshot);
+    }
+    expect(result.operations.map((body) => body.operation)).toEqual([
+      "status",
+      "configure",
+      "prepare-native-trending",
+      "start",
+      "start-trending",
+      "configure",
+      "status",
+    ]);
+  });
+
+  it("rejects an unknown publication mode before contacting the registry", async () => {
+    const result = await runCli(successfulReply, {
+      CLAWHUB_SKILLS_SH_SYNC_PUBLICATION_MODE: "invalid",
+    });
+    expect(result.code).toBe(1);
+    expect(result.proof.error).toContain("Invalid CLAWHUB_SKILLS_SH_SYNC_PUBLICATION_MODE");
+    expect(result.operations).toEqual([]);
+  });
+
   it("preserves the successful proof and exits zero", async () => {
     const result = await runCli(successfulReply);
     expect(result.code).toBe(0);
@@ -283,6 +389,7 @@ describe("skills.sh synchronization CLI receipts", () => {
       "configure",
       "start",
       "start-trending",
+      "status",
       "verify-activate",
       "configure",
       "status",

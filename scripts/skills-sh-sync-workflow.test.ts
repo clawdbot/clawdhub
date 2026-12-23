@@ -24,13 +24,19 @@ describe("skills.sh production synchronization workflow", () => {
       >;
       on?: {
         schedule?: Array<{ cron?: string; timezone?: string }>;
-        workflow_dispatch?: unknown;
+        workflow_dispatch?: { inputs?: Record<string, unknown> };
       };
       permissions?: Record<string, string>;
     };
 
     expect(workflow.on?.schedule).toEqual([{ cron: "0 3 * * 0", timezone: "America/Los_Angeles" }]);
-    expect(workflow.on?.workflow_dispatch).toBeDefined();
+    expect(workflow.on?.workflow_dispatch?.inputs?.publication_mode).toEqual({
+      description: expect.any(String),
+      required: true,
+      default: "refresh",
+      type: "choice",
+      options: ["refresh", "import-only", "verify-and-activate"],
+    });
     const deploy = parseYaml(await readFile(".github/workflows/deploy.yml", "utf8")) as {
       concurrency?: { group?: string; queue?: string; "cancel-in-progress"?: boolean };
     };
@@ -64,6 +70,10 @@ describe("skills.sh production synchronization workflow", () => {
     const proofIndex =
       job.steps?.findIndex((step) => step.name === "Upload skills.sh synchronization proof") ?? -1;
     expect(syncIndex).toBeGreaterThanOrEqual(0);
+    expect(job.steps?.[syncIndex]?.env?.CLAWHUB_SKILLS_SH_SYNC_PUBLICATION_MODE).toBe(
+      "${{ inputs.publication_mode || 'refresh' }}",
+    );
+    expect(run).toContain('"$PUBLICATION_MODE" != "refresh"');
     expect(proofIndex).toBeGreaterThan(syncIndex);
     expect(job.steps?.[proofIndex]?.uses).toMatch(/^actions\/upload-artifact@/);
   });

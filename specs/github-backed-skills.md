@@ -282,6 +282,18 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
   03:00 `America/Los_Angeles`. Canonical Trending still admits skills.sh rows
   only from a completed Trending run younger than 50 hours. Without another
   successful sync, those rows age out before the following Sunday.
+- Scheduled and default manual runs use `refresh`. They require the public gate
+  to be open at the start and recheck it before requesting verified publication.
+  A manually selected `import-only` run requires a closed gate and disabled scan
+  controls. It prepares native-only Trending, imports the leaderboard and Trending
+  views, checks their accounting, and pauses ingestion. Its receipt records the
+  closed gate, disabled scan controls, paused ingestion, and zero scan admissions.
+  Successful import-only receipts include operational counts and run IDs while
+  omitting sampled listings, conflicts, and source snapshots containing upstream
+  metadata from the public workflow log and artifact.
+  `verify-and-activate` explicitly permits the existing verified publication path
+  to open a closed gate. An operator closing the gate during an active run must
+  also pause ingestion to invalidate any concurrent activation.
 
 ## Publisher Gate
 
