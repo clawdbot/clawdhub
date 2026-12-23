@@ -236,6 +236,38 @@ describe("runEndorPluginScan", () => {
     await expectContainerForceRemoved(workspace, diagnostics);
   });
 
+  it.each([
+    {
+      name: "the wrapper-flattened exit",
+      // scan.sh records endorctl's status on stderr and exits 1 itself.
+      stderr: "Killed\nEndor exited 137\n",
+      exit: "1",
+    },
+    { name: "a direct container exit", stderr: "Killed\n", exit: "137" },
+  ])(
+    "skips instead of failing when the scan exhausts its memory limit via $name",
+    async (scenario) => {
+      const workspace = await tempDir();
+      await packageRoot(workspace);
+      await writeFile(join(workspace, "docker-run-stderr"), scenario.stderr);
+      await writeFile(join(workspace, "docker-run-exit"), scenario.exit);
+      const diagnostics: Array<Partial<EndorCommandDiagnostic>> = [];
+      // Skipped is terminal for backfill (only missing/failed reports are
+      // re-enqueued), so the unchanged artifact is not retried every pass.
+      await expect(
+        runScan(workspace, {}, (next) => diagnostics.push(next)),
+      ).resolves.toMatchObject({
+        status: "skipped",
+        reason: expect.stringContaining("exceeded the scanner's 3 GiB memory limit (exit 137)"),
+      });
+      expect(Object.assign({}, ...diagnostics)).toMatchObject({
+        exitCode: Number(scenario.exit),
+        timedOut: false,
+      });
+      await expectContainerForceRemoved(workspace, diagnostics);
+    },
+  );
+
   it("removes the still-running container when the scan times out", async () => {
     const workspace = await tempDir();
     await packageRoot(workspace);

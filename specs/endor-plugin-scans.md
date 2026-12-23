@@ -37,6 +37,12 @@ releases whose Endor result is missing or `failed` (see
 - A scanner failure or timeout is saved as `failed` with a generic reason. It
   does not fail or immediately retry the job; the backfill cron re-enqueues it
   later, and owners or admins can request a rescan.
+- Resource exhaustion is the exception: when Endor is killed inside its
+  memory-capped container (exit 137, recorded by the in-container wrapper on
+  stderr), the result is saved as `skipped` with a reason naming the limit.
+  Backfill only re-enqueues missing or `failed` reports, so an unchanged
+  artifact is not retried under the same cap on every pass. A manual rescan
+  still re-runs Endor, e.g. after the cap changes.
 - A later scan replaces the stored result; this is not a report archive. The
   previous result stays visible while replacement work is queued or running.
 
@@ -69,9 +75,9 @@ Endor runs with `docker run --rm` from a digest-pinned image built by the manual
 - is capped at 3 GiB of memory with no swap, so a shard's default 4 concurrent
   scans leave headroom on the 16 GB hosted runner. The `/tmp` tmpfs, which
   holds the npm tree, npm cache and call graph, counts against the cap. An
-  oversized scan is killed inside its own container and only its report fails.
-  Because the backfill cron re-enqueues failed reports, a package that never
-  fits keeps failing on later passes until the cap changes. Without
+  oversized scan is killed inside its own container and only its report is
+  skipped (see the result contract); backfill does not re-enqueue it, so a
+  package that never fits is not rescanned on every pass. Without
   the cap, from 2026-11-07 concurrent scans of large packages exhausted the
   runner: the kernel killed the worker, or GitHub lost contact with the runner;
 - runs npm and Yarn through shims that strip Endor credentials and disable

@@ -69,6 +69,17 @@ export type EndorCommandDiagnostic = {
   timedOut?: boolean;
 };
 
+// Exit 137 is SIGKILL. Inside the memory-capped container that means the
+// scan exhausted its limit: retrying the unchanged artifact under the same
+// cap cannot succeed, so this is terminal for the release, not a transient
+// failure. The in-container wrapper (scripts/security/endor/scan.sh) flattens
+// endorctl's exit to 1 and records the original status as a stderr line, so
+// accept both the direct container exit and the wrapper's line.
+export function isEndorResourceExhaustion(error: unknown): boolean {
+  if (!(error instanceof CommandFailure) || error.timedOut) return false;
+  return error.exitCode === 137 || /^Endor exited 137$/m.test(error.stderr);
+}
+
 export function isEndorPluginScanEnabled(family: string | undefined): boolean {
   // Endor resolves npm dependencies, so only code plugins are eligible.
   return process.env.CODEX_SECURITY_SCAN_ENDOR_ENABLED === "1" && family === "code-plugin";
@@ -348,6 +359,18 @@ export async function runEndorPluginScan(input: {
       throw new Error(`${scanMessage}; Endor container removal also failed: ${removalMessage}`, {
         cause: error,
       });
+    }
+    // Resource exhaustion is saved as skipped, like the pnpm case above:
+    // backfill only re-enqueues missing or failed reports, so an unchanged
+    // artifact is not retried under the same cap every pass. A manual rescan
+    // still re-runs Endor, e.g. after the cap changes.
+    if (isEndorResourceExhaustion(error)) {
+      return {
+        status: "skipped",
+        checkedAt: Date.now(),
+        reason:
+          "Endor dependency analysis exceeded the scanner's 3 GiB memory limit (exit 137), so no dependency report was produced. This does not affect publication. The unchanged artifact will not be retried automatically; publish a version with a smaller resolved dependency tree, or request a rescan after the limit changes.",
+      };
     }
     throw error;
   }
