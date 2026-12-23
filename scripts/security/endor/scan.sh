@@ -80,6 +80,14 @@ git -C "$scan_root" add --all --force
 git -C "$scan_root" commit -q --allow-empty -m "ClawScan scan snapshot"
 git -C "$scan_root" remote add origin "$source_url"
 cd "$scan_root"
+oom_kill_count() {
+  if [ -r /sys/fs/cgroup/memory.events ]; then
+    awk '$1 == "oom_kill" { print $2 }' /sys/fs/cgroup/memory.events
+  elif [ -r /sys/fs/cgroup/memory/memory.oom_control ]; then
+    awk '$1 == "oom_kill" { print $2 }' /sys/fs/cgroup/memory/memory.oom_control
+  fi
+}
+oom_kill_before=$(oom_kill_count || true)
 report=$(mktemp)
 diagnostic=$(mktemp)
 status_file=$(mktemp)
@@ -91,6 +99,19 @@ status_file=$(mktemp)
   printf '%s\n' "$status" >"$status_file"
 } 2>&1 | tee "$diagnostic" >&2
 status=$(cat "$status_file")
+# Container-level OOM evidence: the cgroup oom_kill counter only moves when
+# the kernel OOM-kills a process in this container, unlike a bare SIGKILL
+# (operator stop / daemon restart). Emit the delta so the worker can tell a
+# memory-limit kill from any other 137. Best effort across cgroup v2/v1.
+oom_kill_after=$(oom_kill_count)
+case "$oom_kill_before:$oom_kill_after" in
+  *[!0-9:]* | :* | *:) ;;
+  *)
+    if [ "$oom_kill_after" -gt "$oom_kill_before" ]; then
+      echo "Endor OOM-killed (cgroup oom_kill $oom_kill_before->$oom_kill_after)" >&2
+    fi
+    ;;
+esac
 # A successful scan with no findings can emit nothing; the worker requires JSON.
 # Endor's 128 means policy findings; analysis failures must still fail the scanner.
 node - "$status" "$report" "$diagnostic" <<'JS'

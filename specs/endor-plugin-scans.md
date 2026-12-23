@@ -37,9 +37,12 @@ releases whose Endor result is missing or `failed` (see
 - A scanner failure or timeout is saved as `failed` with a generic reason. It
   does not fail or immediately retry the job; the backfill cron re-enqueues it
   later, and owners or admins can request a rescan.
-- Resource exhaustion is the exception: when Endor is killed inside its
-  memory-capped container (exit 137, recorded by the in-container wrapper on
-  stderr), the result is saved as `skipped` with a reason naming the limit.
+- Proven resource exhaustion is the exception: when container-level OOM
+  evidence tied to the scan exists — the wrapper's cgroup `oom_kill` delta
+  line, or Docker `State.OOMKilled` for the exact container — the result is
+  saved as `skipped` with a reason naming the limit, while the scanner-stage
+  failure count still records that Endor died. A bare SIGKILL (exit 137,
+  e.g. an operator stop below the cap) proves nothing and stays `failed`.
   Backfill only re-enqueues missing or `failed` reports, so an unchanged
   artifact is not retried under the same cap on every pass. A manual rescan
   still re-runs Endor, e.g. after the cap changes.
@@ -63,7 +66,7 @@ npm lockfile is present, though neither changes what npm resolves. Without a
 pnpm lockfile, these packages scan like any other npm package. Runtime
 dependencies are unchanged. The uploaded artifact remains the source of truth.
 
-Endor runs with `docker run --rm` from a digest-pinned image built by the manual
+Endor runs with `docker run` (no `--rm`: `State.OOMKilled` is inspected before the runner removes the container) from a digest-pinned image built by the manual
 `Endor Scanner Image` workflow (`scripts/security/endor/`). The container:
 
 - mounts the normalized package read-only and works on a fresh Git snapshot,

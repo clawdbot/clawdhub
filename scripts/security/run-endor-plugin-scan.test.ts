@@ -32,6 +32,10 @@ case "$1" in
     if [[ -f "$root/docker-run-stderr" ]]; then cat "$root/docker-run-stderr" >&2; fi
     if [[ -f "$root/docker-run-exit" ]]; then exit "$(cat "$root/docker-run-exit")"; fi
     ;;
+  inspect)
+    printf '%s\\n' "$@" > "$root/docker-inspect-args"
+    if [[ -f "$root/docker-inspect-stdout" ]]; then cat "$root/docker-inspect-stdout"; fi
+    ;;
   rm)
     printf '%s\\n' "$@" > "$root/docker-rm-args"
     if [[ -f "$root/docker-rm-stderr" ]]; then cat "$root/docker-rm-stderr" >&2; exit 1; fi
@@ -170,7 +174,7 @@ describe("runEndorPluginScan", () => {
       '"lockfileVersion":3',
     );
     const runArgs = await dockerRunArgs(workspace);
-    expect(runArgs).toContain("--rm");
+    expect(runArgs).not.toContain("--rm"); // inspect-before-remove needs the exited container
     // Without a cap, concurrent large scans exhaust the hosted runner's memory;
     // a swap limit equal to the memory limit keeps the container off swap.
     expect(runArgs).toEqual(expect.arrayContaining(["--memory", "--memory-swap"]));
@@ -188,9 +192,8 @@ describe("runEndorPluginScan", () => {
     expect(await readFile(join(workspace, "docker-run-env"), "utf8")).toBe(
       "fixture-namespace|fixture-token|||/tmp/fixture-home|/tmp/fixture-docker-config|\n",
     );
-    await expect(readFile(join(workspace, "docker-rm-args"))).rejects.toMatchObject({
-      code: "ENOENT",
-    });
+    // No --rm, so the runner removes the exited container itself.
+    await expectContainerForceRemoved(workspace, diagnostics);
     expect(Object.assign({}, ...diagnostics)).toMatchObject({ exitCode: 0 });
     expect(JSON.stringify(diagnostics)).not.toContain("fixture-token");
   });
@@ -238,19 +241,27 @@ describe("runEndorPluginScan", () => {
 
   it.each([
     {
-      name: "the wrapper-flattened exit",
-      // scan.sh records endorctl's status on stderr and exits 1 itself.
-      stderr: "Killed\nEndor exited 137\n",
+      name: "the wrapper cgroup oom_kill delta",
+      // scan.sh flattens endorctl's kill to exit 1 and records the cgroup
+      // oom_kill delta: container-level evidence, not a bare SIGKILL.
+      stderr: "Killed\nEndor exited 137\nEndor OOM-killed (cgroup oom_kill 0->1)\n",
       exit: "1",
+      inspect: "false\n",
     },
-    { name: "a direct container exit", stderr: "Killed\n", exit: "137" },
+    {
+      name: "Docker State.OOMKilled on a direct container exit",
+      stderr: "Killed\n",
+      exit: "137",
+      inspect: "true\n",
+    },
   ])(
-    "skips instead of failing when the scan exhausts its memory limit via $name",
+    "skips instead of failing when OOM is proven via $name",
     async (scenario) => {
       const workspace = await tempDir();
       await packageRoot(workspace);
       await writeFile(join(workspace, "docker-run-stderr"), scenario.stderr);
       await writeFile(join(workspace, "docker-run-exit"), scenario.exit);
+      await writeFile(join(workspace, "docker-inspect-stdout"), scenario.inspect);
       const diagnostics: Array<Partial<EndorCommandDiagnostic>> = [];
       // Skipped is terminal for backfill (only missing/failed reports are
       // re-enqueued), so the unchanged artifact is not retried every pass.
@@ -258,12 +269,38 @@ describe("runEndorPluginScan", () => {
         runScan(workspace, {}, (next) => diagnostics.push(next)),
       ).resolves.toMatchObject({
         status: "skipped",
-        reason: expect.stringContaining("exceeded the scanner's 3 GiB memory limit (exit 137)"),
+        reason: expect.stringContaining("was OOM-killed at the scanner's 3 GiB memory limit"),
       });
+      // The scanner-stage failure signal survives the terminal skip.
       expect(Object.assign({}, ...diagnostics)).toMatchObject({
         exitCode: Number(scenario.exit),
         timedOut: false,
+        error: expect.stringContaining("OOM-killed"),
       });
+      await expectContainerForceRemoved(workspace, diagnostics);
+    },
+  );
+
+  it.each([
+    { name: "a bare direct 137 (operator stop)", stderr: "Killed\n", exit: "137" },
+    {
+      name: "a wrapper 137 without cgroup evidence",
+      stderr: "Killed\nEndor exited 137\n",
+      exit: "1",
+    },
+  ])(
+    "keeps $name retryable: SIGKILL alone does not prove OOM",
+    async (scenario) => {
+      const workspace = await tempDir();
+      await packageRoot(workspace);
+      await writeFile(join(workspace, "docker-run-stderr"), scenario.stderr);
+      await writeFile(join(workspace, "docker-run-exit"), scenario.exit);
+      await writeFile(join(workspace, "docker-inspect-stdout"), "false\n");
+      const diagnostics: Array<Partial<EndorCommandDiagnostic>> = [];
+      await expect(
+        runScan(workspace, {}, (next) => diagnostics.push(next)),
+      ).rejects.toThrow();
+      expect(Object.assign({}, ...diagnostics).error).toBeUndefined();
       await expectContainerForceRemoved(workspace, diagnostics);
     },
   );

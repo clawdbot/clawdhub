@@ -69,15 +69,21 @@ export type EndorCommandDiagnostic = {
   timedOut?: boolean;
 };
 
-// Exit 137 is SIGKILL. Inside the memory-capped container that means the
-// scan exhausted its limit: retrying the unchanged artifact under the same
-// cap cannot succeed, so this is terminal for the release, not a transient
-// failure. The in-container wrapper (scripts/security/endor/scan.sh) flattens
-// endorctl's exit to 1 and records the original status as a stderr line, so
-// accept both the direct container exit and the wrapper's line.
-export function isEndorResourceExhaustion(error: unknown): boolean {
+// Exit 137 is SIGKILL, which alone does not prove memory exhaustion: an
+// operator stop or daemon restart below the cap also returns 137, and that
+// artifact could succeed on retry. Terminal classification therefore needs
+// container-level OOM evidence tied to this scan: either the wrapper's
+// cgroup oom_kill delta line (scripts/security/endor/scan.sh, covering an
+// endorctl kill the wrapper flattens to exit 1) or Docker's State.OOMKilled
+// for the exact container (covering a kill of the container itself, read via
+// inspect before removal). A bare 137 stays a retryable failure.
+export function isEndorResourceExhaustion(
+  error: unknown,
+  containerOomKilled: boolean,
+): boolean {
   if (!(error instanceof CommandFailure) || error.timedOut) return false;
-  return error.exitCode === 137 || /^Endor exited 137$/m.test(error.stderr);
+  if (/^Endor OOM-killed \(cgroup oom_kill \d+->\d+\)$/m.test(error.stderr)) return true;
+  return containerOomKilled && error.exitCode === 137;
 }
 
 export function isEndorPluginScanEnabled(family: string | undefined): boolean {
@@ -267,7 +273,7 @@ export async function runEndorPluginScan(input: {
   const containerName = `clawhub-endor-${randomUUID()}`;
   const args = [
     "run",
-    "--rm",
+    // No --rm: State.OOMKilled must be inspected before removal (below).
     "--name",
     containerName,
     "--network",
@@ -337,8 +343,23 @@ export async function runEndorPluginScan(input: {
         timedOut: error.timedOut,
       });
     }
+    // Read OOM evidence for this exact container before removing it. Best
+    // effort: an inspect failure leaves the kill unproven, hence retryable.
+    const containerOomKilled = await runWorkerCommand(
+      "docker",
+      ["inspect", "--format", "{{.State.OOMKilled}}", containerName],
+      {
+        commandLabel: "Endor container inspect",
+        cwd: input.workspace,
+        env: dockerEnv(input.workspace, env, []),
+        timeoutMs: DOCKER_REMOVE_TIMEOUT_MS,
+      },
+    ).then(
+      (result) => result.stdout.trim() === "true",
+      () => false,
+    );
     // Killing the Docker CLI leaves the container running, so remove it now.
-    // Removal is best effort: --rm and the disposable runner cover a failure,
+    // Removal is best effort: the disposable runner covers a failure,
     // which is recorded with the scan error rather than failing the job.
     const removalError = await runWorkerCommand("docker", ["rm", "--force", containerName], {
       commandLabel: "Endor container removal",
@@ -349,7 +370,7 @@ export async function runEndorPluginScan(input: {
       () => undefined,
       (reason: unknown) => reason,
     );
-    // After a normal nonzero exit, --rm has already removed the container.
+    // The container may already be gone (daemon restart); that is not an error.
     const alreadyRemoved =
       removalError instanceof CommandFailure && /no such container/i.test(removalError.stderr);
     if (removalError !== undefined && !alreadyRemoved) {
@@ -364,16 +385,30 @@ export async function runEndorPluginScan(input: {
     // backfill only re-enqueues missing or failed reports, so an unchanged
     // artifact is not retried under the same cap every pass. A manual rescan
     // still re-runs Endor, e.g. after the cap changes.
-    if (isEndorResourceExhaustion(error)) {
+    if (isEndorResourceExhaustion(error, containerOomKilled)) {
+      // Preserve the scanner-stage failure signal: Endor died and produced no
+      // report, so the worker summary must still count it even though the
+      // stored result is a terminal advisory skip, not a thrown failure.
+      input.onDiagnostic?.({
+        error:
+          "Endor scan was OOM-killed at the 3 GiB container memory limit; stored as skipped (terminal for backfill).",
+      });
       return {
         status: "skipped",
         checkedAt: Date.now(),
         reason:
-          "Endor dependency analysis exceeded the scanner's 3 GiB memory limit (exit 137), so no dependency report was produced. This does not affect publication. The unchanged artifact will not be retried automatically; publish a version with a smaller resolved dependency tree, or request a rescan after the limit changes.",
+          "Endor dependency analysis was OOM-killed at the scanner's 3 GiB memory limit (container OOM evidence recorded), so no dependency report was produced. This does not affect publication. The unchanged artifact will not be retried automatically; publish a version with a smaller resolved dependency tree, or request a rescan after the limit changes.",
       };
     }
     throw error;
   }
+  // No --rm (inspect-before-remove above), so remove the exited container.
+  await runWorkerCommand("docker", ["rm", "--force", containerName], {
+    commandLabel: "Endor container removal",
+    cwd: input.workspace,
+    env: dockerEnv(input.workspace, env, []),
+    timeoutMs: DOCKER_REMOVE_TIMEOUT_MS,
+  }).catch(() => undefined);
   input.onDiagnostic?.({
     exitCode: 0,
     stderr: redactEndorDiagnosticText(output.stderr, env),
