@@ -445,6 +445,7 @@ describe("built CLI artifact", () => {
       "packageShared",
       "packageUploadLimits",
       "pluginInput",
+      "pluginLinks",
       "schemaShared",
       "templateAgent",
       "templateBundled",

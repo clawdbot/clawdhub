@@ -15,6 +15,7 @@ const sharedSchemaModules = [
   "packageShared",
   "packageUploadLimits",
   "pluginInput",
+  "pluginLinks",
   "schemaShared",
   "templateAgent",
   "templateBundled",
