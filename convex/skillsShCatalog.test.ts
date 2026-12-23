@@ -1891,6 +1891,11 @@ describe("skills.sh catalog overload control plane", () => {
     expect(
       await t.run(async (ctx) => await ctx.db.get(attempt!.skillScanRequestId!)),
     ).toMatchObject({ status: "running" });
+    const retainedRequest = await t.run((ctx) => ctx.db.get(attempt!.skillScanRequestId!));
+    expect(retainedRequest?.expiresAt).toBeGreaterThan(Date.now());
+    await expect(
+      t.mutation(internal.securityScan.pruneExpiredSkillScanRequestsInternal, { batchSize: 10 }),
+    ).resolves.toMatchObject({ done: true, deferredRequests: 0 });
     expect(await t.run(async (ctx) => await ctx.db.get(attempt!.securityScanJobId!))).toMatchObject(
       { status: "running" },
     );

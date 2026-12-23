@@ -1141,6 +1141,58 @@ function skillScanRequestExpiresAt(now: number) {
   return now + DEFAULT_SKILL_SCAN_REQUEST_RETENTION_MS;
 }
 
+async function getLinkedMirrorScan(
+  ctx: MutationCtx,
+  request: Doc<"skillScanRequests"> | null,
+  job: Doc<"securityScanJobs"> | null,
+) {
+  if (
+    request?.sourceKind !== "upload" ||
+    !request.skillsShMirrorDigestId ||
+    !request.securityScanJobId ||
+    (job &&
+      (request.securityScanJobId !== job._id ||
+        job.targetKind !== "skillScanRequest" ||
+        job.skillScanRequestId !== request._id))
+  ) {
+    return null;
+  }
+  const digest = await ctx.db.get(request.skillsShMirrorDigestId);
+  if (
+    digest?.scan?.kind !== "clawscan" ||
+    digest.scan.requestId !== request._id ||
+    digest.scan.jobId !== request.securityScanJobId ||
+    digest.scan.githubContentHash !== request.sha256hash ||
+    !isCurrentSkillsShMirrorScan(digest)
+  ) {
+    return null;
+  }
+  return { digest, scan: digest.scan };
+}
+
+async function setLinkedMirrorWorkerStatus(
+  ctx: MutationCtx,
+  request: Doc<"skillScanRequests"> | null,
+  job: Doc<"securityScanJobs"> | null,
+  status: "pending" | "failed",
+  now: number,
+) {
+  if (!job && status !== "failed") return;
+  const linked = await getLinkedMirrorScan(ctx, request, job);
+  if (!linked || linked.scan.status !== (status === "failed" ? "pending" : "failed")) return;
+  const completedAt = job?.status === "failed" ? (job.completedAt ?? job.updatedAt) : now;
+  await ctx.db.patch(linked.digest._id, {
+    scan: {
+      ...linked.scan,
+      status,
+      completedAt: status === "failed" ? completedAt : undefined,
+    },
+    publicVisible: false,
+    installable: false,
+    updatedAt: now,
+  });
+}
+
 function skillScanReportFromRequest(request: Doc<"skillScanRequests">) {
   return {
     aig: request.aigAnalysis ?? null,
@@ -1755,6 +1807,7 @@ export const prepareSkillsShMirrorScanInternal = internalMutation({
     markdownPath: v.string(),
     markdownSha256: v.string(),
     force: v.optional(v.boolean()),
+    background: v.optional(v.boolean()),
     markdown: v.string(),
     markdownBytes: v.number(),
     truncated: v.boolean(),
@@ -1797,10 +1850,74 @@ export const prepareSkillsShMirrorScanInternal = internalMutation({
     ) {
       const existingJob = digest.scan.jobId ? await ctx.db.get(digest.scan.jobId) : null;
       if (
-        (!args.force && digest.scan.status === "clean" && digest.scan.jobId) ||
+        existingJob &&
+        (existingJob.targetKind !== "skillScanRequest" ||
+          existingJob.skillScanRequestId !== digest.scan.requestId)
+      ) {
+        throw new ConvexError("skills.sh mirror scan job linkage mismatch");
+      }
+      const terminalWorker =
+        digest.scan.status === "pending" &&
+        digest.scan.jobId &&
+        (!existingJob || existingJob.status === "failed");
+      if (
+        (!args.force &&
+          digest.scan.jobId &&
+          (digest.scan.status === "clean" ||
+            (args.background && (digest.scan.status !== "pending" || terminalWorker)))) ||
         (digest.scan.status === "pending" &&
           (existingJob?.status === "queued" || existingJob?.status === "running"))
       ) {
+        const now = Date.now();
+        if (
+          !args.background &&
+          digest.scan.status === "pending" &&
+          existingJob?.status === "queued" &&
+          existingJob.source === "backfill"
+        ) {
+          const request = await ctx.db.get(digest.scan.requestId);
+          if (
+            request?.skillsShMirrorDigestId !== digest._id ||
+            request.securityScanJobId !== existingJob._id ||
+            request.sha256hash !== digest.scan.githubContentHash
+          ) {
+            throw new ConvexError("skills.sh mirror scan request linkage mismatch");
+          }
+          const priority = Math.max(existingJob.priority, 100);
+          await ctx.db.patch(existingJob._id, {
+            source: "manual",
+            priority,
+            nextRunAt: Math.min(existingJob.nextRunAt, now),
+            updatedAt: now,
+          });
+          await ctx.db.patch(request._id, {
+            requestedJobSource: "manual",
+            requestedJobPriority: priority,
+            updatedAt: now,
+          });
+          await ctx.db.insert("auditLogs", {
+            actorUserId: args.actorUserId,
+            action: "skills-sh.mirror.promote_scan",
+            targetType: "skillsShMirrorDigest",
+            targetId: String(digest._id),
+            metadata: { requestId: request._id, jobId: existingJob._id },
+            createdAt: now,
+          });
+          await requestSecurityScanDispatch(ctx);
+        }
+        if (args.background && terminalWorker) {
+          // Older workers and pruners can leave a pending receipt with a failed or missing job.
+          await ctx.db.patch(digest._id, {
+            scan: {
+              ...digest.scan,
+              status: "failed",
+              completedAt: existingJob?.completedAt ?? existingJob?.updatedAt ?? now,
+            },
+            publicVisible: false,
+            installable: false,
+            updatedAt: now,
+          });
+        }
         return {
           requestId: digest.scan.requestId,
           jobId: digest.scan.jobId,
@@ -1819,6 +1936,8 @@ export const prepareSkillsShMirrorScanInternal = internalMutation({
       actorUserId: args.actorUserId,
       sourceKind: "upload",
       skillsShMirrorDigestId: digest._id,
+      requestedJobSource: args.background ? "backfill" : "manual",
+      requestedJobPriority: args.background ? 0 : 100,
       update: false,
       writtenBack: false,
       status: "queued",
@@ -1970,7 +2089,11 @@ export const finalizeSkillsShMirrorScanInternal = internalMutation({
     ) {
       throw new ConvexError("skills.sh scan artifact does not match the pinned Git tree");
     }
-    const jobId = await enqueueSkillScanRequestJob(ctx, request._id);
+    const source = request.requestedJobSource === "backfill" ? "backfill" : "manual";
+    const jobId = await enqueueSkillScanRequestJob(ctx, request._id, {
+      source,
+      priority: request.requestedJobPriority ?? (source === "backfill" ? 0 : 100),
+    });
     const now = Date.now();
     await ctx.db.patch(digest._id, { scan: { ...scan, jobId }, updatedAt: now });
     await ctx.db.insert("auditLogs", {
@@ -1981,6 +2104,7 @@ export const finalizeSkillsShMirrorScanInternal = internalMutation({
       metadata: {
         requestId: request._id,
         jobId,
+        source,
         repo: scan.repo,
         path: scan.path,
         commit: scan.commit,
@@ -2820,11 +2944,27 @@ export const pruneExpiredSkillScanRequestsInternal = internalMutation({
     let deferredRequests = 0;
     for (const request of requests) {
       const job = request.securityScanJobId ? await ctx.db.get(request.securityScanJobId) : null;
-      if (
+      const activeCatalog =
         request.sourceKind === "skills-sh-catalog" &&
         job?.targetKind === "skillScanRequest" &&
-        (job.status === "queued" || job.status === "running")
+        (job.status === "queued" || job.status === "running");
+      const mirrorJob =
+        request.sourceKind === "upload" &&
+        request.skillsShMirrorDigestId &&
+        job?.targetKind === "skillScanRequest" &&
+        job.skillScanRequestId === request._id
+          ? job
+          : null;
+      const queuedMirror =
+        mirrorJob?.status === "queued" ? await getLinkedMirrorScan(ctx, request, mirrorJob) : null;
+      if (
+        activeCatalog ||
+        mirrorJob?.status === "running" ||
+        (queuedMirror?.scan.status === "pending" &&
+          getSkillsShMirrorScanTarget(queuedMirror.digest))
       ) {
+        // Move active artifacts beyond the expired index window before continuing the sweep.
+        await ctx.db.patch(request._id, { expiresAt: skillScanRequestExpiresAt(now) });
         deferredRequests += 1;
         continue;
       }
@@ -2842,7 +2982,13 @@ export const pruneExpiredSkillScanRequestsInternal = internalMutation({
           now,
         );
       }
-      if (job?.targetKind === "skillScanRequest") {
+      if (request.skillsShMirrorDigestId && (!job || job.status === "failed" || queuedMirror)) {
+        await setLinkedMirrorWorkerStatus(ctx, request, job, "failed", now);
+      }
+      if (
+        job?.targetKind === "skillScanRequest" &&
+        (!request.skillsShMirrorDigestId || mirrorJob)
+      ) {
         await ctx.db.delete(job._id);
         deletedJobs += 1;
       }
@@ -4070,6 +4216,9 @@ export const requeueFailedSecurityScanJobsInternal = internalMutation({
             });
           }
         }
+        if (request?.skillsShMirrorDigestId) {
+          await setLinkedMirrorWorkerStatus(ctx, request, job, "pending", now);
+        }
       }
       requeued += 1;
     }
@@ -4218,6 +4367,10 @@ export const failJobInternal = internalMutation({
         ...(retry ? {} : { completedAt: now }),
         updatedAt: now,
       });
+      if (!retry) {
+        const request = await ctx.db.get(job.skillScanRequestId);
+        await setLinkedMirrorWorkerStatus(ctx, request, job, "failed", now);
+      }
     }
     return { ok: true as const, retry };
   },

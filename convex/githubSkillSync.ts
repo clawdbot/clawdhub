@@ -2472,7 +2472,7 @@ export const applyGitHubSkillVerificationResultInternal = internalMutation({
 
 export async function admitSkillsShMirrorScanHandler(
   ctx: ActionCtx,
-  args: { externalId: string; actorUserId: Id<"users">; force?: boolean },
+  args: { externalId: string; actorUserId: Id<"users">; force?: boolean; background?: boolean },
 ): Promise<{ requestId: Id<"skillScanRequests">; jobId: Id<"securityScanJobs">; reused: boolean }> {
   const [actor, digest] = (await Promise.all([
     ctx.runQuery(internal.users.getByIdInternal, { userId: args.actorUserId }),
@@ -2555,6 +2555,7 @@ export async function admitSkillsShMirrorScanHandler(
     markdownBytes: markdownBytes.byteLength,
     truncated,
     force: args.force,
+    background: args.background,
     displayName: skill.displayName,
     summary: skill.summary,
     fileCount: paths.length,

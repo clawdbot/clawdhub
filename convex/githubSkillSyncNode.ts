@@ -39,6 +39,7 @@ export const admitSkillsShMirrorScanInternal = internalAction({
     externalId: v.string(),
     actorUserId: v.id("users"),
     force: v.optional(v.boolean()),
+    background: v.optional(v.boolean()),
   },
   handler: admitSkillsShMirrorScanHandler,
 });

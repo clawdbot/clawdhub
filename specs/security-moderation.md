@@ -1063,9 +1063,9 @@ See also: [acceptable-usage.md](./acceptable-usage.md) for the marketplace polic
   write permission. GitHub Actions concurrency is scoped per worker shard so a
   delayed runner allocation cannot block every shard; each shard still keeps at
   most one running and one pending drain wave.
-- Queue source priority is `manual`, `backfill`, `publish`, the retired legacy
-  `vt-update`, then `bulk-rescan`. New jobs are claimable immediately; nothing
-  waits for an external reputation result.
+- Queue claims prioritize `manual`, malicious signals, `publish`, `backfill`,
+  the retired legacy `vt-update`, then `bulk-rescan`. Background first-time
+  mirror scans share the backfill queue. New jobs are claimable immediately.
 - Bulk rescans stay lowest priority and use the bounded operator campaign flow,
   which enqueues one page at a time and waits for that page before continuing.
 - The plugin bulk rescan command scans only the latest active release of code/bundle
