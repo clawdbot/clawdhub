@@ -32,6 +32,10 @@
       "types": "./dist/catalogMetadata.d.ts",
       "default": "./dist/catalogMetadata.js"
     },
+    "./pluginCapabilities": {
+      "types": "./dist/pluginCapabilities.d.ts",
+      "default": "./dist/pluginCapabilities.js"
+    },
     "./pluginCategories": {
       "types": "./dist/pluginCategories.d.ts",
       "default": "./dist/pluginCategories.js"

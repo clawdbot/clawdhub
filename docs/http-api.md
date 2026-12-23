@@ -888,6 +888,11 @@ Query params:
   including Computer use after Web for interactive desktop/browser control.
   Retired values `tools`, `runtime`, and `gateway` remain readable for existing
   metadata and links, but do not appear in the active browse list.
+- `capabilities` (optional): comma-separated manifest capability slugs. A plugin must
+  declare **all** recognized capabilities on its selected release; unknown slugs
+  are ignored. For example, `GET /api/v1/plugins?category=web&curated=true&sort=downloads&capabilities=web-fetch,web-search`.
+  Keep the same filters on each request with `cursor=<nextCursor>`. The web browse
+  page accepts the same slugs at `/plugins?category=web&capabilities=web-fetch`.
 - `curated` (optional): `true` requires `category` and `sort=downloads`, and cannot
   be combined with `featured` or `officialFirst`. Eligible canonical package pins
   come first in configured order, then unpinned official plugins, then community
@@ -948,6 +953,12 @@ Featured, Trending, and search ordering are unchanged. Cursors issued before the
 tiered ordering continue their original download/name tail without restarting.
 
 The response is public and carries shared-cache headers.
+
+### `GET /api/v1/plugins/capabilities`
+
+Returns the public capability vocabulary as `{ "capabilities": [{ "contractKey": "webFetchProviders", "slug": "web-fetch" }, …] }`.
+Slugs drop a trailing `Providers` and kebab-case the remaining manifest key.
+Use this endpoint to discover supported filter values without embedding a copy of the registry vocabulary.
 
 ### `GET /api/v1/plugins/categories`
 
@@ -1058,6 +1069,8 @@ Plugin-only search across code-plugin and bundle-plugin packages.
 Query params:
 
 - `q` (optional): query string. Omitting it returns empty `results` and `connections`.
+- `capabilities` (optional): same intersection as browse, applied before ranking and
+  the result limit. Example: `GET /api/v1/plugins/search?q=reader&capabilities=web-fetch`.
 - `limit` (optional): integer (1-100)
 - `isOfficial` (optional): `true` or `false`
 - `category` (optional): plugin category filter. Use the 22 active values from

@@ -50,6 +50,7 @@ const FACET_SHARED_KEYS = [
   "categories",
   "topics",
   "pluginCategoryTags",
+  "capabilitySlugs",
   "verificationTier",
   "stats",
   "recommendedScore",
@@ -72,6 +73,7 @@ export type PackageSearchDigestFields = Pick<Doc<"packages">, (typeof SHARED_KEY
   ownerKind?: "user" | "org";
   verificationTier?: Doc<"packageSearchDigest">["verificationTier"];
   pluginCategoryTags?: string[];
+  capabilitySlugs?: string[];
 };
 
 export function extractPackageDigestFields(pkg: Doc<"packages">): PackageSearchDigestFields {

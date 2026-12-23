@@ -90,6 +90,7 @@ export const listInitialPage = query({
 export const listPluginDiscoveryCategoryInternal = internalQuery({
   args: {
     category: v.string(),
+    capabilities: v.optional(v.array(v.string())),
     family: v.optional(v.union(v.literal("code-plugin"), v.literal("bundle-plugin"))),
     channel: v.optional(
       v.union(v.literal("official"), v.literal("community"), v.literal("private")),

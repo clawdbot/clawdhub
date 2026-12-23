@@ -80,6 +80,7 @@ export type PackageDigestLike = Pick<
   | "categories"
   | "topics"
   | "pluginCategoryTags"
+  | "capabilitySlugs"
   | "verificationTier"
   | "stats"
   | "recommendedScore"
@@ -153,6 +154,7 @@ export function digestMatchesFilters(
   args: {
     channel?: PackageChannel;
     category?: string;
+    capabilities?: string[];
     topic?: string;
     createdAfter?: number;
     excludedScanStatuses?: PackageListScanStatus[];
@@ -163,6 +165,7 @@ export function digestMatchesFilters(
   if (digest.channel === "private" && args.channel !== "private") return false;
   if (isPackageBlockedFromPublic(digest.scanStatus)) return false;
   if (digest.scanStatus && args.excludedScanStatuses?.includes(digest.scanStatus)) return false;
+  if (args.capabilities?.some((slug) => !digest.capabilitySlugs?.includes(slug))) return false;
   if (args.category) {
     if (digest.family === "claw") {
       if (!(digest.categories ?? []).includes(args.category)) return false;
@@ -188,6 +191,7 @@ export async function digestMatchesSearchFilters(
     channel?: PackageChannel;
     isOfficial?: boolean;
     category?: string;
+    capabilities?: string[];
     topic?: string;
     createdAfter?: number;
     excludedScanStatuses?: PackageListScanStatus[];
@@ -350,6 +354,7 @@ export async function packageMatchesListFilters(
     channel?: PackageChannel;
     isOfficial?: boolean;
     category?: string;
+    capabilities?: string[];
     topic?: string;
     excludedScanStatuses?: PackageListScanStatus[];
   },
@@ -366,6 +371,14 @@ export async function packageMatchesListFilters(
     if (!(pkg.categories ?? []).includes(args.category)) return false;
   }
   if (args.topic && !getCatalogTopicSlugs(pkg.topics).includes(args.topic)) return false;
+  if (args.capabilities?.length) {
+    // Trending reads its fixed leaderboard, then checks membership by package ID.
+    const digest = await ctx.db
+      .query("packageSearchDigest")
+      .withIndex("by_package", (q) => q.eq("packageId", pkg._id))
+      .unique();
+    if (args.capabilities.some((slug) => !digest?.capabilitySlugs?.includes(slug))) return false;
+  }
   return await matchesCatalogOfficial(ctx, pkg, args.isOfficial, cache);
 }
 

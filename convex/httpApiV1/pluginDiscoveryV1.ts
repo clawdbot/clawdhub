@@ -1,4 +1,5 @@
 import type { ApiV1PluginOverviewResponse, PluginOverviewItem } from "clawhub-schema";
+import { PLUGIN_CAPABILITIES } from "clawhub-schema/pluginCapabilities";
 import { internal } from "../_generated/api";
 import type { ActionCtx } from "../_generated/server";
 import { httpAction } from "../_generated/server";
@@ -122,4 +123,9 @@ export async function listPluginCategoriesV1Handler(_ctx: ActionCtx, _request: R
 }
 
 export const overview = httpAction(listPluginOverviewV1Handler);
+export const capabilities = httpAction(async () =>
+  json({ capabilities: PLUGIN_CAPABILITIES }, 200, {
+    "Cache-Control": PLUGIN_DISCOVERY_CACHE_CONTROL,
+  }),
+);
 export const categories = httpAction(listPluginCategoriesV1Handler);

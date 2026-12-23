@@ -39,6 +39,7 @@ import {
 } from "clawhub-schema";
 import { isPluginCategorySlug, isTemplateCategoryFilterSlug } from "clawhub-schema/catalogMetadata";
 import { PACKAGE_CATEGORY_BATCH_LIMIT } from "clawhub-schema/packageLimits";
+import { parsePluginCapabilities } from "clawhub-schema/pluginCapabilities";
 import { ApiRoutes } from "clawhub-schema/routes";
 import { normalizeContentType } from "clawhub-schema/textFiles";
 import { api, internal } from "../_generated/api";
@@ -458,6 +459,7 @@ type PackageListQueryArgs = {
   isOfficial?: boolean;
   highlightedOnly?: boolean;
   category?: string;
+  capabilities?: string[];
   topic?: string;
   officialFirst?: boolean;
   excludedScanStatuses?: Array<(typeof PACKAGE_SCAN_STATUS_VALUES)[number]>;
@@ -799,6 +801,7 @@ async function searchPackageCatalog(
     highlightedOnly?: boolean;
     createdAfter?: number;
     category?: string;
+    capabilities?: string[];
     topic?: string;
     excludedScanStatuses?: Array<(typeof PACKAGE_SCAN_STATUS_VALUES)[number]>;
     viewerUserId?: Id<"users">;
@@ -818,6 +821,7 @@ async function searchPackageCatalog(
       createdAfter: args.createdAfter,
       category: args.category,
       topic: args.topic,
+      ...(args.capabilities?.length ? { capabilities: args.capabilities } : {}),
       excludedScanStatuses: args.excludedScanStatuses,
       viewerUserId: args.viewerUserId,
     },
@@ -1120,6 +1124,12 @@ async function listPackages(
   const effectiveFamily = family ?? familyParam.value;
   const rawCategory = url.searchParams.get("category")?.trim() || undefined;
   const category = resolvePackageCategoryFilter(rawCategory, effectiveFamily);
+  const capabilitySlugs = options?.pluginFamilies?.length
+    ? parsePluginCapabilities(url.searchParams.get("capabilities"))
+    : [];
+  if (capabilitySlugs.length && (effectiveFamily === "skill" || effectiveFamily === "template"))
+    return text("Capabilities filter requires a plugin family", 400, rate.headers);
+  const capabilityFilter = capabilitySlugs.length ? { capabilities: capabilitySlugs } : {};
   const topic = url.searchParams.get("topic")?.trim().toLowerCase() || undefined;
   const curated = parseBooleanQueryParam(url.searchParams, "curated");
   if (!curated.ok) return text(curated.message, 400, rate.headers);
@@ -1189,6 +1199,7 @@ async function listPackages(
       channel: channelParam.value,
       isOfficial: isOfficial.value,
       topic,
+      ...capabilityFilter,
       excludedScanStatuses: excludedScanStatuses.value,
       paginationOpts: { cursor: rawCursor, numItems: limit },
     });
@@ -1362,6 +1373,7 @@ async function listPackages(
       highlightedOnly: highlightedOnly || undefined,
       category,
       topic,
+      ...capabilityFilter,
       excludedScanStatuses: excludedScanStatuses.value,
       sort: "trending",
       viewerUserId: viewerUserId ?? undefined,
@@ -1389,6 +1401,7 @@ async function listPackages(
       highlightedOnly: true,
       category,
       topic,
+      ...capabilityFilter,
       excludedScanStatuses: excludedScanStatuses.value,
       viewerUserId: viewerUserId ?? undefined,
       paginationOpts: { cursor: rawCursor, numItems: limit },
@@ -1440,6 +1453,7 @@ async function listPackages(
       !includeSkills &&
       !category &&
       !topic &&
+      !capabilitySlugs.length &&
       !channelParam.value &&
       typeof isOfficial.value !== "boolean" &&
       !highlightedOnly &&
@@ -1484,6 +1498,7 @@ async function listPackages(
         highlightedOnly: highlightedOnly || undefined,
         category,
         topic,
+        ...capabilityFilter,
         officialFirst: officialFirst.value,
         excludedScanStatuses: excludedScanStatuses.value,
         sort: pluginListSort,
@@ -1500,7 +1515,7 @@ async function listPackages(
     const items = await mergeCatalogSources({
       limit,
       maxPagesPerSource:
-        typeof isOfficial.value === "boolean" || officialFirst.value
+        typeof isOfficial.value === "boolean" || officialFirst.value || capabilitySlugs.length
           ? MAX_OFFICIAL_FILTER_PAGES_PER_SOURCE
           : undefined,
       left: options.pluginFamilies.includes("code-plugin")
@@ -1563,6 +1578,7 @@ async function listPackages(
     highlightedOnly: highlightedOnly || undefined,
     category,
     topic,
+    ...capabilityFilter,
     officialFirst: officialFirst.value,
     excludedScanStatuses: excludedScanStatuses.value,
     sort: effectiveSort,
@@ -3440,6 +3456,12 @@ async function searchPackages(
   const family = familyParam.value;
   const rawCategory = url.searchParams.get("category")?.trim() || undefined;
   const category = resolvePackageCategoryFilter(rawCategory, family);
+  const capabilitySlugs = options?.pluginConnectors
+    ? parsePluginCapabilities(url.searchParams.get("capabilities"))
+    : [];
+  if (capabilitySlugs.length && (family === "skill" || family === "template"))
+    return text("Capabilities filter requires a plugin family", 400, rate.headers);
+  const capabilityFilter = capabilitySlugs.length ? { capabilities: capabilitySlugs } : {};
   const topic = url.searchParams.get("topic")?.trim().toLowerCase() || undefined;
   const excludedScanStatuses = parseExcludedScanStatuses(url.searchParams.get("excludeScanStatus"));
   if (!excludedScanStatuses.ok) {
@@ -3496,6 +3518,7 @@ async function searchPackages(
       createdAfter,
       category,
       topic,
+      ...capabilityFilter,
       excludedScanStatuses: excludedScanStatuses.value,
       viewerUserId: viewerUserId ?? undefined,
     });
@@ -3549,6 +3572,7 @@ async function searchPackages(
       category,
       topic,
       filtered: Boolean(
+        capabilitySlugs.length ||
         category ||
         topic ||
         highlightedOnly ||

@@ -1,5 +1,6 @@
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { isPluginCategorySlug } from "clawhub-schema/catalogMetadata";
+import { parsePluginCapabilities, PLUGIN_CAPABILITIES } from "clawhub-schema/pluginCapabilities";
 import { type RequestForQueries, useQueries, useQuery } from "convex/react";
 import { PackageSearch, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -53,6 +54,7 @@ const manualSearchNavigation: { pending: { query: string } | null } = { pending:
 type PluginSearchState = {
   q?: string;
   category?: string;
+  capabilities?: string;
   topic?: string;
   cursor?: string;
   family?: undefined;
@@ -79,6 +81,7 @@ type PluginsPageDataRequest = {
   q?: string;
   searchSource?: "clawhub-web";
   category?: string;
+  capabilities?: string;
   topic?: string;
   cursor?: string;
   sort?: PluginSort;
@@ -160,6 +163,7 @@ export async function loadPluginsPageData(
       q: args.q,
       ...(args.searchSource ? { searchSource: args.searchSource } : {}),
       category: args.category,
+      ...(args.capabilities ? { capabilities: args.capabilities } : {}),
       topic: args.topic,
       curated: Boolean(
         args.category &&
@@ -233,6 +237,7 @@ export const Route = createFileRoute("/plugins/")({
       typeof search.category === "string"
         ? resolvePluginBrowseCategorySlug(search.category)
         : undefined;
+    const capabilities = parsePluginCapabilities(search.capabilities).join(",") || undefined;
     // Retired feed links must not keep filtering the category catalog or reuse feed cursors.
     const legacyFeed =
       ["featured", "highlighted", "official", "verified", "new", "tab"].some(
@@ -240,10 +245,11 @@ export const Route = createFileRoute("/plugins/")({
       ) || search.sort === "trending";
     const legacyInstallSort = search.sort === "installs";
     const noExplicitSort = search.sort === undefined;
-    const staleImplicitFilteredCursor = noExplicitSort && !q && Boolean(category);
+    const staleImplicitFilteredCursor = noExplicitSort && !q && Boolean(category || capabilities);
     return {
       q,
       category,
+      ...(capabilities ? { capabilities } : {}),
       topic: parseBrowseTopicFromSearchInput(search as Record<string, unknown>),
       cursor:
         !legacyFeed &&
@@ -281,6 +287,7 @@ export const Route = createFileRoute("/plugins/")({
     return {
       q: search.q,
       category: search.category,
+      ...(search.capabilities ? { capabilities: search.capabilities } : {}),
       topic: search.topic,
       cursor: hasQuery ? undefined : search.cursor,
       sort: hasQuery ? undefined : normalizeActivePluginSort(search.sort),
@@ -414,7 +421,8 @@ function PluginsIndex() {
   }, [search.q]);
 
   const hasQuery = Boolean(search.q?.trim());
-  const hasActiveFilters = hasQuery || Boolean(search.category) || Boolean(activeTopic);
+  const hasActiveFilters =
+    hasQuery || Boolean(search.category) || Boolean(activeTopic) || Boolean(search.capabilities);
   const shouldResolveTotalCount =
     !hasActiveFilters && !search.cursor && catalogData.totalCount == null;
   const totalCountQueries = useMemo(() => {
@@ -445,6 +453,16 @@ function PluginsIndex() {
   }, [initialLoaderData]);
 
   const activeCategory = search.category;
+  const activeCapabilities = parsePluginCapabilities(search.capabilities);
+  const setCapabilities = (next: string[]) =>
+    void navigate({
+      search: (prev) => ({
+        ...prev,
+        capabilities: parsePluginCapabilities(next.join(",")).join(",") || undefined,
+        cursor: undefined,
+      }),
+      replace: true,
+    });
   const categoryTopics = useQuery(
     api.catalogTopics.listTopByCategory,
     activeCategory
@@ -591,6 +609,7 @@ function PluginsIndex() {
       const data = await loadPluginsPageData({
         q: search.q,
         category: search.category,
+        capabilities: search.capabilities,
         topic: search.topic,
         cursor: nextCursor,
         sort: normalizeActivePluginSort(search.sort),
@@ -638,6 +657,7 @@ function PluginsIndex() {
     initialLoaderData,
     nextCursor,
     search.category,
+    search.capabilities,
     search.q,
     search.sort,
     search.topic,
@@ -677,6 +697,41 @@ function PluginsIndex() {
           onChange={handleCategoryChange}
           responsive
         />
+        <div
+          className="flex flex-wrap items-center gap-2"
+          role="group"
+          aria-label="Plugin capabilities"
+        >
+          <select
+            className="browse-sort-trigger"
+            aria-label="Add capability"
+            value=""
+            onChange={(event) => setCapabilities([...activeCapabilities, event.target.value])}
+          >
+            <option value="" disabled>
+              Add capability
+            </option>
+            {PLUGIN_CAPABILITIES.filter(({ slug }) => !activeCapabilities.includes(slug)).map(
+              ({ slug }) => (
+                <option key={slug} value={slug}>
+                  {slug}
+                </option>
+              ),
+            )}
+          </select>
+          {activeCapabilities.map((slug) => (
+            <Button
+              key={slug}
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label={"Remove " + slug + " capability"}
+              onClick={() => setCapabilities(activeCapabilities.filter((value) => value !== slug))}
+            >
+              {slug} <span aria-hidden="true">×</span>
+            </Button>
+          ))}
+        </div>
         <BrowseTopicChips
           topics={categoryTopics ?? []}
           activeTopic={activeTopic}

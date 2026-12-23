@@ -138,6 +138,28 @@ describe("plugins route", () => {
     loaderDataMock = undefined;
   });
 
+  it("canonicalizes capability deep links and preserves the active filter on pagination", async () => {
+    const route = (await loadRoute()).__config;
+    const search = route.validateSearch!({
+      capabilities: "web-search,unknown,web-fetch,web-search",
+      category: "web",
+      topic: "crawler",
+      sort: "downloads",
+      cursor: "page-two",
+    });
+    expect(route.loaderDeps!({ search })).toMatchObject({
+      capabilities: "web-fetch,web-search",
+      category: "web",
+      topic: "crawler",
+      cursor: "page-two",
+      sort: "downloads",
+    });
+    expect(route.validateSearch!({ capabilities: "unknown" }).capabilities).toBeUndefined();
+    expect(
+      route.validateSearch!({ capabilities: "web-fetch", cursor: "old" }).cursor,
+    ).toBeUndefined();
+  });
+
   it("renders category-only plugin browsing and ignores retired catalog filters", async () => {
     const route = await loadRoute();
     searchMock =

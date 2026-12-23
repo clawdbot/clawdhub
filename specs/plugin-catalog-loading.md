@@ -38,6 +38,20 @@ cursor continuation in their existing callers. Category and topic digest rows
 share one field projection; only their facet keys differ. Preserve both projections
 when package metadata changes.
 
+Capability slugs describe contributions, not primary categories. Derive them from the
+selected published release's manifest contracts; never infer them from a package name,
+a category assignment, or a different release. The vocabulary and URL normalization
+live in `clawhub-schema/pluginCapabilities`. Package writes reconcile one indexed
+membership row per contributed capability. Apply all requested capabilities before
+page limits, preserving category pins, sort, visibility and search ranking.
+
+On rollout deploy the additive schema and triggers first. Before distributing filtered
+links, dry-run and then run the resumable `migrations:backfillPluginCapabilities` via
+`migrations:run`. Unfiltered reads remain available; filtered results may be incomplete
+until the backfill finishes. No migration is scheduled by the deploy workflow. If a
+historical release has neither a summary nor extracted contract data, check its stored
+manifest using the existing `migrations:runPluginManifestSummaryBackfill` dry run.
+
 Browser Back/Forward restores the number of pages previously loaded in that
 history entry before scroll restoration. Keep at most 20 entry/page-count pairs
 in browser memory, never plugin records or credentials. Refetch each page through

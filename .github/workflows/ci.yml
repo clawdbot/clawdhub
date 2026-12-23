@@ -264,6 +264,7 @@ jobs:
               e2e/local-auth/management-report-reason.pw.test.ts
               e2e/local-auth/publisher-queue-tabs.pw.test.ts
               e2e/local-auth/plugin-catalog-api.pw.test.ts
+              e2e/local-auth/plugin-capability-filter.pw.test.ts
               e2e/local-auth/ai-catalog.pw.test.ts
               e2e/local-auth/publisher-create-owner.pw.test.ts
               e2e/local-auth/publisher-stats.pw.test.ts

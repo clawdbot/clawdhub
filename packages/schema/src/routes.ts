@@ -25,6 +25,7 @@ export const ApiRoutes = {
   skillScans: "/api/v1/skills/-/scan",
   plugins: "/api/v1/plugins",
   pluginOverview: "/api/v1/plugins/overview",
+  pluginCapabilities: "/api/v1/plugins/capabilities",
   pluginCategories: "/api/v1/plugins/categories",
   pluginsExport: "/api/v1/plugins/export",
   sdkUsage: "/api/v1/sdk-usage",
