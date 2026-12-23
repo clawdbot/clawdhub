@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.28.2 - 2026-12-23
+
+- `clawhub package validate` now explains how to fix missing, excluded, invalid, or oversized `assets/icon.png` files. Artwork warnings do not fail validation.
+
 ## 0.28.1 - 2026-12-22
 
 - Skill installs and updates: use the catalog's source metadata for GitHub-backed items, check the downloaded file set, and preserve the existing installation if an update fails.
