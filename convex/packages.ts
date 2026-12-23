@@ -1610,6 +1610,21 @@ function buildPackagePluginCategoryDigestQuery(
   );
 }
 
+function buildCapabilityDigestQuery(
+  ctx: DbReaderCtx,
+  family: PackageFamily,
+  capability: string,
+  sort?: string,
+) {
+  const order =
+    sort === "recommended" ? "recommended" : sort === "downloads" ? "downloads" : "updated";
+  return ctx.db
+    .query("packageCapabilitySearchDigest")
+    .withIndex(`by_family_capability_${order}`, (q) =>
+      q.eq("softDeletedAt", undefined).eq("family", family).eq("capability", capability),
+    );
+}
+
 function buildPackageTopicDigestQuery(
   ctx: DbReaderCtx,
   args: {
@@ -1819,13 +1834,16 @@ async function fetchHighlightedPackageEntries(
   },
   selection: "explicit-featured" | "automatic",
   readCache = createPackageListReadCache(),
+  badgePage?: Doc<"packageBadges">[],
 ) {
   const viewerUserId = args.viewerUserId;
   const membershipCache = new Map<string, Promise<boolean>>();
-  const badges = ctx.db
-    .query("packageBadges")
-    .withIndex("by_kind_at", (q) => q.eq("kind", "highlighted"))
-    .order("desc");
+  const badges =
+    badgePage ??
+    ctx.db
+      .query("packageBadges")
+      .withIndex("by_kind_at", (q) => q.eq("kind", "highlighted"))
+      .order("desc");
   const entries: Array<{ digest: PackageDigestLike; featuredAt: number }> = [];
   // Count visible selections, not excluded legacy badges, toward the response limit.
   for await (const badge of badges) {
@@ -3752,6 +3770,7 @@ export const listPageForViewerInternal = internalQuery({
     isOfficial: v.optional(v.boolean()),
     highlightedOnly: v.optional(v.boolean()),
     category: v.optional(v.string()),
+    capabilities: v.optional(v.array(v.string())),
     topic: v.optional(v.string()),
     officialFirst: v.optional(v.boolean()),
     excludedScanStatuses: v.optional(v.array(packageListScanStatusValidator)),
@@ -3974,6 +3993,7 @@ async function listPackagePageImpl(
     isOfficial?: boolean;
     highlightedOnly?: boolean;
     category?: string;
+    capabilities?: string[];
     topic?: string;
     officialFirst?: boolean;
     excludedScanStatuses?: PackageListScanStatus[];
@@ -4011,7 +4031,8 @@ async function listPackagePageImpl(
     if (initialPage) return initialPage;
   }
   const topic = args.topic ? normalizeCatalogTopic(args.topic) : undefined;
-  const hasCatalogMetadataFilter = Boolean(category || topic);
+  const capability = args.capabilities?.[0];
+  const hasCatalogMetadataFilter = Boolean(category || topic || capability);
   if (args.topic !== undefined && !topic) {
     return { page: [], isDone: true, continueCursor: "" };
   }
@@ -4096,6 +4117,30 @@ async function listPackagePageImpl(
   }
 
   if (args.highlightedOnly) {
+    if (capability && !args.officialFirst) {
+      // Legacy Featured is a single bounded selection. Filtered clients can follow
+      // a sparse badge page without scanning the entire selection in one read.
+      const badges = await ctx.db
+        .query("packageBadges")
+        .withIndex("by_kind_at", (q) => q.eq("kind", "highlighted"))
+        .order("desc")
+        .paginate(args.paginationOpts);
+      const eligible = await fetchHighlightedPackageEntries(
+        ctx,
+        { ...args, category, topic },
+        "explicit-featured",
+        readCache,
+        badges.page,
+      );
+      return {
+        ...badges,
+        page: await Promise.all(
+          eligible.map(({ digest, featuredAt }) =>
+            toPublicPackageListItem(ctx, digest, featuredAt, readCache),
+          ),
+        ),
+      };
+    }
     const page = await fetchHighlightedPackagePage(ctx, {
       ...args,
       category,
@@ -4107,6 +4152,7 @@ async function listPackagePageImpl(
 
   if (
     !args.family &&
+    !capability &&
     args.paginationOpts.cursor?.startsWith(STABLE_PACKAGE_DISCOVERY_CURSOR_PREFIX)
   ) {
     return await listStablePackageDiscoveryPage(ctx, {
@@ -4281,27 +4327,29 @@ async function listPackagePageImpl(
   }
 
   const buildDigestQuery = () =>
-    topic
-      ? buildPackageTopicDigestQuery(ctx, {
-          topic,
-          family,
-          channel,
-          isOfficial: indexedOfficial,
-          sort: effectiveDigestSort,
-        })
-      : category && family !== "claw" && isPluginCategorySlug(category)
-        ? buildPackagePluginCategoryDigestQuery(ctx, {
-            category,
+    capability && family && !category
+      ? buildCapabilityDigestQuery(ctx, family, capability, effectiveDigestSort)
+      : topic
+        ? buildPackageTopicDigestQuery(ctx, {
+            topic,
             family,
             channel,
             isOfficial: indexedOfficial,
             sort: effectiveDigestSort,
           })
-        : buildPackageDigestQuery(ctx, {
-            family,
-            channel,
-            isOfficial: indexedOfficial,
-          });
+        : category && family !== "claw" && isPluginCategorySlug(category)
+          ? buildPackagePluginCategoryDigestQuery(ctx, {
+              category,
+              family,
+              channel,
+              isOfficial: indexedOfficial,
+              sort: effectiveDigestSort,
+            })
+          : buildPackageDigestQuery(ctx, {
+              family,
+              channel,
+              isOfficial: indexedOfficial,
+            });
   let cursor = pageCursor;
   let pageOffset = offset;
   let pageSize: number | null = decodedCursor.pageSize ?? null;
@@ -4571,6 +4619,7 @@ export const searchForViewerInternal = internalQuery({
     isOfficial: v.optional(v.boolean()),
     highlightedOnly: v.optional(v.boolean()),
     category: v.optional(v.string()),
+    capabilities: v.optional(v.array(v.string())),
     topic: v.optional(v.string()),
     createdAfter: v.optional(v.number()),
     excludedScanStatuses: v.optional(v.array(packageListScanStatusValidator)),
@@ -4623,6 +4672,7 @@ type PackageSearchArgs = {
   isOfficial?: boolean;
   highlightedOnly?: boolean;
   category?: string;
+  capabilities?: string[];
   topic?: string;
   createdAfter?: number;
   excludedScanStatuses?: PackageListScanStatus[];
@@ -4676,25 +4726,27 @@ async function searchPackagesImpl(
   const pluginFamilies = ["code-plugin", "bundle-plugin"] as const;
   const searchFamilies = args.pluginsOnly ? pluginFamilies : [args.family];
   const buildSearchDigestQuery = (family: PackageFamily | undefined, isOfficial?: boolean) =>
-    topic
-      ? buildPackageTopicDigestQuery(ctx, {
-          topic,
-          family,
-          channel: args.channel,
-          isOfficial,
-        })
-      : category && family !== "claw" && isPluginCategorySlug(category)
-        ? buildPackagePluginCategoryDigestQuery(ctx, {
-            category,
+    args.capabilities?.[0] && family
+      ? buildCapabilityDigestQuery(ctx, family, args.capabilities[0])
+      : topic
+        ? buildPackageTopicDigestQuery(ctx, {
+            topic,
             family,
             channel: args.channel,
             isOfficial,
           })
-        : buildPackageDigestQuery(ctx, {
-            family,
-            channel: args.channel,
-            isOfficial,
-          });
+        : category && family !== "claw" && isPluginCategorySlug(category)
+          ? buildPackagePluginCategoryDigestQuery(ctx, {
+              category,
+              family,
+              channel: args.channel,
+              isOfficial,
+            })
+          : buildPackageDigestQuery(ctx, {
+              family,
+              channel: args.channel,
+              isOfficial,
+            });
   type RankedMatch = PackageSearchMatch & {
     rankingOfficial: boolean;
     package: PublicPackageListItem;
@@ -4724,7 +4776,9 @@ async function searchPackagesImpl(
       : Promise.resolve([]));
   batchReads.highlighted = highlighted;
   batchReads.official = official;
-  const skipDirect = args.highlightedOnly || (category && !topic && args.family !== "claw");
+  const skipDirect =
+    args.highlightedOnly ||
+    (!args.capabilities?.length && category && !topic && args.family !== "claw");
   const readDirect = (term: string) =>
     skipDirect
       ? Promise.resolve([])
@@ -4847,6 +4901,7 @@ async function searchPackagesImpl(
     )
       return;
     const requiresWideScan =
+      Boolean(args.capabilities?.length) ||
       typeof args.isOfficial === "boolean" ||
       args.family === "claw" ||
       (topic !== undefined && category !== undefined) ||

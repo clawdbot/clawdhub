@@ -428,6 +428,7 @@ export async function fetchPluginCatalog(params: {
   featured?: boolean;
   createdAfter?: number;
   category?: string;
+  capabilities?: string;
   topic?: string;
   officialFirst?: boolean;
   curated?: boolean;
@@ -450,6 +451,7 @@ export async function fetchPluginCatalog(params: {
       url.searchParams.set("createdAfter", String(params.createdAfter));
     }
     if (params.category) url.searchParams.set("category", params.category);
+    if (params.capabilities) url.searchParams.set("capabilities", params.capabilities);
     if (params.topic) url.searchParams.set("topic", params.topic);
     if (params.excludedScanStatuses?.length) {
       url.searchParams.set("excludeScanStatus", params.excludedScanStatuses.join(","));
@@ -474,6 +476,7 @@ export async function fetchPluginCatalog(params: {
   }
   if (params.featured) url.searchParams.set("featured", "true");
   if (params.category) url.searchParams.set("category", params.category);
+  if (params.capabilities) url.searchParams.set("capabilities", params.capabilities);
   if (params.topic) url.searchParams.set("topic", params.topic);
   if (params.officialFirst) url.searchParams.set("officialFirst", "true");
   if (params.curated && !params.q?.trim()) url.searchParams.set("curated", "true");

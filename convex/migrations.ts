@@ -113,6 +113,16 @@ export const migrations = new Migrations(components.migrations, {
   defaultBatchSize: 25,
 });
 
+// Operator-run after deploy, before advertising capability deep links.
+export const backfillPluginCapabilities = migrations.define({
+  table: "packages",
+  batchSize: 10,
+  migrateOne: async (ctx, pkg) => {
+    if (pkg.family === "code-plugin" || pkg.family === "bundle-plugin")
+      await syncPackageSearchDigestForPackageId(ctx, pkg._id);
+  },
+});
+
 // Optional acceleration only: unindexed Templates keep the authoritative legacy read.
 export const backfillTemplateRankProjection = migrations.define({
   table: "packages",

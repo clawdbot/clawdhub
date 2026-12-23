@@ -320,6 +320,10 @@ export const RETENTION_POLICIES = {
   ),
   templateRankSequence: permanent("Never reuse previously issued public discovery ticket numbers."),
   packageSearchDigest: derived("Search projection of package state.", "packages"),
+  packageCapabilitySearchDigest: derived(
+    "Manifest capability projection of the selected release.",
+    "packages",
+  ),
   packageTopicSearchDigest: derived("Topic search projection of package state.", "packages"),
   packagePluginCategorySearchDigest: derived(
     "Plugin category search projection of package state.",

@@ -22,6 +22,7 @@ type PackageFamily = StoredPackageFamily;
 
 type CuratedCategoryArgs = {
   category: PluginCategorySlug;
+  capabilities?: string[];
   englishOnly?: boolean;
   family?: PackageFamily;
   channel?: PackageChannel;
@@ -52,6 +53,7 @@ export async function listCuratedPluginCategoryPage(
       args.topic,
       args.excludedScanStatuses,
       englishOnly,
+      ...(args.capabilities?.length ? [args.capabilities] : []),
     ]);
   // Existing cursors already bind the language mode along with the category and filters.
   const previewScope = scopeFor(true);

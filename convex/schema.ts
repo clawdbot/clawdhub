@@ -2280,6 +2280,7 @@ const packageSearchDigestSharedFields = {
   categories: v.optional(v.array(v.string())),
   topics: v.optional(v.array(v.string())),
   pluginCategoryTags: v.optional(v.array(v.string())),
+  capabilitySlugs: v.optional(v.array(v.string())),
   verificationTier: v.optional(packageVerificationTierValidator),
   stats: v.optional(packageStatsValidator),
   recommendedScore: v.optional(v.number()),
@@ -2440,6 +2441,28 @@ const packageTopicSearchDigest = defineTable({
     "channel",
     "isOfficial",
     "topic",
+    "updatedAt",
+  ]);
+
+// Convex cannot index array elements. Each declared capability gets an ordered membership row.
+const packageCapabilitySearchDigest = defineTable({
+  ...packageSearchDigestSharedFields,
+  capability: v.string(),
+})
+  .index("by_package", ["packageId", "capability"])
+  .index("by_family_capability_updated", ["softDeletedAt", "family", "capability", "updatedAt"])
+  .index("by_family_capability_downloads", [
+    "softDeletedAt",
+    "family",
+    "capability",
+    "stats.downloads",
+    "updatedAt",
+  ])
+  .index("by_family_capability_recommended", [
+    "softDeletedAt",
+    "family",
+    "capability",
+    "recommendedScore",
     "updatedAt",
   ]);
 
@@ -4509,6 +4532,7 @@ export default defineSchema({
   packageBadges,
   featuredSelections,
   packageSearchDigest,
+  packageCapabilitySearchDigest,
   templateRankSequence,
   templateDisplaySnapshots,
   packageTopicSearchDigest,

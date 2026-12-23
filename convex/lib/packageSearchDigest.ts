@@ -27,6 +27,27 @@ export async function upsertPackageSearchDigest(
     .query("packageSearchDigest")
     .withIndex("by_package", (q) => q.eq("packageId", nextFields.packageId))
     .unique();
+  // Owner-only repairs do not carry release metadata; retain the current projection.
+  if (!("capabilitySlugs" in nextFields)) nextFields.capabilitySlugs = existing?.capabilitySlugs;
+  if (existing?.capabilitySlugs?.length || nextFields.capabilitySlugs?.length) {
+    const rows = await ctx.db
+      .query("packageCapabilitySearchDigest")
+      .withIndex("by_package", (q) => q.eq("packageId", nextFields.packageId))
+      .collect();
+    const facet = extractPackageFacetFields(nextFields);
+    await reconcileSearchDigestRows(
+      ctx.db,
+      "packageCapabilitySearchDigest",
+      rows,
+      new Map(
+        (nextFields.capabilitySlugs ?? []).map((capability) => [
+          capability,
+          { ...facet, capability },
+        ]),
+      ),
+      (row) => row.capability,
+    );
+  }
   if (existing) {
     const visibilityDelta = getPublicPluginVisibilityDelta(existing, nextFields);
     if (hasDigestChanged(existing, nextFields)) {
@@ -101,6 +122,13 @@ export async function deletePackageSearchDigests(
     .query("packageSearchDigest")
     .withIndex("by_package", (q) => q.eq("packageId", packageId))
     .unique();
+  if (existing?.capabilitySlugs?.length) {
+    for (const row of await ctx.db
+      .query("packageCapabilitySearchDigest")
+      .withIndex("by_package", (q) => q.eq("packageId", packageId))
+      .collect())
+      await ctx.db.delete(row._id);
+  }
   if (existing) {
     await adjustGlobalPublicPluginsCount(ctx, getPublicPluginVisibilityDelta(existing, null));
     await ctx.db.delete(existing._id);

@@ -3,6 +3,7 @@ import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 
 type FacetTable =
+  | "packageCapabilitySearchDigest"
   | "packagePluginCategorySearchDigest"
   | "packageTopicSearchDigest"
   | "skillTopicSearchDigest";

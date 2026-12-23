@@ -24,6 +24,7 @@ export function canReadInitialPluginFamilyPage(args: {
   isOfficial?: boolean;
   highlightedOnly?: boolean;
   category?: string;
+  capabilities?: string[];
   topic?: string;
   officialFirst?: boolean;
   excludedScanStatuses?: PackageListScanStatus[];
@@ -41,6 +42,7 @@ export function canReadInitialPluginFamilyPage(args: {
     args.isOfficial === undefined &&
     args.highlightedOnly === undefined &&
     args.category === undefined &&
+    !args.capabilities?.length &&
     args.topic === undefined &&
     args.officialFirst === undefined &&
     args.excludedScanStatuses === undefined &&

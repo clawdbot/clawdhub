@@ -1,3 +1,4 @@
+import { pluginCapabilitiesFromContracts } from "clawhub-schema/pluginCapabilities";
 import { customCtx, customMutation } from "convex-helpers/server/customFunctions";
 import { Triggers, type Change } from "convex-helpers/server/triggers";
 import { v } from "convex/values";
@@ -120,6 +121,14 @@ async function syncPackageSearchDigest(
   });
   await upsertPackageSearchDigest(ctx, {
     ...fields,
+    capabilitySlugs:
+      (pkg.family === "code-plugin" || pkg.family === "bundle-plugin") &&
+      isPublishedPackageRelease(latestRelease, pkg._id)
+        ? pluginCapabilitiesFromContracts(
+            latestRelease.pluginManifestSummary?.contracts ??
+              latestRelease.extractedPluginManifest?.contracts,
+          )
+        : undefined,
     latestVersion:
       latestRelease && !latestRelease.softDeletedAt ? latestRelease.version : undefined,
     ownerHandle: owner?.handle ?? "",
@@ -456,11 +465,23 @@ triggers.register("packageReleases", async (ctx, change) => {
     const after =
       isPublishedPackageRelease(change.newDoc) &&
       !isPackageBlockedFromPublic(resolvePackageReleaseScanStatus(change.newDoc));
-    if (before !== after || change.oldDoc.packageId !== change.newDoc.packageId) {
+    const contractsChanged =
+      JSON.stringify(
+        change.oldDoc.pluginManifestSummary?.contracts ??
+          change.oldDoc.extractedPluginManifest?.contracts,
+      ) !==
+      JSON.stringify(
+        change.newDoc.pluginManifestSummary?.contracts ??
+          change.newDoc.extractedPluginManifest?.contracts,
+      );
+    if (
+      before !== after ||
+      contractsChanged ||
+      change.oldDoc.packageId !== change.newDoc.packageId
+    ) {
       for (const id of new Set([change.oldDoc.packageId, change.newDoc.packageId])) {
         const pkg = await ctx.db.get(id);
-        if (pkg?.family === "claw" && pkg.latestReleaseId === change.id)
-          await syncPackageSearchDigest(ctx, pkg);
+        if (pkg?.latestReleaseId === change.id) await syncPackageSearchDigest(ctx, pkg);
       }
     }
     return;
