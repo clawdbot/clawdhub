@@ -309,6 +309,7 @@ import type * as lib_skillsShPublicVisibility from "../lib/skillsShPublicVisibil
 import type * as lib_skillsShSecurityHold from "../lib/skillsShSecurityHold.js";
 import type * as lib_storageDigests from "../lib/storageDigests.js";
 import type * as lib_storageText from "../lib/storageText.js";
+import type * as lib_storedPluginLinks from "../lib/storedPluginLinks.js";
 import type * as lib_templateArtworkBackfill from "../lib/templateArtworkBackfill.js";
 import type * as lib_templateAvatarArtwork from "../lib/templateAvatarArtwork.js";
 import type * as lib_templateAvatarArtworkNode from "../lib/templateAvatarArtworkNode.js";
@@ -732,6 +733,7 @@ declare const fullApi: ApiFromModules<{
   "lib/skillsShSecurityHold": typeof lib_skillsShSecurityHold;
   "lib/storageDigests": typeof lib_storageDigests;
   "lib/storageText": typeof lib_storageText;
+  "lib/storedPluginLinks": typeof lib_storedPluginLinks;
   "lib/templateArtworkBackfill": typeof lib_templateArtworkBackfill;
   "lib/templateAvatarArtwork": typeof lib_templateAvatarArtwork;
   "lib/templateAvatarArtworkNode": typeof lib_templateAvatarArtworkNode;

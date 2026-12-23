@@ -29,6 +29,7 @@ import {
 } from "clawhub-schema/pluginCategories";
 import {
   findPluginBundleManifest,
+  isAgentPluginManifest,
   isAgentPluginV11,
   selectPluginManifest,
 } from "clawhub-schema/pluginInput";
@@ -8114,6 +8115,17 @@ function normalizeStoredPluginCategoryOverride(categories: readonly string[] | u
   }
 }
 
+function readCompanionManifest(entries: { path: string; bytes: Uint8Array }[], path: string) {
+  const matches = entries.filter((entry) => entry.path === path);
+  if (matches.length !== 1 || matches[0].bytes.byteLength > 256 * 1024) return undefined;
+  try {
+    return maybeParseJson(new TextDecoder("utf-8", { fatal: true }).decode(matches[0].bytes));
+  } catch {
+    // These files supply optional listing links; they aren't the manifest selected for publication.
+    return undefined;
+  }
+}
+
 async function withSkillMarkdownTextsForManifestSummary(
   ctx: Pick<ActionCtx, "storage">,
   files: ReturnType<typeof normalizePublishFiles>,
@@ -8164,6 +8176,7 @@ async function publishPackageImpl(
     ServerPackagePublishRequestSchema,
     parseAgentPluginManifest,
     parseArk,
+    resolvePluginLinks,
     templateBundledMetadataPaths,
     validateTemplatePackageContents,
   } = await import("clawhub-schema");
@@ -8445,7 +8458,12 @@ async function publishPackageImpl(
     agentRoots.length === 1 ? parseAgentPluginManifest(agentRoots[0].bytes) : undefined;
   // Legacy 1.0 bundles retain their existing publication path; only fully validated
   // releases receive the separate AI Catalog compatibility marker.
-  if (detectedBundleFormat === "agent" && isAgentPluginV11(rootPluginJson) && !agentPlugin) {
+  if (
+    detectedBundleFormat === "agent" &&
+    isAgentPluginV11(rootPluginJson) &&
+    !agentPlugin &&
+    !parseAgentPluginManifest(agentRoots.length === 1 ? agentRoots[0].bytes : undefined, "publish")
+  ) {
     throw new ConvexError("plugin.json must match a supported Agent Plugins schema");
   }
   const bundleManifestEntry =
@@ -8714,8 +8732,21 @@ async function publishPackageImpl(
     files,
     themes: derivedManifestSummary?.themes,
   });
+  const linkManifest = (format: "codex" | "claude" | "agent", path: string) =>
+    detectedBundleFormat === format
+      ? bundleManifest
+      : readCompanionManifest(legacyZipEntries, path);
+  const agentLinkManifest =
+    derivedManifestSummary && (agentPlugin ?? linkManifest("agent", "plugin.json"));
   const pluginManifestSummary = derivedManifestSummary && {
     ...derivedManifestSummary,
+    ...resolvePluginLinks({
+      openclaw: pluginManifest,
+      codex: linkManifest("codex", ".codex-plugin/plugin.json"),
+      claude: linkManifest("claude", ".claude-plugin/plugin.json"),
+      // An unrelated root plugin.json is not an Agent Plugins manifest.
+      agentPlugins: isAgentPluginManifest(agentLinkManifest) ? agentLinkManifest : undefined,
+    }),
     ...(themes ? { themes } : {}),
     ...(icon ? { icon } : {}),
   };

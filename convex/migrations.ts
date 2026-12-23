@@ -53,6 +53,7 @@ import { getPublicSkillVisibilityDelta } from "./lib/skillSafety";
 import { syncSkillSearchDigestForSkill } from "./lib/skillSearchDigest";
 import { readCanonicalStat } from "./lib/skillStats";
 import { readStorageText } from "./lib/storageText";
+import { readStoredPluginLinks } from "./lib/storedPluginLinks";
 import { adjustUserSkillStatsForSkillChange } from "./lib/userSkillStats";
 import { readStoredBundleSummaryFiles, readStoredPluginManifests } from "./pluginCategoryRefresh";
 import schema, { pluginManifestSummaryValidator } from "./schema";
@@ -62,6 +63,7 @@ const CANONICALIZE_CATALOG_METADATA_CONFIRM = "canonicalize-catalog-metadata";
 const APPLY_SKILL_INSTALL_BACKFILL_CONFIRM = "apply-skill-install-backfill";
 const APPLY_NVIDIA_GITHUB_DOWNLOAD_BACKFILL_CONFIRM = "apply-nvidia-github-download-backfill";
 const BACKFILL_PLUGIN_MANIFEST_SUMMARIES_CONFIRM = "backfill-plugin-manifest-summaries";
+const BACKFILL_PLUGIN_LINKS_CONFIRM = "backfill-plugin-links";
 const RECOVER_SUSPICIOUS_PUBLISH_ATTEMPTS_CONFIRM = "recover-suspicious-publish-attempts";
 const APPLY_SKILL_HOURLY_STATS_BACKFILL_CONFIRM = "apply-skill-hourly-stats-backfill";
 const REMOVE_SKILL_MANUAL_OVERRIDES_CONFIRM = "remove-skill-manual-overrides";
@@ -1161,6 +1163,7 @@ const pluginManifestSummaryBackfillResultValidator = v.object({
   unchangedReleases: v.number(),
   skippedMissingRelease: v.number(),
   skippedMissingManifest: v.number(),
+  linkReadFailures: v.optional(v.array(v.string())),
   skippedBundleSummaryReadErrorReleases: v.number(),
   skippedSkillMarkdownReadErrorReleases: v.number(),
   skillMarkdownReadErrors: v.number(),
@@ -1224,6 +1227,10 @@ function retainPluginSummaryPresentation(
   const { icon: _icon, categories: _categories, presentation, ...derived } = summary;
   return {
     ...derived,
+    // The full-summary repair does not re-read all four listing-link manifests.
+    ...(previous?.homepage && { homepage: previous.homepage }),
+    ...(previous?.privacyPolicyUrl && { privacyPolicyUrl: previous.privacyPolicyUrl }),
+    ...(previous?.termsOfServiceUrl && { termsOfServiceUrl: previous.termsOfServiceUrl }),
     ...(previous?.presentation || presentation
       ? { presentation: { ...presentation, ...previous?.presentation } }
       : {}),
@@ -1247,6 +1254,7 @@ export const listLatestPluginManifestSummaryBackfillCandidates = internalQuery({
     family: v.union(v.literal("code-plugin"), v.literal("bundle-plugin")),
     cursor: v.union(v.string(), v.null()),
     limit: v.number(),
+    linksOnly: v.optional(v.boolean()),
   },
   returns: v.object({
     page: v.array(
@@ -1260,19 +1268,28 @@ export const listLatestPluginManifestSummaryBackfillCandidates = internalQuery({
     continueCursor: v.string(),
   }),
   handler: async (ctx, args) => {
-    const numItems = Math.max(1, Math.min(100, Math.floor(args.limit)));
-    const page = await ctx.db
-      .query("packages")
-      .withIndex("by_active_family_recommended_score", (q) =>
-        q.eq("softDeletedAt", undefined).eq("family", args.family),
-      )
-      .paginate({ cursor: args.cursor, numItems });
+    const numItems = Math.max(1, Math.min(args.linksOnly ? 5 : 100, Math.floor(args.limit)));
+    const packages = ctx.db.query("packages");
+    // Recommendation scores move between pages. The coverage index has no
+    // traffic-dependent fields; include former Templates regardless of coverage.
+    const range = args.linksOnly
+      ? packages.withIndex("by_family_rank_coverage", (q) => q.eq("family", args.family))
+      : packages.withIndex("by_active_family_recommended_score", (q) =>
+          q.eq("softDeletedAt", undefined).eq("family", args.family),
+        );
+    const page = await range.paginate({ cursor: args.cursor, numItems });
     const candidates = await Promise.all(
-      page.page.map(async (pkg) => ({
-        packageName: pkg.normalizedName,
-        displayName: pkg.displayName,
-        release: pkg.latestReleaseId ? await ctx.db.get(pkg.latestReleaseId) : null,
-      })),
+      page.page.map(async (pkg) => {
+        const release =
+          pkg.softDeletedAt === undefined && pkg.latestReleaseId
+            ? await ctx.db.get(pkg.latestReleaseId)
+            : null;
+        return {
+          packageName: pkg.normalizedName,
+          displayName: pkg.displayName,
+          release: release?.packageId === pkg._id ? release : null,
+        };
+      }),
     );
     return {
       page: candidates,
@@ -1285,23 +1302,39 @@ export const listLatestPluginManifestSummaryBackfillCandidates = internalQuery({
 export const applyPluginManifestSummaryBackfillPatch = internalMutationWithTriggers({
   args: {
     releaseId: v.id("packageReleases"),
-    pluginManifestSummary: pluginManifestSummaryValidator,
+    pluginManifestSummary: v.optional(pluginManifestSummaryValidator),
+    links: v.optional(
+      v.object({
+        homepage: v.optional(v.string()),
+        privacyPolicyUrl: v.optional(v.string()),
+        termsOfServiceUrl: v.optional(v.string()),
+      }),
+    ),
   },
   returns: v.boolean(),
   handler: async (ctx, args) => {
     const release = await ctx.db.get(args.releaseId);
     if (!isActiveSummaryRelease(release)) return false;
     const pkg = await ctx.db.get(release.packageId);
-    if (!pkg || pkg.softDeletedAt !== undefined || pkg.latestReleaseId !== release._id)
+    if (
+      !pkg ||
+      pkg.softDeletedAt !== undefined ||
+      pkg.latestReleaseId !== release._id ||
+      (pkg.family !== "code-plugin" && pkg.family !== "bundle-plugin")
+    )
       return false;
-    const summary = retainPluginSummaryPresentation(
-      args.pluginManifestSummary,
-      release.pluginManifestSummary,
-    );
+    // A link-only update must merge with the live record, not overwrite concurrent edits.
+    const base = args.links
+      ? (release.pluginManifestSummary ?? args.pluginManifestSummary)
+      : args.pluginManifestSummary;
+    if (!base) return false;
+    const summary = args.links
+      ? { ...base, ...args.links }
+      : retainPluginSummaryPresentation(base, release.pluginManifestSummary);
     if (hasSamePluginManifestSummary(release, summary)) return false;
     await ctx.db.patch(args.releaseId, { pluginManifestSummary: summary });
     // Catalog cards read the theme chip from the package's latest-version summary.
-    if (pkg.latestVersionSummary) {
+    if (!args.links && pkg.latestVersionSummary) {
       const {
         themePreview: _previous,
         themeChips: _previousChips,
@@ -1353,12 +1386,77 @@ function isActiveSummaryRelease(
   );
 }
 
+async function readSummaryForBackfill(
+  ctx: Pick<ActionCtx, "runAction" | "runMutation" | "runQuery" | "storage">,
+  release: Doc<"packageReleases">,
+  family: PluginPackageFamily,
+  dryRun: boolean,
+  progress: ReturnType<typeof createPluginManifestSummaryBackfillProgress>,
+) {
+  const manifests = await readStoredPluginManifests(ctx, family, release, true).catch(() => null);
+  const pluginManifest =
+    manifests?.pluginManifest ?? (manifests?.bundleFormat ? manifests.bundleManifest : undefined);
+  if (!manifests || !pluginManifest) {
+    progress.skippedMissingManifest += 1;
+    return undefined;
+  }
+
+  progress.eligibleReleases += 1;
+  const { bundleManifest: skillManifest, bundleFormat } = manifests;
+  const inputs = {
+    pluginManifest,
+    skillManifest,
+    bundleFormat,
+    bundlePresentation: manifests.bundlePresentation,
+  };
+  const filesResult = bundleFormat
+    ? await readStoredBundleSummaryFiles(ctx, release.files, {
+        ...inputs,
+        bundleFormat,
+      }).then(
+        (files) => ({ files, readErrors: 0 }),
+        () => null,
+      )
+    : await withSkillMarkdownTextsForPluginManifestSummaryBackfill(
+        ctx,
+        release.files,
+        pluginManifest,
+      );
+  if (!filesResult) {
+    progress.skippedBundleSummaryReadErrorReleases++;
+    return undefined;
+  }
+  progress.skillMarkdownReadErrors += filesResult.readErrors;
+  if (filesResult.readErrors > 0) {
+    progress.skippedSkillMarkdownReadErrorReleases += 1;
+    return undefined;
+  }
+  const derived = derivePluginManifestSummary({
+    ...inputs,
+    compatibility: release.compatibility,
+    files: filesResult.files,
+  });
+  // Dry runs validate background images but store nothing.
+  const themes = await withThemeBackgrounds(ctx, {
+    pluginManifest,
+    files: release.files,
+    themes: derived.themes,
+    dryRun,
+  });
+  const summary = retainPluginSummaryPresentation(
+    { ...derived, ...(themes ? { themes } : {}) },
+    release.pluginManifestSummary,
+  );
+  return { summary, bundleFormat };
+}
+
 async function processPluginManifestSummaryBackfillCandidates(
   ctx: Pick<ActionCtx, "runAction" | "runMutation" | "runQuery" | "storage">,
   candidates: LatestPluginManifestSummaryCandidate[],
   family: PluginPackageFamily,
   dryRun: boolean,
   progress: ReturnType<typeof createPluginManifestSummaryBackfillProgress>,
+  linksOnly = false,
 ) {
   for (const candidate of candidates) {
     progress.scannedPackages += 1;
@@ -1367,62 +1465,27 @@ async function processPluginManifestSummaryBackfillCandidates(
       continue;
     }
 
-    const manifests = await readStoredPluginManifests(ctx, family, candidate.release, true).catch(
-      () => null,
-    );
-    const pluginManifest =
-      manifests?.pluginManifest ?? (manifests?.bundleFormat ? manifests.bundleManifest : undefined);
-    if (!manifests || !pluginManifest) {
-      progress.skippedMissingManifest += 1;
+    const release = candidate.release;
+    const links = linksOnly
+      ? await readStoredPluginLinks(ctx, release.files).catch(() => null)
+      : undefined;
+    if (links === null) {
+      (progress.linkReadFailures ??= []).push(candidate.packageName);
       continue;
     }
-
-    progress.eligibleReleases += 1;
-    const { bundleManifest: skillManifest, bundleFormat } = manifests;
-    const inputs = {
-      pluginManifest,
-      skillManifest,
-      bundleFormat,
-      bundlePresentation: manifests.bundlePresentation,
-    };
-    const filesResult = bundleFormat
-      ? await readStoredBundleSummaryFiles(ctx, candidate.release.files, {
-          ...inputs,
-          bundleFormat,
-        }).then(
-          (files) => ({ files, readErrors: 0 }),
-          () => null,
-        )
-      : await withSkillMarkdownTextsForPluginManifestSummaryBackfill(
-          ctx,
-          candidate.release.files,
-          pluginManifest,
-        );
-    if (!filesResult) {
-      progress.skippedBundleSummaryReadErrorReleases++;
+    if (links && !Object.keys(links).length) {
+      progress.unchangedReleases++;
       continue;
     }
-    progress.skillMarkdownReadErrors += filesResult.readErrors;
-    if (filesResult.readErrors > 0) {
-      progress.skippedSkillMarkdownReadErrorReleases += 1;
-      continue;
-    }
-    const derived = derivePluginManifestSummary({
-      ...inputs,
-      compatibility: candidate.release.compatibility,
-      files: filesResult.files,
-    });
-    // Dry runs validate background images but store nothing.
-    const themes = await withThemeBackgrounds(ctx, {
-      pluginManifest,
-      files: candidate.release.files,
-      themes: derived.themes,
-      dryRun,
-    });
-    const summary = retainPluginSummaryPresentation(
-      { ...derived, ...(themes ? { themes } : {}) },
-      candidate.release.pluginManifestSummary,
-    );
+    // Never invent empty capabilities for a legacy release without a summary.
+    const existing = links ? release.pluginManifestSummary : undefined;
+    if (existing) progress.eligibleReleases++;
+    const base = existing
+      ? { summary: existing, bundleFormat: release.bundleManifestFormat }
+      : await readSummaryForBackfill(ctx, release, family, dryRun, progress);
+    if (!base) continue;
+    const { bundleFormat } = base;
+    const summary = { ...base.summary, ...links };
     if (hasSamePluginManifestSummary(candidate.release, summary)) {
       progress.unchangedReleases += 1;
       continue;
@@ -1434,10 +1497,14 @@ async function processPluginManifestSummaryBackfillCandidates(
         internal.migrations.applyPluginManifestSummaryBackfillPatch,
         {
           releaseId: candidate.release._id,
-          pluginManifestSummary: summary,
+          ...(!existing && { pluginManifestSummary: summary }),
+          ...(links && { links }),
         },
       );
-      if (patched) progress.patchedReleases += 1;
+      if (patched) {
+        progress.patchedReleases += 1;
+        if (linksOnly) await new Promise<void>((resolve) => setTimeout(resolve, 200));
+      }
     }
     if (progress.samples.length < 10) {
       progress.samples.push({
@@ -1556,6 +1623,7 @@ export const runPluginManifestSummaryBackfill = internalAction({
 export const runPluginManifestSummaryBackfillPage = internalAction({
   args: {
     family: pluginPackageFamilyValidator,
+    linksOnly: v.optional(v.boolean()),
     cursor: v.optional(v.union(v.string(), v.null())),
     limit: v.optional(v.number()),
     dryRun: v.optional(v.boolean()),
@@ -1568,16 +1636,16 @@ export const runPluginManifestSummaryBackfillPage = internalAction({
   }),
   handler: async (ctx, args) => {
     const dryRun = args.dryRun !== false;
-    if (!dryRun && args.confirm !== BACKFILL_PLUGIN_MANIFEST_SUMMARIES_CONFIRM) {
-      throw new ConvexError(
-        `Pass confirm="${BACKFILL_PLUGIN_MANIFEST_SUMMARIES_CONFIRM}" to apply.`,
-      );
-    }
+    const confirm = args.linksOnly
+      ? BACKFILL_PLUGIN_LINKS_CONFIRM
+      : BACKFILL_PLUGIN_MANIFEST_SUMMARIES_CONFIRM;
+    if (!dryRun && args.confirm !== confirm)
+      throw new ConvexError(`Pass confirm="${confirm}" to apply.`);
 
     const limit = Math.max(
       1,
       Math.min(
-        PLUGIN_MANIFEST_SUMMARY_BACKFILL_PAGE_SIZE,
+        args.linksOnly ? 5 : PLUGIN_MANIFEST_SUMMARY_BACKFILL_PAGE_SIZE,
         Math.floor(args.limit ?? PLUGIN_MANIFEST_SUMMARY_BACKFILL_PAGE_SIZE),
       ),
     );
@@ -1587,6 +1655,7 @@ export const runPluginManifestSummaryBackfillPage = internalAction({
         family: args.family,
         cursor: args.cursor ?? null,
         limit,
+        ...(args.linksOnly && { linksOnly: true }),
       },
     );
 
@@ -1598,12 +1667,13 @@ export const runPluginManifestSummaryBackfillPage = internalAction({
       args.family,
       dryRun,
       progress,
+      args.linksOnly,
     );
 
     return {
       ok: true as const,
       dryRun,
-      confirmRequired: dryRun ? BACKFILL_PLUGIN_MANIFEST_SUMMARIES_CONFIRM : undefined,
+      confirmRequired: dryRun ? confirm : undefined,
       family: args.family,
       continueCursor: page.continueCursor,
       isDone: page.isDone,

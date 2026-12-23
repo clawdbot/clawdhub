@@ -129,7 +129,7 @@ a.plugin-prompt-row:focus-visible {
 .plugin-catalog-page
   :is(
     .plugin-catalog-utility,
-    .plugin-catalog-repo,
+    .plugin-catalog-external-link,
     .plugin-catalog-chips a,
     .plugin-catalog-chips button
   ):focus-visible {
@@ -174,7 +174,7 @@ a.plugin-prompt-row:focus-visible {
 .plugin-catalog-page .plugin-catalog-chips :is(a, button):hover {
   text-decoration: underline;
 }
-.plugin-catalog-page .plugin-catalog-repo {
+.plugin-catalog-page .plugin-catalog-external-link {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -183,20 +183,20 @@ a.plugin-prompt-row:focus-visible {
   color: var(--detail-text);
   text-decoration: none;
 }
-.plugin-catalog-page .plugin-catalog-repo svg {
+.plugin-catalog-page .plugin-catalog-external-link svg {
   flex: none;
   color: color-mix(in srgb, var(--detail-text) 44%, transparent);
 }
-.plugin-catalog-page .plugin-catalog-repo svg:last-child {
+.plugin-catalog-page .plugin-catalog-external-link svg:last-child {
   color: color-mix(in srgb, var(--detail-text) 30%, transparent);
 }
-.plugin-catalog-page .plugin-catalog-repo__path {
+.plugin-catalog-page .plugin-catalog-external-link__path {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.plugin-catalog-page .plugin-catalog-repo:hover .plugin-catalog-repo__path {
+.plugin-catalog-page .plugin-catalog-external-link:hover .plugin-catalog-external-link__path {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -261,7 +261,7 @@ a.plugin-prompt-row:focus-visible {
   height: 14px;
 }
 @container (max-width:560px) {
-  .plugin-catalog-page .plugin-catalog-repo {
+  .plugin-catalog-page .plugin-catalog-external-link {
     margin-block: -7px;
     padding-block: 7px;
   }

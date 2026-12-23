@@ -64,6 +64,7 @@ describe("packed admin CLI", () => {
         "packageShared",
         "packageUploadLimits",
         "pluginInput",
+        "pluginLinks",
         "schemaShared",
         "templateAgent",
         "templateBundled",

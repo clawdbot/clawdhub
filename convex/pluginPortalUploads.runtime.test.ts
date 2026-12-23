@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 /* @vitest-environment edge-runtime */
+import { register as registerRateLimiter } from "@convex-dev/rate-limiter/test";
 import { convexTest } from "convex-test";
 import { strToU8, unzipSync, zipSync } from "fflate";
 import { afterEach, expect, it, vi } from "vitest";
@@ -125,6 +126,49 @@ const richPresentation = {
   longDescription: "Use routing and geocoding to build location-aware applications.",
 };
 const jsonFile = (value: unknown) => strToU8(JSON.stringify(value));
+
+it("exposes service links from companion manifests without changing the selected bundle format", async () => {
+  const f = await fixture(
+    zipSync({
+      "openclaw.plugin.json": jsonFile({
+        id: "native-companion",
+        homepage: "https://native.example/",
+        privacyPolicyUrl: "http://insecure.example/privacy",
+      }),
+      ".codex-plugin/plugin.json": jsonFile({
+        ...bundleIdentity,
+        interface: {
+          websiteURL: "https://codex.example/",
+          privacyPolicyURL: "https://codex.example/privacy",
+        },
+      }),
+      ".claude-plugin/plugin.json": jsonFile({
+        ...bundleIdentity,
+        termsOfServiceURL: "https://claude.example/terms",
+      }),
+      "plugin.json": jsonFile({
+        ...bundleIdentity,
+        $schema: agentSchema,
+        homepage: "https://agent.example/",
+      }),
+    }),
+  );
+  const published = await finalizeAndRead(f, await f.publish());
+  expect(published.version.bundleManifestFormat).toBe("codex");
+  const links = {
+    homepage: "https://native.example/",
+    privacyPolicyUrl: "https://codex.example/privacy",
+    termsOfServiceUrl: "https://claude.example/terms",
+  };
+  expect(published.version.pluginManifestSummary).toMatchObject(links);
+  registerRateLimiter(f.t, "rateLimiterV2");
+  vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
+  for (const path of ["detail", "versions/1.0.0"]) {
+    const response = await f.t.fetch(`/api/v1/packages/${metadata.name}/${path}`);
+    expect(response.status).toBe(200);
+    expect((await response.json()).version.pluginManifestSummary).toMatchObject(links);
+  }
+});
 
 it.each([
   {
@@ -410,6 +454,55 @@ const agentFile = strToU8(
   JSON.stringify({ $schema: agentSchemaV11, name: "agent-demo", version: "1.0.0" }),
 );
 
+it("omits listing links for unrecognized, invalid, or oversized companion sources", async () => {
+  const f = await fixture(
+    zipSync({
+      "package.json": jsonFile({ name: metadata.name, homepage: "https://repository.example/" }),
+      ".cursor-plugin/plugin.json": jsonFile({
+        ...bundleIdentity,
+        homepage: "https://cursor.example/",
+      }),
+      ".claude-plugin/plugin.json": jsonFile({
+        homepage: "https://oversized.example/",
+        pad: "x".repeat(256 * 1024),
+      }),
+      "plugin.json": jsonFile({
+        name: "unrelated",
+        privacyPolicyUrl: "https://unrelated.example/policy",
+      }),
+      "openclaw.plugin.json": jsonFile({ termsOfServiceUrl: "/terms" }),
+    }),
+  );
+  const published = await finalizeAndRead(f, await f.publish());
+  expect(published.version.bundleManifestFormat).toBe("cursor");
+  const summary = published.version.pluginManifestSummary;
+  expect(summary).toBeDefined();
+  expect(summary).not.toHaveProperty("homepage");
+  expect(summary).not.toHaveProperty("privacyPolicyUrl");
+  expect(summary).not.toHaveProperty("termsOfServiceUrl");
+});
+
+it("accepts best-effort links on standalone Agent releases without marking nonconformant bytes portable", async () => {
+  const f = await fixture(
+    zipSync({
+      "plugin.json": jsonFile({
+        $schema: agentSchemaV11,
+        name: "agent-demo",
+        homepage: false,
+        privacyPolicyURL: "https://agent.example/privacy",
+        termsOfServiceUrl: "not-an-https-link",
+      }),
+    }),
+  );
+  const { version } = await finalizeAndRead(f, await f.publish());
+  expect(version.pluginManifestSummary).toMatchObject({
+    privacyPolicyUrl: "https://agent.example/privacy",
+  });
+  expect(version.pluginManifestSummary).not.toHaveProperty("homepage");
+  expect(version.pluginManifestSummary).not.toHaveProperty("termsOfServiceUrl");
+  expect(version.agentPluginSchema).toBeUndefined();
+});
+
 it("preserves legacy 1.0 publication without advertising invalid extensions as portable", async () => {
   const f = await fixture(
     zipSync({
@@ -441,6 +534,7 @@ it("keeps native identity when a packed code plugin also ships an Agent Plugins 
       "package/package.json": JSON.stringify({
         name: metadata.name,
         version: metadata.version,
+        homepage: "https://package.example/",
         type: "module",
         openclaw: {
           extensions: ["./dist/index.js"],
@@ -453,7 +547,13 @@ it("keeps native identity when a packed code plugin also ships an Agent Plugins 
         configSchema: { type: "object" },
       }),
       "package/dist/index.js": "export default function register() {}",
-      "package/plugin.json": new TextDecoder().decode(agentFile),
+      "package/.codex-plugin/plugin.json": "malformed companion",
+      "package/plugin.json": JSON.stringify({
+        $schema: agentSchemaV11,
+        name: "agent-demo",
+        homepage: "https://agent.example/",
+        termsOfServiceUrl: "https://agent.example/terms",
+      }),
     }),
     "tgz",
   );
@@ -474,6 +574,10 @@ it("keeps native identity when a packed code plugin also ships an Agent Plugins 
     pluginFamily: "code-plugin",
     runtimeId: metadata.name,
     agentPluginSchema: agentSchemaV11,
+    pluginManifestSummary: {
+      homepage: "https://agent.example/",
+      termsOfServiceUrl: "https://agent.example/terms",
+    },
   });
   expect(release?.bundleManifestFormat).toBeUndefined();
 });

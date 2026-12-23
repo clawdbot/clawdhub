@@ -68,6 +68,9 @@ export const ThemeChipSchema = type({
 
 export const PluginManifestSummarySchema = type({
   schemaVersion: "number",
+  homepage: "string?",
+  privacyPolicyUrl: "string?",
+  termsOfServiceUrl: "string?",
   contracts: type({ "[string]": "string[]" }).optional(),
   providers: "string[]?",
   channels: "string[]?",

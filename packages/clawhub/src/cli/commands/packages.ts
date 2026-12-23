@@ -3003,6 +3003,7 @@ async function preparePackagePublishPlan(
     isAgentPluginV11(rootPluginJson) &&
     !parseAgentPluginManifest(
       filesOnDisk.find((entry) => entry.relPath === selectedManifest.path)?.bytes,
+      "publish",
     )
   ) {
     return fail("plugin.json must match a supported Agent Plugins schema");

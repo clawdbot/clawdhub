@@ -281,6 +281,28 @@ describe("pinned Agent Plugins schemas", () => {
   const v1 = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
   const v11 = "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json";
   const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+  it.each([v1, v11])(
+    "ignores invalid display links but retains valid aliases for %s",
+    ($schema) => {
+      const manifest = {
+        $schema,
+        name: "demo",
+        homepage: ["not a string"],
+        privacyPolicyUrl: "http://service.example/privacy",
+        privacyPolicyURL: "https://SERVICE.example:443/privacy",
+        termsOfServiceURL: false,
+      };
+      expect(parseAgentPluginManifest(bytes(manifest))).toBeUndefined();
+      expect(parseAgentPluginManifest(bytes(manifest), "publish")).toStrictEqual({
+        $schema,
+        name: "demo",
+        privacyPolicyUrl: "https://service.example/privacy",
+      });
+      expect(
+        parseAgentPluginManifest(bytes({ ...manifest, keywords: false }), "publish"),
+      ).toBeUndefined();
+    },
+  );
   it.each([v1, v11])("validates the whole manifest for %s", ($schema) => {
     const valid = {
       $schema,

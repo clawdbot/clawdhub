@@ -275,13 +275,18 @@ describe("clawhub-schema", () => {
       providers: ["model-provider"],
       channels: ["chat"],
     },
-  ])("reads old and capability-enriched version summaries: %j", (capabilities) => {
+    {
+      homepage: "https://plugin.example/",
+      privacyPolicyUrl: "https://plugin.example/privacy",
+      termsOfServiceUrl: "https://plugin.example/terms",
+    },
+  ])("reads old and enriched version summaries: %j", (metadata) => {
     const summary = {
       schemaVersion: 1,
       configFields: [],
       mcpServers: [],
       bundledSkills: [],
-      ...capabilities,
+      ...metadata,
     };
     const response = parseArk(
       ApiV1PackageVersionResponseSchema,

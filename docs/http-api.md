@@ -1184,6 +1184,10 @@ Notes:
 - `version.publication`, when present, contains `kind: "github-actions"`, `repository`, `workflow` (filename), and `runId`. It identifies the workflow that authenticated this publish, not how the artifact was built. Manual publishes and releases with no recorded actor omit the field.
 - Template versions may include bounded `version.templateManifestSummary`; full
   manifests remain only in the exact immutable artifact.
+- For plugins, `version.pluginManifestSummary` can include `homepage`,
+  `privacyPolicyUrl`, and `termsOfServiceUrl`. Each is a canonical HTTPS URL
+  from the release's manifests and is omitted when no valid value is available.
+  See [website and legal link precedence](./publishing.md#add-website-and-legal-links).
 - For bundles, `version.pluginManifestSummary.presentation` can include
   `displayName`, `shortDescription`, and `longDescription`. Starter prompts
   remain in `version.pluginManifestSummary.recommendedPrompts`. These are
