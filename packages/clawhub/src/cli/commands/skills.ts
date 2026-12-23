@@ -888,6 +888,7 @@ export async function cmdUpdate(
       // Check moderation status before proceeding
       if (skillMeta.moderation?.isMalwareBlocked) {
         spinner.fail(`${entry}: blocked as malicious`);
+        process.exitCode = 1;
         console.log("   This skill has been flagged as malware and cannot be updated.");
         continue;
       }
@@ -961,6 +962,7 @@ export async function cmdUpdate(
         );
         if (!latestInstall.ok) {
           spinner.fail(`${entry}: ${latestInstall.message}`);
+          process.exitCode = 1;
           continue;
         }
         if (latestInstall.installKind === "github") {
@@ -1077,6 +1079,7 @@ export async function cmdUpdate(
 
       if (!latest) {
         spinner.fail(`${entry}: not found`);
+        process.exitCode = 1;
         continue;
       }
 

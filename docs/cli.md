@@ -242,6 +242,7 @@ A completed replacement stays installed if deleting its old backup fails. The le
 - Pinned skills are never updated by `--force`.
 - `update <skill>` fails fast for pinned skills and tells you to run `clawhub unpin <skill>` first.
 - `update --all` skips pinned slugs and prints a summary of what stayed frozen.
+- Exits with code 1 when ClawHub blocks an update or no version is found.
 
 ### `skill publish <path>`
 
