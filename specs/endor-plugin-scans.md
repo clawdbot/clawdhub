@@ -37,12 +37,15 @@ releases whose Endor result is missing or `failed` (see
 - A scanner failure or timeout is saved as `failed` with a generic reason. It
   does not fail or immediately retry the job; the backfill cron re-enqueues it
   later, and owners or admins can request a rescan.
-- Proven resource exhaustion is the exception: when container-level OOM
-  evidence tied to the scan exists — the wrapper's cgroup `oom_kill` delta
-  line, or Docker `State.OOMKilled` for the exact container — the result is
+- Proven resource exhaustion is the exception: when container-cap OOM
+  evidence tied to the scan exists — the wrapper's cgroup cap+`oom_kill` delta
+  line (requiring v2 `oom` or v1 `failcnt` AND `oom_kill` to increase on a
+  failing exit, so host-wide OOM kills below the container cap stay `failed`),
+  or Docker `State.OOMKilled` for the exact container — the result is
   saved as `skipped` with a reason naming the limit, while the scanner-stage
   failure count still records that Endor died. A bare SIGKILL (exit 137,
-  e.g. an operator stop below the cap) proves nothing and stays `failed`.
+  e.g. an operator stop or host memory pressure below the cap) proves nothing
+  and stays `failed`.
   Backfill only re-enqueues missing or `failed` reports, so an unchanged
   artifact is not retried under the same cap on every pass. A manual rescan
   still re-runs Endor, e.g. after the cap changes.

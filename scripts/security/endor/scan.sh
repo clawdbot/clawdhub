@@ -80,14 +80,22 @@ git -C "$scan_root" add --all --force
 git -C "$scan_root" commit -q --allow-empty -m "ClawScan scan snapshot"
 git -C "$scan_root" remote add origin "$source_url"
 cd "$scan_root"
-oom_kill_count() {
+cgroup_oom_counters() {
   if [ -r /sys/fs/cgroup/memory.events ]; then
-    awk '$1 == "oom_kill" { print $2 }' /sys/fs/cgroup/memory.events
-  elif [ -r /sys/fs/cgroup/memory/memory.oom_control ]; then
-    awk '$1 == "oom_kill" { print $2 }' /sys/fs/cgroup/memory/memory.oom_control
+    awk '
+      $1 == "oom" { cap = $2; has_cap = 1 }
+      $1 == "oom_kill" { kill = $2; has_kill = 1 }
+      END { if (has_cap && has_kill) printf "oom %s %s\n", cap, kill }
+    ' /sys/fs/cgroup/memory.events
+  elif [ -r /sys/fs/cgroup/memory/memory.failcnt ] && [ -r /sys/fs/cgroup/memory/memory.oom_control ]; then
+    cap=$(cat /sys/fs/cgroup/memory/memory.failcnt)
+    kill=$(awk '$1 == "oom_kill" { print $2 }' /sys/fs/cgroup/memory/memory.oom_control)
+    if [ -n "$cap" ] && [ -n "$kill" ]; then
+      printf 'failcnt %s %s\n' "$cap" "$kill"
+    fi
   fi
 }
-oom_kill_before=$(oom_kill_count || true)
+oom_before=$(cgroup_oom_counters || true)
 report=$(mktemp)
 diagnostic=$(mktemp)
 status_file=$(mktemp)
@@ -99,19 +107,31 @@ status_file=$(mktemp)
   printf '%s\n' "$status" >"$status_file"
 } 2>&1 | tee "$diagnostic" >&2
 status=$(cat "$status_file")
-# Container-level OOM evidence: the cgroup oom_kill counter only moves when
-# the kernel OOM-kills a process in this container, unlike a bare SIGKILL
-# (operator stop / daemon restart). Emit the delta so the worker can tell a
-# memory-limit kill from any other 137. Best effort across cgroup v2/v1.
-oom_kill_after=$(oom_kill_count)
-case "$oom_kill_before:$oom_kill_after" in
-  *[!0-9:]* | :* | *:) ;;
-  *)
-    if [ "$oom_kill_after" -gt "$oom_kill_before" ]; then
-      echo "Endor OOM-killed (cgroup oom_kill $oom_kill_before->$oom_kill_after)" >&2
+# Container-cap OOM evidence: Linux increments oom_kill on host-wide OOM kills
+# too, even when this container is below memory.max. Require both the cgroup
+# cap counter (v2 memory.events oom, or v1 memory.failcnt) and oom_kill to
+# increase on a failing exit so transient host pressure stays retryable.
+if [ "$status" != "0" ] && [ "$status" != "128" ] && [ -n "$oom_before" ]; then
+  oom_after=$(cgroup_oom_counters || true)
+  if [ -n "$oom_after" ]; then
+    read -r cap_kind_before cap_before kill_before <<EOF || true
+$oom_before
+EOF
+    read -r cap_kind_after cap_after kill_after <<EOF || true
+$oom_after
+EOF
+    if [ -n "${cap_kind_before:-}" ] && [ "$cap_kind_before" = "${cap_kind_after:-}" ]; then
+      case "$cap_before:$cap_after:$kill_before:$kill_after" in
+        *[!0-9:]* | :* | *: | *::*) ;;
+        *)
+          if [ "$cap_after" -gt "$cap_before" ] && [ "$kill_after" -gt "$kill_before" ]; then
+            echo "Endor OOM-killed (cgroup $cap_kind_after $cap_before->$cap_after oom_kill $kill_before->$kill_after)" >&2
+          fi
+          ;;
+      esac
     fi
-    ;;
-esac
+  fi
+fi
 # A successful scan with no findings can emit nothing; the worker requires JSON.
 # Endor's 128 means policy findings; analysis failures must still fail the scanner.
 node - "$status" "$report" "$diagnostic" <<'JS'

@@ -70,19 +70,29 @@ export type EndorCommandDiagnostic = {
 };
 
 // Exit 137 is SIGKILL, which alone does not prove memory exhaustion: an
-// operator stop or daemon restart below the cap also returns 137, and that
-// artifact could succeed on retry. Terminal classification therefore needs
-// container-level OOM evidence tied to this scan: either the wrapper's
-// cgroup oom_kill delta line (scripts/security/endor/scan.sh, covering an
+// operator stop, daemon restart, or host-wide OOM kill below the container cap
+// can also return 137, and that artifact could succeed on retry. Terminal
+// classification therefore needs container-cap OOM evidence tied to this scan:
+// either the wrapper's cgroup cap+oom_kill delta line (scripts/security/endor/scan.sh,
+// requiring v2 `oom` or v1 `failcnt` AND `oom_kill` to increase, covering an
 // endorctl kill the wrapper flattens to exit 1) or Docker's State.OOMKilled
 // for the exact container (covering a kill of the container itself, read via
-// inspect before removal). A bare 137 stays a retryable failure.
+// inspect before removal). Bare 137 or oom_kill-only lines stay retryable.
+const CGROUP_OOM_MARKER =
+  /^Endor OOM-killed \(cgroup (?:oom|failcnt) (\d+)->(\d+) oom_kill (\d+)->(\d+)\)$/m;
+
 export function isEndorResourceExhaustion(
   error: unknown,
   containerOomKilled: boolean,
 ): boolean {
   if (!(error instanceof CommandFailure) || error.timedOut) return false;
-  if (/^Endor OOM-killed \(cgroup oom_kill \d+->\d+\)$/m.test(error.stderr)) return true;
+  const match = CGROUP_OOM_MARKER.exec(error.stderr);
+  if (match) {
+    const [, capBefore, capAfter, killBefore, killAfter] = match;
+    if (BigInt(capAfter) > BigInt(capBefore) && BigInt(killAfter) > BigInt(killBefore)) {
+      return true;
+    }
+  }
   return containerOomKilled && error.exitCode === 137;
 }
 

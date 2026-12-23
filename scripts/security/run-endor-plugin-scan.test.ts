@@ -241,10 +241,17 @@ describe("runEndorPluginScan", () => {
 
   it.each([
     {
-      name: "the wrapper cgroup oom_kill delta",
-      // scan.sh flattens endorctl's kill to exit 1 and records the cgroup
-      // oom_kill delta: container-level evidence, not a bare SIGKILL.
-      stderr: "Killed\nEndor exited 137\nEndor OOM-killed (cgroup oom_kill 0->1)\n",
+      name: "the wrapper cgroup v2 oom + oom_kill deltas",
+      // scan.sh flattens endorctl's kill to exit 1 and records both the cgroup
+      // cap counter (oom) and oom_kill deltas: container-cap evidence, not a
+      // bare SIGKILL or host-wide OOM kill below memory.max.
+      stderr: "Killed\nEndor exited 137\nEndor OOM-killed (cgroup oom 0->1 oom_kill 0->1)\n",
+      exit: "1",
+      inspect: "false\n",
+    },
+    {
+      name: "the wrapper cgroup v1 failcnt + oom_kill deltas",
+      stderr: "Killed\nEndor exited 137\nEndor OOM-killed (cgroup failcnt 0->1 oom_kill 0->1)\n",
       exit: "1",
       inspect: "false\n",
     },
@@ -286,6 +293,16 @@ describe("runEndorPluginScan", () => {
     {
       name: "a wrapper 137 without cgroup evidence",
       stderr: "Killed\nEndor exited 137\n",
+      exit: "1",
+    },
+    {
+      name: "an oom_kill-only marker without a cap counter delta (host-wide OOM)",
+      stderr: "Killed\nEndor exited 137\nEndor OOM-killed (cgroup oom_kill 0->1)\n",
+      exit: "1",
+    },
+    {
+      name: "a wrapper marker whose cgroup cap counter did not increase",
+      stderr: "Killed\nEndor exited 137\nEndor OOM-killed (cgroup oom 0->0 oom_kill 0->1)\n",
       exit: "1",
     },
   ])(
