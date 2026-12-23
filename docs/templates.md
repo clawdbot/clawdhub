@@ -140,8 +140,12 @@ versions can reject Templates that use this field.
 
 Keep native agent settings directly under `agent` in the same `CLAW.md` frontmatter.
 Supported groups are `groupChat`, `sandbox`, `tools`, `memory`, `heartbeat`, and
-`humanDelay`, alongside identity and purpose. `tools.profile` remains a native tool
-policy selection; bounded tool-grant and memory-consent checks still apply.
+`humanDelay`, alongside identity and purpose.
+
+For a new Template, omit `agent.tools` unless the user explicitly asks for a tool
+policy. The agent inherits the receiving Gateway's tool settings. Describe the
+job in the `CLAW.md` body and declare dependencies under `skills` or `plugins`.
+Don't turn the job or its dependencies into an allowlist or denylist.
 
 `agent.model` may name one preferred model as an exact `provider/model` reference,
 such as `anthropic/claude-sonnet-4-5`. It is a preference, not a requirement:
@@ -153,9 +157,6 @@ Template does not install a provider or supply credentials for it.
 schemaVersion: 1
 agent:
   id: github-triage
-  tools:
-    profile: coding
-    allow: [read]
 plugins:
   - ref: "@acme/issue-tools"
     version: 2.3.4
