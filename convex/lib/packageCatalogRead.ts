@@ -52,6 +52,7 @@ export type PublicPackageListItem = {
   latestVersion: string | null;
   categories?: string[];
   topics?: string[];
+  capabilities?: string[];
   featuredAt?: number;
   trending24h?: { downloads: number; installs: number; windowStart: number; windowEnd: number };
   verificationTier: PackageVerificationTier | null;
@@ -222,12 +223,31 @@ async function resolvePackageListStats(ctx: DbReaderCtx, digest: PackageDigestLi
 }
 
 type PackageListReadCache = {
+  capabilities: Map<Id<"packages">, Promise<string[]>>;
   publishers: Map<Id<"publishers">, Promise<Doc<"publishers"> | null>>;
   officialPublishers: Map<Id<"publishers">, Promise<boolean>>;
 };
 
 export function createPackageListReadCache(): PackageListReadCache {
-  return { publishers: new Map(), officialPublishers: new Map() };
+  return { capabilities: new Map(), publishers: new Map(), officialPublishers: new Map() };
+}
+
+// Package-index and leaderboard reads start with a bare package, not a facet row.
+// The by-package digest holds the same complete set as its capability memberships.
+export function readPackageCapabilities(
+  ctx: DbReaderCtx,
+  id: Id<"packages">,
+  cache?: PackageListReadCache,
+) {
+  const capabilities =
+    cache?.capabilities.get(id) ??
+    ctx.db
+      .query("packageSearchDigest")
+      .withIndex("by_package", (q) => q.eq("packageId", id))
+      .unique()
+      .then((row) => row?.capabilitySlugs ?? []);
+  cache?.capabilities.set(id, capabilities);
+  return capabilities;
 }
 
 function readPackagePublisher(
@@ -330,6 +350,9 @@ export async function toPublicPackageListItem(
     createdAt: digest.createdAt,
     updatedAt: digest.updatedAt,
     latestVersion: digest.latestVersion ?? null,
+    ...(digest.family === "code-plugin" || digest.family === "bundle-plugin"
+      ? { capabilities: digest.capabilitySlugs ?? [] }
+      : {}),
     categories: digest.categories,
     topics: digest.topics,
     ...(featuredAt === undefined ? {} : { featuredAt }),
@@ -373,11 +396,8 @@ export async function packageMatchesListFilters(
   if (args.topic && !getCatalogTopicSlugs(pkg.topics).includes(args.topic)) return false;
   if (args.capabilities?.length) {
     // Trending reads its fixed leaderboard, then checks membership by package ID.
-    const digest = await ctx.db
-      .query("packageSearchDigest")
-      .withIndex("by_package", (q) => q.eq("packageId", pkg._id))
-      .unique();
-    if (args.capabilities.some((slug) => !digest?.capabilitySlugs?.includes(slug))) return false;
+    const slugs = await readPackageCapabilities(ctx, pkg._id, cache);
+    if (args.capabilities.some((slug) => !slugs.includes(slug))) return false;
   }
   return await matchesCatalogOfficial(ctx, pkg, args.isOfficial, cache);
 }
@@ -420,6 +440,9 @@ export async function toPublicPackageListItemFromPackage(
     createdAt: pkg.createdAt,
     updatedAt: pkg.updatedAt,
     latestVersion: pkg.latestVersionSummary?.version ?? null,
+    ...(pkg.family === "code-plugin" || pkg.family === "bundle-plugin"
+      ? { capabilities: await readPackageCapabilities(ctx, pkg._id, cache) }
+      : {}),
     categories: catalogMetadata.categories,
     topics: catalogMetadata.topics,
     verificationTier: pkg.verification?.tier ?? null,

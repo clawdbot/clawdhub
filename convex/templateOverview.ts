@@ -1,9 +1,9 @@
 import { TEMPLATE_CATEGORY_DEFINITIONS } from "clawhub-schema/catalogMetadata";
 import { getPluginDiscoveryExclusion } from "clawhub-schema/pluginCategories";
 import { v } from "convex/values";
-import type { Doc, Id } from "./_generated/dataModel";
 import { internalQuery } from "./_generated/server";
 import {
+  createPackageListReadCache,
   digestMatchesFilters,
   isTemplateCatalogPublisherAvailable,
   toPublicPackageListItem,
@@ -61,10 +61,7 @@ export const get = internalQuery({
     if (digests.length > maximumRows || badges.length > maximumRows) {
       return { complete: false, featured: [], sections: [] };
     }
-    const cache = {
-      publishers: new Map<Id<"publishers">, Promise<Doc<"publishers"> | null>>(),
-      officialPublishers: new Map<Id<"publishers">, Promise<boolean>>(),
-    };
+    const cache = createPackageListReadCache();
     const candidates = digests.filter((digest) => digestMatchesFilters(digest, {}));
     // Each projection may open several independent reads. Bound both phases well
     // below Convex's concurrent-I/O ceiling even at the full 1,000-row cap.

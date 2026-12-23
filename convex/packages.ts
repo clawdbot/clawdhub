@@ -108,6 +108,7 @@ import { verifyOpenClawPublishAuthorization } from "./lib/openClawPublishAuthori
 import { getPackageReleaseArtifactSha256, packageArtifactSummary } from "./lib/packageArtifacts";
 import {
   createPackageListReadCache,
+  readPackageCapabilities,
   matchesCatalogOfficial,
   packageMatchesListFilters,
   toPublicPackageListItemFromPackage,
@@ -3771,6 +3772,7 @@ export const listPageForViewerInternal = internalQuery({
     highlightedOnly: v.optional(v.boolean()),
     category: v.optional(v.string()),
     capabilities: v.optional(v.array(v.string())),
+    capabilityIndex: v.optional(v.boolean()),
     topic: v.optional(v.string()),
     officialFirst: v.optional(v.boolean()),
     excludedScanStatuses: v.optional(v.array(packageListScanStatusValidator)),
@@ -3970,6 +3972,14 @@ async function listStablePackageDiscoveryPage(
     cursor.sources[candidate.family].key = candidate.key;
     if (!(await digestMatchesSearchFilters(ctx, digest, args, readCache))) continue;
     if (!(await canViewerReadPackage(ctx, digest, args.viewerUserId, membershipCache))) continue;
+    if (
+      sort !== "updated" &&
+      sort !== "created" &&
+      (digest.family === "code-plugin" || digest.family === "bundle-plugin")
+    ) {
+      // Metric indexes above project a raw package, not a stored search digest.
+      digest.capabilitySlugs = await readPackageCapabilities(ctx, digest.packageId, readCache);
+    }
     page.push(await toPublicPackageListItem(ctx, digest, undefined, readCache));
   }
   for (const source of familyPages) {
@@ -3994,6 +4004,7 @@ async function listPackagePageImpl(
     highlightedOnly?: boolean;
     category?: string;
     capabilities?: string[];
+    capabilityIndex?: boolean;
     topic?: string;
     officialFirst?: boolean;
     excludedScanStatuses?: PackageListScanStatus[];
@@ -4327,7 +4338,7 @@ async function listPackagePageImpl(
   }
 
   const buildDigestQuery = () =>
-    capability && family && !category
+    capability && family && (!category || args.capabilityIndex)
       ? buildCapabilityDigestQuery(ctx, family, capability, effectiveDigestSort)
       : topic
         ? buildPackageTopicDigestQuery(ctx, {
@@ -4361,7 +4372,7 @@ async function listPackagePageImpl(
       MAX_PUBLIC_LIST_PAGE_SIZE,
       pageOffset > 0 && pageSize
         ? Math.max(pageSize, pageOffset + targetCount)
-        : family === "claw"
+        : family === "claw" || capability
           ? MAX_PUBLIC_LIST_PAGE_SIZE
           : effectiveOfficial
             ? Math.max(effectivePageSize, targetCount * 5, 50)

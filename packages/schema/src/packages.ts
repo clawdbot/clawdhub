@@ -167,6 +167,7 @@ const PackageListItemFields = {
   latestVersion: "string|null?",
   categories: "string[]?",
   topics: "string[]?",
+  capabilities: "string[]?",
   featuredAt: "number?",
   trending24h: type({
     downloads: "number",

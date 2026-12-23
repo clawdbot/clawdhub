@@ -758,6 +758,9 @@ function decodeMultiPluginCursor(
     const recommendedFallbackValue = readObjectField(parsed, "recommendedFallback");
     const resetLegacyInstallCursorState = recommendedFallbackValue === "installs";
     return {
+      ...(readObjectField(parsed, "capabilityIndex") === true
+        ? { capabilityIndex: true as const }
+        : {}),
       codePlugins: resetLegacyInstallCursorState
         ? defaultCatalogSourceCursorState()
         : normalizeCatalogSourceCursorState(readObjectField(parsed, "codePlugins")),
@@ -1092,6 +1095,63 @@ async function parseMultipartPackagePublish(
   return { ...metadata, files };
 }
 
+type CatalogWindow<T> = { page: T[]; isDone: boolean; continueCursor: string | null };
+type WindowOptions = { cursor: string | null; numItems: number };
+const MAX_CAPABILITY_WINDOWS = 64;
+const CAPABILITY_WINDOW_PREFIX = "pkgcapwindow:";
+class CapabilityScanBudgetExceeded extends Error {}
+
+// Curated and fixed-family readers may return sparse internal windows. Keep the
+// native cursor plus the offset in any unconsumed window (not a list of results).
+async function readSingleCatalogPage<T>(
+  opts: WindowOptions,
+  filtered: boolean,
+  read: (opts: WindowOptions) => Promise<CatalogWindow<T>>,
+  preserveCursor = false,
+) {
+  if (!filtered) return read(opts);
+  if (preserveCursor) {
+    // Keep the curated cursor's validated scope, tier, and pin/group boundary intact.
+    const items: T[] = [];
+    let cursor = opts.cursor;
+    for (let i = 0; i < MAX_CAPABILITY_WINDOWS; i++) {
+      const window = await read({ cursor, numItems: opts.numItems - items.length });
+      items.push(...window.page);
+      if (window.isDone || items.length === opts.numItems) return { ...window, page: items };
+      cursor = window.continueCursor;
+    }
+    throw new CapabilityScanBudgetExceeded();
+  }
+  const wrapped = opts.cursor?.startsWith(CAPABILITY_WINDOW_PREFIX);
+  const state = wrapped
+    ? normalizeCatalogSourceCursorState(
+        parsePrefixedCursorPayload(opts.cursor, CAPABILITY_WINDOW_PREFIX),
+      )
+    : { ...defaultCatalogSourceCursorState(), cursor: opts.cursor };
+  state.pageSize = Math.max(32, Math.min(100, state.pageSize ?? opts.numItems));
+  const source = initCatalogSource<T>(state);
+  const items = await mergeCatalogSources({
+    limit: opts.numItems,
+    left: {
+      source,
+      fetchPage: async (cursor, numItems) => {
+        if (source.pagesRead > MAX_CAPABILITY_WINDOWS) throw new CapabilityScanBudgetExceeded();
+        const window = await read({ cursor, numItems });
+        return { ...window, continueCursor: window.continueCursor ?? "" };
+      },
+    },
+    right: null,
+    compare: () => 0,
+  });
+  const next = finalizeCatalogSource(source);
+  const done = next.done && !next.offset;
+  return {
+    page: items,
+    isDone: done,
+    continueCursor: done ? null : CAPABILITY_WINDOW_PREFIX + JSON.stringify(next),
+  };
+}
+
 async function listPackages(
   ctx: ActionCtx,
   request: Request,
@@ -1189,20 +1249,26 @@ async function listPackages(
         rate.headers,
       );
     }
-    const result = await runQueryRef<{
-      page: CatalogListItem[];
-      isDone: boolean;
-      continueCursor: string;
-    }>(ctx, internalRefs.packages.listPluginDiscoveryCategoryInternal, {
-      category: resolvePluginCategoryFilter(rawCategory),
-      family: effectiveFamily,
-      channel: channelParam.value,
-      isOfficial: isOfficial.value,
-      topic,
-      ...capabilityFilter,
-      excludedScanStatuses: excludedScanStatuses.value,
-      paginationOpts: { cursor: rawCursor, numItems: limit },
-    });
+    const result = await readSingleCatalogPage(
+      { cursor: rawCursor, numItems: limit },
+      !!capabilitySlugs.length,
+      (paginationOpts) =>
+        runQueryRef<CatalogWindow<CatalogListItem>>(
+          ctx,
+          internalRefs.packages.listPluginDiscoveryCategoryInternal,
+          {
+            category: resolvePluginCategoryFilter(rawCategory),
+            family: effectiveFamily,
+            channel: channelParam.value,
+            isOfficial: isOfficial.value,
+            topic,
+            ...capabilityFilter,
+            excludedScanStatuses: excludedScanStatuses.value,
+            paginationOpts,
+          },
+        ),
+      true,
+    );
     return json(
       {
         items: result.page,
@@ -1390,22 +1456,27 @@ async function listPackages(
   }
 
   if (!effectiveFamily && options?.pluginFamilies?.length && highlightedOnly) {
-    const result = await runQueryRef<{
-      page: CatalogListItem[];
-      isDone: boolean;
-      continueCursor: string | null;
-    }>(ctx, internalRefs.packages.listPageForViewerInternal, {
-      families: options.pluginFamilies,
-      channel: channelParam.value,
-      isOfficial: isOfficial.value,
-      highlightedOnly: true,
-      category,
-      topic,
-      ...capabilityFilter,
-      excludedScanStatuses: excludedScanStatuses.value,
-      viewerUserId: viewerUserId ?? undefined,
-      paginationOpts: { cursor: rawCursor, numItems: limit },
-    });
+    const result = await readSingleCatalogPage(
+      { cursor: rawCursor, numItems: limit },
+      !!capabilitySlugs.length,
+      (paginationOpts) =>
+        runQueryRef<CatalogWindow<CatalogListItem>>(
+          ctx,
+          internalRefs.packages.listPageForViewerInternal,
+          {
+            families: options.pluginFamilies,
+            channel: channelParam.value,
+            isOfficial: isOfficial.value,
+            highlightedOnly: true,
+            category,
+            topic,
+            ...capabilityFilter,
+            excludedScanStatuses: excludedScanStatuses.value,
+            viewerUserId: viewerUserId ?? undefined,
+            paginationOpts,
+          },
+        ),
+    );
     return json(
       {
         items: result.page,
@@ -1462,8 +1533,19 @@ async function listPackages(
       ? await runQueryRef<number | null>(ctx, internalRefs.packages.countPublicPluginsInternal, {})
       : null;
     const decodedCursor = decodePluginCatalogCursor(cursor);
+    // Existing aggregate cursors may contain offsets into a category-index window.
+    // Keep them on that index until exhausted; only fresh filtered traversals switch.
+    const capabilityIndex =
+      !!capabilitySlugs.length &&
+      !officialFirst.value &&
+      (!cursor || decodedCursor.capabilityIndex);
+    let capabilityWindows = 0;
     const codePluginSource = initCatalogSource<CatalogListItem>(decodedCursor.codePlugins);
     const bundlePluginSource = initCatalogSource<CatalogListItem>(decodedCursor.bundlePlugins);
+    if (capabilitySlugs.length) {
+      for (const source of [codePluginSource, bundlePluginSource])
+        source.state.pageSize = Math.min(100, Math.max(limit, source.state.pageSize ?? limit));
+    }
     const isFreshRecommendedRequest = effectiveSort === "recommended" && !cursor;
     const hasMissingRecommendationScores = isFreshRecommendedRequest
       ? await runQueryRef<boolean>(
@@ -1487,6 +1569,8 @@ async function listPackages(
       pageCursor: string | null,
       numItems: number,
     ) => {
+      if (capabilitySlugs.length && ++capabilityWindows > MAX_CAPABILITY_WINDOWS)
+        throw new CapabilityScanBudgetExceeded();
       const result = await runQueryRef<{
         page: CatalogListItem[];
         isDone: boolean;
@@ -1499,6 +1583,7 @@ async function listPackages(
         category,
         topic,
         ...capabilityFilter,
+        ...(capabilityIndex ? { capabilityIndex: true } : {}),
         officialFirst: officialFirst.value,
         excludedScanStatuses: excludedScanStatuses.value,
         sort: pluginListSort,
@@ -1515,7 +1600,7 @@ async function listPackages(
     const items = await mergeCatalogSources({
       limit,
       maxPagesPerSource:
-        typeof isOfficial.value === "boolean" || officialFirst.value || capabilitySlugs.length
+        !capabilitySlugs.length && (typeof isOfficial.value === "boolean" || officialFirst.value)
           ? MAX_OFFICIAL_FILTER_PAGES_PER_SOURCE
           : undefined,
       left: options.pluginFamilies.includes("code-plugin")
@@ -1538,6 +1623,7 @@ async function listPackages(
     });
 
     const nextState = {
+      ...(capabilityIndex ? { capabilityIndex: true as const } : {}),
       codePlugins: finalizeCatalogSource(codePluginSource),
       bundlePlugins: finalizeCatalogSource(bundlePluginSource),
       recommendedFallback,
@@ -1567,24 +1653,29 @@ async function listPackages(
   }
 
   const cursor = isLegacyInstallSortRequest ? decodeLegacyInstallPageCursor(rawCursor) : rawCursor;
-  const result = await runQueryRef<{
-    page: unknown[];
-    isDone: boolean;
-    continueCursor: string | null;
-  }>(ctx, internalRefs.packages.listPageForViewerInternal, {
-    family: effectiveFamily,
-    channel: channelParam.value,
-    isOfficial: isOfficial.value,
-    highlightedOnly: highlightedOnly || undefined,
-    category,
-    topic,
-    ...capabilityFilter,
-    officialFirst: officialFirst.value,
-    excludedScanStatuses: excludedScanStatuses.value,
-    sort: effectiveSort,
-    viewerUserId: viewerUserId ?? undefined,
-    paginationOpts: { cursor, numItems: limit },
-  } satisfies PackageListQueryArgs);
+  const result = await readSingleCatalogPage(
+    { cursor, numItems: limit },
+    !!capabilitySlugs.length,
+    (paginationOpts) =>
+      runQueryRef<CatalogWindow<CatalogListItem>>(
+        ctx,
+        internalRefs.packages.listPageForViewerInternal,
+        {
+          family: effectiveFamily,
+          channel: channelParam.value,
+          isOfficial: isOfficial.value,
+          highlightedOnly: highlightedOnly || undefined,
+          category,
+          topic,
+          ...capabilityFilter,
+          officialFirst: officialFirst.value,
+          excludedScanStatuses: excludedScanStatuses.value,
+          sort: effectiveSort,
+          viewerUserId: viewerUserId ?? undefined,
+          paginationOpts,
+        } satisfies PackageListQueryArgs,
+      ),
+  );
   return json(
     {
       items: result.page,
@@ -2020,11 +2111,17 @@ export async function exportPluginsV1Handler(ctx: ActionCtx, request: Request) {
 }
 
 export async function listPluginsV1Handler(ctx: ActionCtx, request: Request) {
-  return await listPackages(ctx, request, undefined, {
-    defaultSort: "recommended",
-    includeSkills: false,
-    pluginFamilies: ["code-plugin", "bundle-plugin"],
-  });
+  try {
+    return await listPackages(ctx, request, undefined, {
+      defaultSort: "recommended",
+      includeSkills: false,
+      pluginFamilies: ["code-plugin", "bundle-plugin"],
+    });
+  } catch (error) {
+    if (error instanceof CapabilityScanBudgetExceeded)
+      return text("Capability page exceeded the catalog read budget", 503);
+    throw error;
+  }
 }
 
 export async function listCodePluginsV1Handler(ctx: ActionCtx, request: Request) {

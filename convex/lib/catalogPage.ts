@@ -20,6 +20,7 @@ export type UnifiedCatalogCursorState = {
 };
 
 export type PluginCatalogCursorState = {
+  capabilityIndex?: true;
   codePlugins: CatalogSourceCursorState;
   bundlePlugins: CatalogSourceCursorState;
   recommendedFallback?: RecommendedFallbackSort;
