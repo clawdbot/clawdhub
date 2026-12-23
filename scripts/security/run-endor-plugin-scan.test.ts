@@ -241,17 +241,12 @@ describe("runEndorPluginScan", () => {
 
   it.each([
     {
-      name: "the wrapper cgroup v2 oom + oom_kill deltas",
-      // scan.sh flattens endorctl's kill to exit 1 and records both the cgroup
-      // cap counter (oom) and oom_kill deltas: container-cap evidence, not a
-      // bare SIGKILL or host-wide OOM kill below memory.max.
-      stderr: "Killed\nEndor exited 137\nEndor OOM-killed (cgroup oom 0->1 oom_kill 0->1)\n",
-      exit: "1",
-      inspect: "false\n",
-    },
-    {
-      name: "the wrapper cgroup v1 failcnt + oom_kill deltas",
-      stderr: "Killed\nEndor exited 137\nEndor OOM-killed (cgroup failcnt 0->1 oom_kill 0->1)\n",
+      name: "the wrapper memory-cap line",
+      // scan.sh flattens endorctl's kill to exit 1 and records cap-specific
+      // evidence: this container's own cgroup cap counter and oom_kill both
+      // moved. An oom_kill-only delta is not evidence (see below).
+      stderr:
+        "Killed\nEndor exited 137\nEndor OOM-killed at container memory cap (cgroup cap 0->1, oom_kill 0->1)\n",
       exit: "1",
       inspect: "false\n",
     },
@@ -296,13 +291,10 @@ describe("runEndorPluginScan", () => {
       exit: "1",
     },
     {
-      name: "an oom_kill-only marker without a cap counter delta (host-wide OOM)",
+      // A host-wide OOM below the cap moves oom_kill alone; the old
+      // oom_kill-only line (pre-cap-evidence wrapper) must stay retryable.
+      name: "a wrapper 137 with an oom_kill-only delta",
       stderr: "Killed\nEndor exited 137\nEndor OOM-killed (cgroup oom_kill 0->1)\n",
-      exit: "1",
-    },
-    {
-      name: "a wrapper marker whose cgroup cap counter did not increase",
-      stderr: "Killed\nEndor exited 137\nEndor OOM-killed (cgroup oom 0->0 oom_kill 0->1)\n",
       exit: "1",
     },
   ])(
@@ -357,6 +349,39 @@ describe("runEndorPluginScan", () => {
     expect(message).toContain("Endor scan exited 17");
     expect(message.includes("Endor container removal also failed")).toBe(scenario.recorded);
   });
+
+  it.each([
+    {
+      removal: "already removed",
+      stderr: "Error response from daemon: No such container: x\n",
+      recorded: false,
+    },
+    {
+      removal: "failing",
+      stderr: "Error response from daemon: cannot remove container: daemon busy\n",
+      recorded: true,
+    },
+  ])(
+    "keeps the report and records only real removal failures after a successful scan when the container is $removal",
+    async (scenario) => {
+      const workspace = await tempDir();
+      await packageRoot(workspace);
+      await writeFile(join(workspace, "docker-run-stdout"), report());
+      await writeFile(join(workspace, "docker-rm-stderr"), scenario.stderr);
+      const diagnostics: Array<Partial<EndorCommandDiagnostic>> = [];
+      await expect(
+        runScan(workspace, {}, (next) => diagnostics.push(next)),
+      ).resolves.toMatchObject({ status: "completed" });
+      const merged = Object.assign({}, ...diagnostics);
+      expect(merged.exitCode).toBe(0);
+      // The cleanup failure is operator-visible in the diagnostic, without
+      // the error field that would count a scanner-stage failure.
+      expect(merged.error).toBeUndefined();
+      expect((merged.stderr ?? "").includes("Endor container removal failed")).toBe(
+        scenario.recorded,
+      );
+    },
+  );
 
   it("lets the container user read files the artifact stored as owner-only", async () => {
     const workspace = await tempDir();

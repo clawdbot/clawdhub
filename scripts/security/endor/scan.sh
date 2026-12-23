@@ -80,22 +80,40 @@ git -C "$scan_root" add --all --force
 git -C "$scan_root" commit -q --allow-empty -m "ClawScan scan snapshot"
 git -C "$scan_root" remote add origin "$source_url"
 cd "$scan_root"
-cgroup_oom_counters() {
-  if [ -r /sys/fs/cgroup/memory.events ]; then
-    awk '
-      $1 == "oom" { cap = $2; has_cap = 1 }
-      $1 == "oom_kill" { kill = $2; has_kill = 1 }
-      END { if (has_cap && has_kill) printf "oom %s %s\n", cap, kill }
-    ' /sys/fs/cgroup/memory.events
-  elif [ -r /sys/fs/cgroup/memory/memory.failcnt ] && [ -r /sys/fs/cgroup/memory/memory.oom_control ]; then
-    cap=$(cat /sys/fs/cgroup/memory/memory.failcnt)
-    kill=$(awk '$1 == "oom_kill" { print $2 }' /sys/fs/cgroup/memory/memory.oom_control)
-    if [ -n "$cap" ] && [ -n "$kill" ]; then
-      printf 'failcnt %s %s\n' "$cap" "$kill"
-    fi
-  fi
+# Cap-specific OOM evidence for this scan's own cgroup. oom_kill alone is
+# not enough: a host-wide OOM can kill a process in this container while it
+# is below its memory cap and still increment oom_kill. The cap counter
+# only moves when this cgroup's own limit is hit (cgroup v2 memory.events
+# "oom"; cgroup v1 memory.failcnt), so terminal evidence requires both
+# counters to move. Resolve the scan's own cgroup from /proc/self/cgroup:
+# the fixed mount root is the host root under Docker's v1 host cgroup
+# namespace, not this container. Unreadable counters mean no evidence and
+# the failure stays retryable.
+memory_counters() {
+  while IFS=: read -r _ controllers cgroup_path; do
+    case ",$controllers," in
+      ,,)
+        events="/sys/fs/cgroup${cgroup_path%/}/memory.events"
+        if [ -r "$events" ]; then
+          awk '$1 == "oom" { cap = $2 } $1 == "oom_kill" { kill = $2 }
+               END { if (cap != "" && kill != "") print cap, kill }' "$events"
+        fi
+        return
+        ;;
+      *,memory,*)
+        dir="/sys/fs/cgroup/memory${cgroup_path%/}"
+        if [ -r "$dir/memory.failcnt" ] && [ -r "$dir/memory.oom_control" ]; then
+          kill=$(awk '$1 == "oom_kill" { print $2 }' "$dir/memory.oom_control")
+          if [ -n "$kill" ]; then
+            printf '%s %s\n' "$(cat "$dir/memory.failcnt")" "$kill"
+          fi
+        fi
+        return
+        ;;
+    esac
+  done < /proc/self/cgroup
 }
-oom_before=$(cgroup_oom_counters || true)
+counters_before=$(memory_counters || true)
 report=$(mktemp)
 diagnostic=$(mktemp)
 status_file=$(mktemp)
@@ -107,30 +125,27 @@ status_file=$(mktemp)
   printf '%s\n' "$status" >"$status_file"
 } 2>&1 | tee "$diagnostic" >&2
 status=$(cat "$status_file")
-# Container-cap OOM evidence: Linux increments oom_kill on host-wide OOM kills
-# too, even when this container is below memory.max. Require both the cgroup
-# cap counter (v2 memory.events oom, or v1 memory.failcnt) and oom_kill to
-# increase on a failing exit so transient host pressure stays retryable.
-if [ "$status" != "0" ] && [ "$status" != "128" ] && [ -n "$oom_before" ]; then
-  oom_after=$(cgroup_oom_counters || true)
-  if [ -n "$oom_after" ]; then
-    read -r cap_kind_before cap_before kill_before <<EOF || true
-$oom_before
-EOF
-    read -r cap_kind_after cap_after kill_after <<EOF || true
-$oom_after
-EOF
-    if [ -n "${cap_kind_before:-}" ] && [ "$cap_kind_before" = "${cap_kind_after:-}" ]; then
-      case "$cap_before:$cap_after:$kill_before:$kill_after" in
-        *[!0-9:]* | :* | *: | *::*) ;;
-        *)
-          if [ "$cap_after" -gt "$cap_before" ] && [ "$kill_after" -gt "$kill_before" ]; then
-            echo "Endor OOM-killed (cgroup $cap_kind_after $cap_before->$cap_after oom_kill $kill_before->$kill_after)" >&2
-          fi
-          ;;
-      esac
-    fi
-  fi
+# Emit terminal evidence only when endorctl was SIGKILLed and both the cap
+# counter and oom_kill moved during this scan: this container hit its own
+# memory limit. A host-wide OOM below the cap moves oom_kill alone and
+# stays a retryable failure, as does a bare SIGKILL (operator stop /
+# daemon restart).
+counters_after=$(memory_counters || true)
+case "$counters_before" in *' '*) ;; *) counters_before='' ;; esac
+case "$counters_after" in *' '*) ;; *) counters_after='' ;; esac
+if [ "$status" -eq 137 ] && [ -n "$counters_before" ] && [ -n "$counters_after" ]; then
+  cap_before=${counters_before%% *}
+  kill_before=${counters_before##* }
+  cap_after=${counters_after%% *}
+  kill_after=${counters_after##* }
+  case "$cap_before$kill_before$cap_after$kill_after" in
+    '' | *[!0-9]*) ;;
+    *)
+      if [ "$cap_after" -gt "$cap_before" ] && [ "$kill_after" -gt "$kill_before" ]; then
+        echo "Endor OOM-killed at container memory cap (cgroup cap $cap_before->$cap_after, oom_kill $kill_before->$kill_after)" >&2
+      fi
+      ;;
+  esac
 fi
 # A successful scan with no findings can emit nothing; the worker requires JSON.
 # Endor's 128 means policy findings; analysis failures must still fail the scanner.
