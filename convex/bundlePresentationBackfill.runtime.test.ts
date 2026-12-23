@@ -4,6 +4,7 @@ import { convexTest } from "convex-test";
 import { describe, expect, it } from "vitest";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
+import { sha256Hex } from "./lib/hash";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -26,14 +27,16 @@ const ui = {
   defaultPrompt: ["Find a park"],
 };
 
-async function fixture(options: {
-  path: string;
-  raw: Record<string, unknown>;
-  stored?: Record<string, unknown>;
-  mcp?: { text: string; path: string; declaredSize?: number };
-  extraFiles?: Array<{ path: string; text: string }>;
-}) {
-  const t = convexTest(schema, modules);
+async function fixture(
+  options: {
+    path: string;
+    raw: Record<string, unknown>;
+    stored?: Record<string, unknown>;
+    mcp?: { text: string; path: string; declaredSize?: number };
+    extraFiles?: Array<{ path: string; text: string }>;
+  },
+  t = convexTest(schema, modules),
+) {
   const ids = await t.run(async (ctx) => {
     const ownerUserId = await ctx.db.insert("users", { handle: "cartographer" });
     const packageId = await ctx.db.insert("packages", {
@@ -59,8 +62,8 @@ async function fixture(options: {
     async function file(path: string, text: string, declaredSize?: number) {
       const blob = new Blob([text]);
       const storageId = await ctx.storage.store(blob);
-      const metadata = await ctx.db.system.get("_storage", storageId);
-      files.push({ path, storageId, size: declaredSize ?? blob.size, sha256: metadata!.sha256 });
+      const sha256 = await sha256Hex(new Uint8Array(await blob.arrayBuffer()));
+      files.push({ path, storageId, size: declaredSize ?? blob.size, sha256 });
     }
     await file(options.path, JSON.stringify(options.raw));
     await file(
@@ -110,6 +113,211 @@ async function fixture(options: {
     }));
   return { t, read, ...ids };
 }
+
+describe("paged plugin listing-link backfill", () => {
+  const preview = { ...page, linksOnly: true };
+  const applyLinks = { ...preview, dryRun: false, confirm: "backfill-plugin-links" };
+
+  it("resumes in bounded pages even when a family contains a former Template", async () => {
+    const input = { path: "openclaw.plugin.json", raw: { homepage: "https://map.example" } };
+    const { t, packageId } = await fixture(input);
+    await t.run((ctx) => ctx.db.patch(packageId, { templateRankIndexed: true }));
+    for (let i = 1; i < 6; i++) await fixture(input, t);
+    const first = await t.action(backfill, { ...preview, limit: 100 });
+    expect(first).toMatchObject({
+      scannedPackages: 5,
+      changedReleases: 5,
+      patchedReleases: 0,
+      isDone: false,
+    });
+    const last = await t.action(backfill, { ...preview, limit: 100, cursor: first.continueCursor });
+    expect(last).toMatchObject({
+      scannedPackages: 1,
+      changedReleases: 1,
+      patchedReleases: 0,
+      isDone: true,
+    });
+    expect(new Set([...first.samples, ...last.samples].map((row) => row.releaseId)).size).toBe(6);
+  });
+
+  it.each(["code-plugin", "bundle-plugin"] as const)(
+    "patches only listing links on a latest %s release",
+    async (family) => {
+      const { t, read, packageId, releaseId } = await fixture({
+        path: "openclaw.plugin.json",
+        raw: {
+          id: "map",
+          homepage: "https://map.example",
+          privacyPolicyUrl: "http://invalid.example",
+        },
+        extraFiles: [
+          {
+            path: ".codex-plugin/plugin.json",
+            text: JSON.stringify({
+              interface: {
+                websiteURL: "https://codex.example",
+                privacyPolicyURL: "https://map.example/privacy",
+              },
+            }),
+          },
+          {
+            path: ".claude-plugin/plugin.json",
+            text: JSON.stringify({ termsOfServiceURL: "https://map.example/terms" }),
+          },
+          { path: "package.json", text: JSON.stringify({ homepage: "https://wrong.example" }) },
+        ],
+      });
+      await t.run(async (ctx) => {
+        await ctx.db.patch(packageId, { family });
+      });
+      const before = await read();
+      const links = {
+        homepage: "https://map.example/",
+        privacyPolicyUrl: "https://map.example/privacy",
+        termsOfServiceUrl: "https://map.example/terms",
+      };
+      await expect(t.action(backfill, { ...preview, family })).resolves.toMatchObject({
+        dryRun: true,
+        changedReleases: 1,
+        patchedReleases: 0,
+      });
+      expect(await read()).toEqual(before);
+      await expect(
+        t.action(backfill, { ...preview, family, dryRun: false, confirm: apply.confirm }),
+      ).rejects.toThrow("backfill-plugin-links");
+      await expect(t.action(backfill, { ...applyLinks, family })).resolves.toMatchObject({
+        changedReleases: 1,
+        patchedReleases: 1,
+      });
+      expect(await read()).toEqual({
+        pkg: before.pkg,
+        release: { ...before.release, pluginManifestSummary: { ...originalSummary, ...links } },
+      });
+      await expect(t.action(backfill, { ...applyLinks, family })).resolves.toMatchObject({
+        unchangedReleases: 1,
+        changedReleases: 0,
+        patchedReleases: 0,
+      });
+      // The existing full-summary repair must not strip the new fields.
+      await t.action(backfill, { ...apply, family });
+      expect((await read()).release.pluginManifestSummary).toMatchObject(links);
+      await t.run((ctx) => ctx.db.patch(packageId, { latestReleaseId: undefined }));
+      await expect(
+        t.mutation(internal.migrations.applyPluginManifestSummaryBackfillPatch, {
+          releaseId,
+          pluginManifestSummary: originalSummary,
+          links: { homepage: "https://stale.example/" },
+        }),
+      ).resolves.toBe(false);
+    },
+  );
+
+  it("merges into a concurrently edited summary, and does not restore one concurrently removed", async () => {
+    const { t, read, releaseId } = await fixture({
+      path: "openclaw.plugin.json",
+      raw: { homepage: "https://map.example" },
+    });
+    const patch = { releaseId, links: { homepage: "https://map.example/" } };
+    await t.run((ctx) =>
+      ctx.db.patch(releaseId, { pluginManifestSummary: { ...originalSummary, icon: "/new-icon" } }),
+    );
+    await expect(
+      t.mutation(internal.migrations.applyPluginManifestSummaryBackfillPatch, patch),
+    ).resolves.toBe(true);
+    expect((await read()).release.pluginManifestSummary).toEqual({
+      ...originalSummary,
+      icon: "/new-icon",
+      ...patch.links,
+    });
+    await t.run((ctx) => ctx.db.patch(releaseId, { pluginManifestSummary: undefined }));
+    await expect(
+      t.mutation(internal.migrations.applyPluginManifestSummaryBackfillPatch, patch),
+    ).resolves.toBe(false);
+  });
+
+  it("falls through malformed companions to a marked Agent Plugins manifest and builds a missing summary", async () => {
+    const { t, read, releaseId } = await fixture({
+      path: "openclaw.plugin.json",
+      raw: { id: "map", channels: ["maps"] },
+      extraFiles: [
+        { path: ".codex-plugin/plugin.json", text: "{" },
+        {
+          path: "plugin.json",
+          text: JSON.stringify({
+            $schema: agentSchema,
+            name: "map",
+            homepage: "https://agent.example",
+          }),
+        },
+      ],
+    });
+    await t.run(async (ctx) => {
+      await ctx.db.patch(releaseId, {
+        pluginFamily: "code-plugin",
+        pluginManifestSummary: undefined,
+      });
+    });
+    await expect(t.action(backfill, applyLinks)).resolves.toMatchObject({ patchedReleases: 1 });
+    expect((await read()).release.pluginManifestSummary).toMatchObject({
+      homepage: "https://agent.example/",
+      channels: ["maps"],
+    });
+  });
+
+  it("does not write from an unrelated root manifest or a lower-priority fallback when storage is missing", async () => {
+    const { t, read, releaseId } = await fixture({
+      path: ".claude-plugin/plugin.json",
+      raw: { homepage: "https://claude.example" },
+      extraFiles: [
+        {
+          path: "plugin.json",
+          text: JSON.stringify({
+            name: "unrelated",
+            termsOfServiceUrl: "https://wrong.example/terms",
+          }),
+        },
+      ],
+    });
+    const before = await read();
+    const [claude] = before.release.files;
+    await t.run((ctx) => ctx.storage.delete(claude.storageId));
+    await expect(t.action(backfill, applyLinks)).resolves.toMatchObject({
+      patchedReleases: 0,
+      linkReadFailures: ["mapping"],
+    });
+    expect(await read()).toEqual(before);
+    await t.run((ctx) =>
+      ctx.db.patch(releaseId, {
+        files: before.release.files.filter((file) => file.storageId !== claude.storageId),
+      }),
+    );
+    await expect(t.action(backfill, applyLinks)).resolves.toMatchObject({
+      changedReleases: 0,
+      patchedReleases: 0,
+    });
+  });
+  it("does not need a lower-priority blob when all three links are already known", async () => {
+    const { t, read } = await fixture({
+      path: "openclaw.plugin.json",
+      raw: {
+        homepage: "https://map.example",
+        privacyPolicyUrl: "https://map.example/p",
+        termsOfServiceUrl: "https://map.example/t",
+      },
+      extraFiles: [{ path: ".claude-plugin/plugin.json", text: "{}" }],
+    });
+    const { release } = await read();
+    await t.run((ctx) =>
+      ctx.storage.delete(
+        release.files.find((file) => file.path === ".claude-plugin/plugin.json")!.storageId,
+      ),
+    );
+    await expect(t.action(backfill, preview)).resolves.toMatchObject({
+      changedReleases: 1,
+      patchedReleases: 0,
+    });
+  });
+});
 
 describe("paged bundle presentation backfill", () => {
   it.each(["codex", "agent"] as const)(

@@ -134,6 +134,32 @@ It changes presentation metadata only, without changing release artifacts,
 versions, moderation, or download statistics. Keep it as maintenance tooling for
 imports created before portable icon support.
 
+### Website and policy links
+
+The detail rail reads Website, Privacy Policy, and Terms of Service from the
+latest release's `pluginManifestSummary`, not from a mutable publisher profile or
+an npm repository homepage. Resolve each link independently from the published
+files; the [fallback order](../../docs/publishing.md#add-website-and-legal-links) is
+independent of which manifest supplies the plugin's runtime identity. An absent or invalid
+link never blocks publication. Do not fetch these URLs or look for replacements.
+
+After the backend and UI deploy, run the paginated backfill once for existing
+latest releases. From the deployed checkout, confirm the target deployment and
+run the preview for both plugin families. Review the counts before applying:
+
+```sh
+for family in code-plugin bundle-plugin; do
+  bash scripts/backfill-plugin-links.sh preview wry-manatee-359 "$family"
+done
+```
+
+Then repeat the loop with `CONFIRM_PLUGIN_LINKS=backfill-plugin-links bash
+scripts/backfill-plugin-links.sh apply wry-manatee-359 "$family"`, followed by
+`bash scripts/backfill-plugin-links.sh verify wry-manatee-359 "$family"`.
+The runner pauses between pages and stops on unreadable manifests. If interrupted,
+resume from the last printed input cursor. Verification must find zero changes.
+Publishers do not need to republish.
+
 ### Recommended prompts
 
 Publication copies a manifest's `recommendedPrompts` into the release's
