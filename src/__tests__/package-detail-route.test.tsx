@@ -2315,6 +2315,51 @@ describe("plugin detail route", () => {
   });
 
   it.each([
+    {
+      links: {
+        homepage: "https://example.test/site",
+        privacyPolicyUrl: "https://example.test/privacy?lang=en",
+        termsOfServiceUrl: "https://example.test/terms#service",
+      },
+      rows: ["Website", "Privacy Policy", "Terms of Service"],
+    },
+    {
+      links: { privacyPolicyUrl: "https://example.test/privacy" },
+      rows: ["Privacy Policy"],
+    },
+  ])("shows only declared service links, after Topics: $rows", ({ links, rows }) => {
+    loaderDataMock.detail.package!.topics = ["search"];
+    loaderDataMock.detail.package!.latestVersion = "1.0.0";
+    loaderDataMock.version = {
+      package: null,
+      version: {
+        version: "1.0.0",
+        createdAt: 1,
+        changelog: "",
+        files: [],
+        pluginManifestSummary: {
+          schemaVersion: 1,
+          configFields: [],
+          mcpServers: [],
+          bundledSkills: [],
+          ...links,
+        },
+      },
+    };
+
+    render(<DetailPage />);
+    const rail = within(screen.getByLabelText("Plugin metadata"));
+    const terms = rail.getAllByRole("term").map((term) => term.textContent?.trim());
+    expect(terms.slice(terms.indexOf("Topics"))).toEqual(["Topics", ...rows]);
+    for (const href of Object.values(links)) {
+      const link = rail.getByRole("link", { name: href.slice("https://".length) });
+      expect(link.getAttribute("href")).toBe(href);
+      expect(link.getAttribute("target")).toBe("_blank");
+      expect(link.getAttribute("rel")).toBe("noopener noreferrer nofollow");
+    }
+  });
+
+  it.each([
     ["clean", "Clean"],
     ["suspicious", "Review"],
   ] as const)(

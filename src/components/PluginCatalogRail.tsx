@@ -1,3 +1,4 @@
+import { resolvePluginLinks } from "clawhub-schema/pluginLinks";
 import { ArrowUpRight, Pencil, Plus } from "lucide-react";
 import type { ReactNode } from "react";
 import {
@@ -12,6 +13,33 @@ import { GitHubIcon } from "./BrandIcons";
 import { CatalogDetailFact, useCatalogDateFormatter } from "./CatalogDetailLayout";
 import { DetailSecuritySummary, DetailSecuritySummaryLabel } from "./DetailSecuritySummary";
 import { WorkflowPublicationFact } from "./WorkflowPublicationFact";
+
+function RailLink({
+  href,
+  label,
+  icon,
+  nofollow = false,
+}: {
+  href: string;
+  label: string;
+  icon?: ReactNode;
+  nofollow?: boolean;
+}) {
+  return (
+    <a
+      className="plugin-catalog-external-link"
+      href={href}
+      target="_blank"
+      rel={nofollow ? "noopener noreferrer nofollow" : "noopener noreferrer"}
+      data-analytics-public-detail=""
+      title={label}
+    >
+      {icon}
+      <span className="plugin-catalog-external-link__path">{label}</span>
+      <ArrowUpRight size={12} aria-hidden="true" />
+    </a>
+  );
+}
 
 function repositoryLink(raw: string | undefined) {
   if (!raw) return null;
@@ -32,18 +60,11 @@ function repositoryLink(raw: string | undefined) {
       ? `${owner}/${repo.replace(/\.git$/u, "")}`
       : url.hostname + url.pathname.replace(/\/$/u, "");
   return (
-    <a
-      className="plugin-catalog-repo"
+    <RailLink
       href={github && owner && repo ? `https://github.com/${label}` : url.href}
-      target="_blank"
-      rel="noopener noreferrer"
-      data-analytics-public-detail=""
-      title={label}
-    >
-      {github && <GitHubIcon size={15} />}
-      <span className="plugin-catalog-repo__path">{label}</span>
-      <ArrowUpRight size={12} aria-hidden="true" />
-    </a>
+      label={label}
+      icon={github && <GitHubIcon size={15} />}
+    />
   );
 }
 
@@ -77,6 +98,12 @@ export function PluginCatalogRail({
   );
   const topics = (pkg.topics ?? []).map((topic) => topic.trim()).filter(Boolean);
   const repo = repositoryLink((release?.verification ?? pkg.verification)?.sourceRepo);
+  const links = resolvePluginLinks({ openclaw: release?.pluginManifestSummary });
+  const serviceLinks = [
+    ["Website", links.homepage],
+    ["Privacy Policy", links.privacyPolicyUrl],
+    ["Terms of Service", links.termsOfServiceUrl],
+  ] as const;
   const blocked =
     pkg.scanStatus === "malicious" || release?.verification?.scanStatus === "malicious";
   return (
@@ -155,6 +182,13 @@ export function PluginCatalogRail({
           </span>
         </CatalogDetailFact>
       ) : null}
+      {serviceLinks.map(([label, href]) =>
+        href ? (
+          <CatalogDetailFact key={label} label={label} wide>
+            <RailLink href={href} label={href.slice("https://".length)} nofollow />
+          </CatalogDetailFact>
+        ) : null,
+      )}
     </div>
   );
 }
