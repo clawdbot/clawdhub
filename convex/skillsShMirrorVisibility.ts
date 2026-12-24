@@ -9,6 +9,7 @@ import {
   type CanonicalTrendingCandidate,
   retainCanonicalTrendingLaneCandidates,
 } from "./lib/canonicalTrending";
+import { getRuntimeRolloutCapabilities } from "./lib/rolloutCapabilities";
 import { getSkillsShMirrorCooldownDays } from "./lib/skillsShMirrorCooldown";
 import { isPublicSkillsShMirrorDigest } from "./lib/skillsShMirrorPublic";
 import {
@@ -33,6 +34,7 @@ const internalRefs = internal as unknown as {
     beginDeactivationInternal: unknown;
     beginNativeTrendingInternal: unknown;
     finalizeActivationInternal: unknown;
+    matureDigestInternal: unknown;
     releaseActivationInternal: unknown;
     setPublicGateInternal: unknown;
   };
@@ -49,6 +51,41 @@ type EligibilityBatchResult = {
 };
 
 type MirrorRun = Doc<"skillsShMirrorRuns">;
+
+export async function scheduleSkillsShMirrorMaturity(
+  ctx: Pick<MutationCtx, "scheduler">,
+  digest: Pick<Doc<"skillsShMirrorDigests">, "_id" | "versionCooldownDueAt">,
+  dueAt: number | undefined,
+) {
+  if (dueAt === undefined || dueAt === digest.versionCooldownDueAt) return;
+  await ctx.scheduler.runAt(
+    dueAt,
+    internalRefs.skillsShMirrorVisibility.matureDigestInternal as never,
+    { digestId: digest._id, dueAt } as never,
+  );
+}
+
+// A scheduled check owns no scan or pin. Re-read all current publication
+// evidence and ignore a superseded deadline before setting any row flags.
+export const matureDigestInternal = internalMutation({
+  args: { digestId: v.id("skillsShMirrorDigests"), dueAt: v.number() },
+  handler: async (ctx, args) => {
+    const digest = await ctx.db.get(args.digestId);
+    if (!digest || digest.versionCooldownDueAt !== args.dueAt || Date.now() < args.dueAt) return;
+    const { environment, skillsSh } = getRuntimeRolloutCapabilities();
+    if (!skillsSh.runtimeEnabled) {
+      await ctx.db.patch(digest._id, { versionCooldownDueAt: undefined });
+      return;
+    }
+    const patch = skillsShMirrorMaturedPublicationPatch(
+      digest,
+      Date.now(),
+      getSkillsShMirrorCooldownDays(environment),
+    );
+    await scheduleSkillsShMirrorMaturity(ctx, digest, patch.versionCooldownDueAt);
+    await ctx.db.patch(digest._id, patch);
+  },
+});
 
 function requireCompletedRun(run: MirrorRun | null, sourceView: "leaderboard" | "trending") {
   if (!run || run.status !== "completed" || (run.sourceView ?? "leaderboard") !== sourceView) {
@@ -217,10 +254,12 @@ export const reconcileEligibilityBatchInternal = internalMutation({
         digest.publicVisible === expected.publicVisible &&
         digest.installable === expected.installable &&
         digest.securityHold === expected.securityHold &&
+        digest.versionCooldownDueAt === expected.versionCooldownDueAt &&
         expected.versionCooldownSatisfiedAt === undefined
       ) {
         continue;
       }
+      await scheduleSkillsShMirrorMaturity(ctx, digest, expected.versionCooldownDueAt);
       await ctx.db.patch(digest._id, expected);
       changed += 1;
     }

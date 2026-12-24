@@ -61,6 +61,7 @@ export type SkillsShMirrorDigest = {
   installable: boolean;
   versionFirstObservedAt?: number;
   versionCooldownSatisfiedAt?: number;
+  versionCooldownDueAt?: number;
   versionGithubIdentity?: string;
   pendingContentHash?: string;
   pendingGithubIdentity?: string;

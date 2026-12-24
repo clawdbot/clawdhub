@@ -35,6 +35,7 @@ const MAX_GITHUB_TREE_BYTES = 8 * 1024 * 1024;
 const MAX_GITHUB_TREE_ENTRIES = 100_000;
 // Keep half a standard 5,000-request GitHub quota for source pins and other work.
 const MIN_GITHUB_PUBLICATION_REMAINING_REQUESTS = 2_500;
+const MAX_GITHUB_PUBLICATION_BATCH_MS = 15_000;
 const MAX_CONTROLLED_DETAIL_BYTES = 1024 * 1024;
 const MAX_PROOF_METADATA_BYTES = 1024 * 1024;
 // skills.sh ranks the all-time view by installs and serves up to a 100k-row window (2026-10), and
@@ -267,6 +268,7 @@ type GitHubSourceFetch = {
   accountRequest: () => void;
   accountBytes: (sourceBytes: number) => void;
   rateBudget?: { remaining: number };
+  signal?: AbortSignal;
 };
 
 class SkillsShSourceHttpError extends Error {
@@ -735,18 +737,30 @@ async function fetchSkillsShIdentityPage(
   return failure("identity-page-fetch-failed");
 }
 
-async function readBoundedResponseBytes(response: Response, maximumBytes: number) {
+async function readBoundedResponseBytes(
+  response: Response,
+  maximumBytes: number,
+  signal?: AbortSignal,
+  accountBytes?: (bytes: number) => void,
+) {
   if (!response.body) {
     return { ok: true as const, bytes: new Uint8Array(), sourceBytes: 0 };
   }
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let byteLength = 0;
+  const abort = () => {
+    void reader.cancel().catch(() => {});
+  };
+  if (signal?.aborted) abort();
+  else signal?.addEventListener("abort", abort, { once: true });
   try {
     while (true) {
       const chunk = await reader.read();
       if (chunk.done) break;
       byteLength += chunk.value.byteLength;
+      accountBytes?.(chunk.value.byteLength);
+      if (signal?.aborted) return { ok: false as const, sourceBytes: byteLength };
       if (byteLength > maximumBytes) {
         await reader.cancel();
         return { ok: true as const, bytes: null, sourceBytes: byteLength };
@@ -755,7 +769,10 @@ async function readBoundedResponseBytes(response: Response, maximumBytes: number
     }
   } catch {
     return { ok: false as const, sourceBytes: byteLength };
+  } finally {
+    signal?.removeEventListener("abort", abort);
   }
+  if (signal?.aborted) return { ok: false as const, sourceBytes: byteLength };
   const bytes = new Uint8Array(byteLength);
   let offset = 0;
   for (const chunk of chunks) {
@@ -915,10 +932,15 @@ async function fetchGitHubSourceJson(
   options: GitHubSourceFetch,
 ): Promise<unknown> {
   await options.beforeRequest?.();
+  if (options.signal?.aborted) return null;
   options.accountRequest();
   let response: Response;
   try {
-    response = await options.fetchImpl(url, { headers, redirect: "error" });
+    response = await options.fetchImpl(url, {
+      headers,
+      redirect: "error",
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
   } catch {
     return null;
   }
@@ -940,11 +962,15 @@ async function fetchGitHubSourceJson(
   }
   let body: Awaited<ReturnType<typeof readBoundedResponseBytes>>;
   try {
-    body = await readBoundedResponseBytes(response, maximumBytes);
+    body = await readBoundedResponseBytes(
+      response,
+      maximumBytes,
+      options.signal,
+      options.accountBytes,
+    );
   } catch {
     return null;
   }
-  options.accountBytes(body.sourceBytes);
   if (!body.ok || body.bytes === null) return null;
   try {
     return JSON.parse(new TextDecoder().decode(body.bytes));
@@ -997,14 +1023,21 @@ type GitHubPublicationPoint = {
 // events to a commit. A currently public repository or fork alone cannot do so.
 export async function resolveSkillsShMirrorGitHubPublication(
   args: { owner: string; repo: string; commit: string; folders: ReadonlyMap<string, string> },
-  options: Pick<GitHubSourceFetch, "fetchImpl" | "beforeRequest" | "rateBudget"> & { now?: number },
+  options: Pick<GitHubSourceFetch, "fetchImpl" | "beforeRequest" | "rateBudget" | "signal"> & {
+    now?: number;
+  },
 ) {
   const publications = new Map<string, SkillsShMirrorGithubPublication>();
   let sourceRequests = 0;
   let sourceBytes = 0;
   const result = () => ({ publications, sourceRequests, sourceBytes });
   const rateBudget = options.rateBudget ?? { remaining: Number.POSITIVE_INFINITY };
-  if (!args.folders.size || rateBudget.remaining <= MIN_GITHUB_PUBLICATION_REMAINING_REQUESTS) {
+  const signal = options.signal ?? AbortSignal.timeout(MAX_GITHUB_PUBLICATION_BATCH_MS);
+  if (
+    signal.aborted ||
+    !args.folders.size ||
+    rateBudget.remaining <= MIN_GITHUB_PUBLICATION_REMAINING_REQUESTS
+  ) {
     return result();
   }
   const now = options.now ?? Date.now();
@@ -1012,6 +1045,7 @@ export async function resolveSkillsShMirrorGitHubPublication(
   const fetchOptions: GitHubSourceFetch = {
     ...options,
     rateBudget,
+    signal,
     accountRequest: () => {
       sourceRequests += 1;
     },
@@ -1019,14 +1053,32 @@ export async function resolveSkillsShMirrorGitHubPublication(
       sourceBytes += bytes;
     },
   };
-  const headers = await buildGitHubApiHeaders({
-    userAgent: "clawhub/skills-sh-mirror",
-    fetchImpl: options.fetchImpl,
-  });
+  // The deadline also bounds token acquisition, lease heartbeats and stream
+  // cancellation. Native fetch receives the same signal to stop real I/O.
+  const untilAbort = async <T>(request: Promise<T>) => {
+    let abort: (() => void) | undefined;
+    const aborted = new Promise<null>((resolve) => {
+      abort = () => resolve(null);
+      if (signal.aborted) abort();
+      else signal.addEventListener("abort", abort, { once: true });
+    });
+    try {
+      return await Promise.race([request, aborted]);
+    } finally {
+      if (abort) signal.removeEventListener("abort", abort);
+    }
+  };
+  const headers = await untilAbort(
+    buildGitHubApiHeaders({
+      userAgent: "clawhub/skills-sh-mirror",
+      fetchImpl: (input, init) => options.fetchImpl(input, { ...init, signal }),
+    }),
+  );
+  if (!headers || signal.aborted) return result();
   const read = (url: string, maximumBytes = MAX_PROOF_METADATA_BYTES) =>
-    rateBudget.remaining <= MIN_GITHUB_PUBLICATION_REMAINING_REQUESTS
+    signal.aborted || rateBudget.remaining <= MIN_GITHUB_PUBLICATION_REMAINING_REQUESTS
       ? Promise.resolve(null)
-      : fetchGitHubSourceJson(url, headers, maximumBytes, fetchOptions);
+      : untilAbort(fetchGitHubSourceJson(url, headers, maximumBytes, fetchOptions));
   const repository = jsonObject(
     await read(
       `https://api.github.com/repos/${encodeURIComponent(args.owner)}/${encodeURIComponent(args.repo)}`,
@@ -1182,6 +1234,7 @@ export async function resolveSkillsShMirrorGitHubLocators<T extends SkillsShMirr
     beforeRequest?: () => Promise<void> | void;
     fullDetailContentByExternalId?: ReadonlyMap<string, string>;
     resolvePublication?: boolean;
+    publicationSignal?: AbortSignal;
   } = {},
 ) {
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -1195,6 +1248,7 @@ export async function resolveSkillsShMirrorGitHubLocators<T extends SkillsShMirr
   };
   const cache = new Map<string, Promise<GitHubRepoTreeSnapshot | null>>();
   const rateBudget = { remaining: Number.POSITIVE_INFINITY };
+  let publicationSignal = options.publicationSignal;
   const nextRows = [...rows];
   const groups = new Map<string, Array<{ index: number; row: T }>>();
   rows.forEach((row, index) => {
@@ -1274,10 +1328,16 @@ export async function resolveSkillsShMirrorGitHubLocators<T extends SkillsShMirr
           };
         }
         if (options.resolvePublication && locatedFolders.size) {
+          publicationSignal ??= AbortSignal.timeout(MAX_GITHUB_PUBLICATION_BATCH_MS);
           const [owner, repo] = key.split("/") as [string, string];
           const evidence = await resolveSkillsShMirrorGitHubPublication(
             { owner, repo, commit: snapshot.commit, folders: locatedFolders },
-            { fetchImpl, beforeRequest: options.beforeRequest, rateBudget },
+            {
+              fetchImpl,
+              beforeRequest: options.beforeRequest,
+              rateBudget,
+              signal: publicationSignal,
+            },
           );
           sourceRequests += evidence.sourceRequests;
           sourceBytes += evidence.sourceBytes;

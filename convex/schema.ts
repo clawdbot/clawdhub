@@ -3495,6 +3495,7 @@ const skillsShMirrorDigests = defineTable({
   // these fields.
   versionFirstObservedAt: v.optional(v.number()),
   versionCooldownSatisfiedAt: v.optional(v.number()),
+  versionCooldownDueAt: v.optional(v.number()),
   versionGithubIdentity: v.optional(v.string()),
   pendingContentHash: v.optional(v.string()),
   pendingGithubIdentity: v.optional(v.string()),

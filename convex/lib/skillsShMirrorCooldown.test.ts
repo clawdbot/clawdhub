@@ -148,7 +148,9 @@ describe("skills.sh mirror version cooldown", () => {
       pendingGithubIdentity: "other",
       pendingFirstObservedAt: SATURDAY,
     });
-    expect(maturedSkillsShMirrorCooldown(current, NEXT_SUNDAY - 1, 7)).toEqual({});
+    expect(maturedSkillsShMirrorCooldown(current, NEXT_SUNDAY - 1, 7)).toEqual({
+      versionCooldownDueAt: NEXT_SUNDAY,
+    });
     expect(maturedSkillsShMirrorCooldown(current, NEXT_SUNDAY, 7)).toEqual({
       versionFirstObservedAt: SUNDAY,
       versionGithubIdentity: getSkillsShMirrorGithubVersion(version),
@@ -164,7 +166,31 @@ describe("skills.sh mirror version cooldown", () => {
         NEXT_SUNDAY,
         7,
       ),
-    ).toEqual({});
+    ).toEqual({ versionCooldownDueAt: SATURDAY + 7 * 86_400_000 });
+  });
+
+  it("promotes an existing pending version for scanning when the weekly run starts early", () => {
+    const published = digest({
+      publicVisible: true,
+      installable: true,
+      versionCooldownSatisfiedAt: SUNDAY - 7 * 86_400_000,
+      pendingContentHash: HASH_B,
+      pendingFirstObservedAt: SUNDAY,
+    });
+    const early = NEXT_SUNDAY - 21 * 60_000;
+    const plan = planSkillsShMirrorVersionObservation({
+      existing: published,
+      observation: { sourceContentHash: HASH_B },
+      now: early,
+      cooldownDays: 7,
+    });
+    expect(plan.mode).toBe("apply");
+    expect(plan.state.versionFirstObservedAt).toBe(SUNDAY);
+    expect(plan.state.versionCooldownSatisfiedAt).toBeUndefined();
+    expect(plan.state.pendingContentHash).toBeUndefined();
+    expect(
+      hasSkillsShMirrorVersionAged({ firstObservedAt: SUNDAY, now: early, cooldownDays: 7 }),
+    ).toBe(false);
   });
 
   it("publishes a first sighting immediately when the cooldown is off", () => {

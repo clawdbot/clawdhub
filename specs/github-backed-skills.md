@@ -218,9 +218,10 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
     ClawHub's first observation of the exact version starts the interval.
     GitHub evidence can establish earlier publication on a first import or
     when refreshing an existing scan. Age is measured in elapsed hours.
-    Optional publication lookups stop when GitHub reports 2,500 or fewer
-    requests remaining, or asks the batch to back off. Source pin lookup
-    keeps the remaining quota.
+    Optional publication lookups share a 15-second batch deadline, including
+    streamed response bodies, and stop when GitHub reports 2,500 or fewer
+    requests remaining or asks the batch to back off. Source pin lookup
+    keeps the remaining quota and continues after the deadline.
   - The GitHub tree object ID covers the full folder, including nested and
     hidden files. When the tree ID is unavailable, the cooldown uses the
     pinned commit. An unchanged tree can retain its cooldown across commits.
@@ -232,11 +233,18 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
     detail, and facets keep the prior version while the pending observation
     ages. Publication still requires the prior version's own clean receipt,
     and any new incident hold applies immediately. The pending upstream hash,
-    GitHub identity, and first observation track the waiting version. Once
-    it ages, the importer stores the new version and waits for its exact scan.
+    GitHub identity, and first observation track the waiting version. The
+    importer stores the new version for scanning once it ages or the weekly
+    observation reaches the seventh UTC date after the first sighting.
+    The calendar rule preserves the weekly import cadence despite scheduler
+    jitter. Public access still requires seven full elapsed days.
   - Ingestion, completion of a clean scan, a bounded operator refresh and
     eligibility reconciliation may record `versionCooldownSatisfiedAt` and
-    `versionGithubIdentity`. Read paths use only the stored decision. The
+    `versionGithubIdentity`. When a clean and otherwise eligible receipt is
+    still too young, the backend schedules one check for its exact due time.
+    The check reads the current pin, receipt, holds and eligibility again.
+    Superseded checks cannot publish a changed row. Read paths use only the
+    stored decision. The
     operator refresh requires paused ingestion, a closed public gate and the
     existing exact clean receipt. Its dry run and idempotent batches use an
     operator-held manifest of digest IDs. This is a targeted repair with

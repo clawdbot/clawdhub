@@ -2468,6 +2468,35 @@ describe("skills.sh mirror version cooldown", () => {
     expect((await stored(t)).digest).toMatchObject({ publicVisible: true, installable: true });
   });
 
+  it("advances an existing pending update into scanning on an early weekly run", async () => {
+    startClock();
+    useProductionEnvironment();
+    const t = convexTest(schema, modules);
+    await configureProduction(t);
+    await sync(t, FIRST_SYNC, exactGithubRow);
+    await sync(t, SECOND_SYNC, exactGithubRow);
+    await recordCleanScan(t);
+    const held = await sync(t, THIRD_SYNC, updatedRow);
+    const pending = (await stored(t)).digest!;
+    expect(pending.pendingContentHash).toBe(updatedRow.sourceContentHash);
+    expect(pending.pendingGithubPublication).toBeUndefined();
+    const early = held.observedAt + WEEK_MS - 21 * 60_000;
+    await sync(t, early, updatedRow);
+    const promoted = (await stored(t)).digest!;
+    expect(promoted).toMatchObject({
+      _id: pending._id,
+      githubCommit: updatedRow.githubCommit,
+      versionFirstObservedAt: held.observedAt,
+      publicVisible: false,
+      installable: false,
+    });
+    expect(promoted.scan).toBeUndefined();
+    expect(promoted.pendingContentHash).toBeUndefined();
+    expect(promoted.versionCooldownSatisfiedAt).toBeUndefined();
+    await recordCleanScan(t);
+    expect((await stored(t)).digest?.publicVisible).toBe(false);
+  });
+
   it("keeps a held row consistent when the same run observes it twice", async () => {
     startClock();
     useProductionEnvironment();

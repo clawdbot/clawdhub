@@ -69,7 +69,11 @@ export function skillsShMirrorMaturedPublicationPatch(
   const cooldown = isSkillsShMirrorDigestEligible(digest)
     ? maturedSkillsShMirrorCooldown(digest, now, cooldownDays)
     : {};
-  return { ...cooldown, ...skillsShMirrorPublicationFlags({ ...digest, ...cooldown }) };
+  return {
+    ...cooldown,
+    versionCooldownDueAt: cooldown.versionCooldownDueAt,
+    ...skillsShMirrorPublicationFlags({ ...digest, ...cooldown }),
+  };
 }
 
 export function skillsShMirrorFreshObservationFlags(digest: SkillsShMirrorDigest) {

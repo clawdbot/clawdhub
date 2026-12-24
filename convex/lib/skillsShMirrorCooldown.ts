@@ -27,6 +27,7 @@ export type SkillsShMirrorCooldownDigest = SkillsShMirrorVersion & {
   lastObservedAt: number;
   versionFirstObservedAt?: number;
   versionCooldownSatisfiedAt?: number;
+  versionCooldownDueAt?: number;
   versionGithubIdentity?: string;
   pendingContentHash?: string;
   pendingGithubIdentity?: string;
@@ -157,7 +158,10 @@ export function maturedSkillsShMirrorCooldown(
 ): Partial<
   Pick<
     SkillsShMirrorCooldownDigest,
-    "versionFirstObservedAt" | "versionGithubIdentity" | "versionCooldownSatisfiedAt"
+    | "versionFirstObservedAt"
+    | "versionGithubIdentity"
+    | "versionCooldownSatisfiedAt"
+    | "versionCooldownDueAt"
   >
 > {
   if (isSkillsShMirrorVersionCooldownSatisfied(digest)) return {};
@@ -168,14 +172,19 @@ export function maturedSkillsShMirrorCooldown(
       ? (digest.versionFirstObservedAt ?? digest.lastObservedAt)
       : digest.lastObservedAt;
   const publication = earlierPublication(digest, now, digest.githubPublication);
+  const firstKnownAt = ageStart(versionFirstObservedAt, publication);
   if (
     !hasSkillsShMirrorVersionAged({
-      firstObservedAt: ageStart(versionFirstObservedAt, publication),
+      firstObservedAt: firstKnownAt,
       now,
       cooldownDays,
     })
-  )
-    return {};
+  ) {
+    const dueAt = Math.ceil(firstKnownAt + cooldownDays * DAY_MS);
+    return Number.isSafeInteger(dueAt) && firstKnownAt >= 0 && firstKnownAt <= now
+      ? { versionCooldownDueAt: dueAt }
+      : {};
+  }
   return { versionFirstObservedAt, versionGithubIdentity, versionCooldownSatisfiedAt: now };
 }
 
@@ -270,12 +279,18 @@ export function planSkillsShMirrorVersionObservation(args: {
     samePending ? existing.pendingGithubPublication : undefined,
     publication,
   );
-  if (satisfiedIfAged(pendingFirstObservedAt, pendingPublication) !== undefined) {
+  const satisfiedAt = satisfiedIfAged(pendingFirstObservedAt, pendingPublication);
+  // Keep the weekly observation cadence for promoting a previously seen pin
+  // into scanning. Public access still waits for the full elapsed interval.
+  const weeklyObservation =
+    samePending &&
+    Math.floor(now / DAY_MS) - Math.floor(pendingFirstObservedAt / DAY_MS) >= cooldownDays;
+  if (satisfiedAt !== undefined || weeklyObservation) {
     return {
       mode: "apply",
       state: {
         versionFirstObservedAt: pendingFirstObservedAt,
-        versionCooldownSatisfiedAt: now,
+        versionCooldownSatisfiedAt: satisfiedAt,
         versionGithubIdentity: githubVersion,
         githubPublication: pendingPublication,
         pendingContentHash: undefined,

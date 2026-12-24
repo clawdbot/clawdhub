@@ -26,6 +26,7 @@ beforeEach(() => {
   vi.stubEnv("SECURITY_SCAN_WORKER_TOKEN", token);
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
@@ -540,11 +541,13 @@ describe("skills.sh mirror scan admission", () => {
   });
 
   it.each([
-    { ageDays: 8, publicVisible: true },
-    { ageDays: 6, publicVisible: false },
+    { ageDays: 8, publicVisible: true, holdBeforeDue: false },
+    { ageDays: 6, publicVisible: false, holdBeforeDue: false },
+    { ageDays: 6, publicVisible: false, holdBeforeDue: true },
   ])(
-    "applies the production publication age when a scan completes ($ageDays days)",
-    async ({ ageDays, publicVisible }) => {
+    "applies production publication age at scan completion and maturity ($ageDays days, hold $holdBeforeDue)",
+    async ({ ageDays, publicVisible, holdBeforeDue }) => {
+      vi.useFakeTimers();
       vi.stubEnv("CLAWHUB_ENV", "production");
       vi.stubEnv("CLAWHUB_SKILLS_SH_ROLLOUT_MODE", "production");
       const f = await setup();
@@ -581,6 +584,35 @@ describe("skills.sh mirror scan admission", () => {
         scan: { status: "clean" },
       });
       expect(stored?.versionCooldownSatisfiedAt !== undefined).toBe(publicVisible);
+      if (publicVisible) {
+        expect(stored?.versionCooldownDueAt).toBeUndefined();
+        return;
+      }
+      const dueAt = now + (7 - ageDays) * 86_400_000;
+      expect(stored?.versionCooldownDueAt).toBe(dueAt);
+      const reconcile = () =>
+        f.t.mutation(internal.skillsShMirrorVisibility.reconcileEligibilityBatchInternal, {
+          confirm: "activate-skills-sh-public-production",
+          paginationOpts: { cursor: null, numItems: 10 },
+        });
+      expect(await reconcile()).toMatchObject({ changed: 0 });
+      const scheduled = await f.t.run((ctx) =>
+        ctx.db.system.query("_scheduled_functions").collect(),
+      );
+      expect(scheduled.filter((job) => job.name.endsWith(":matureDigestInternal"))).toHaveLength(1);
+      if (holdBeforeDue) {
+        await f.t.run((ctx) => ctx.db.patch(f.digest, { securityHold: "leaderboardcoup" }));
+      }
+      vi.advanceTimersByTime(dueAt - Date.now() + 1_000);
+      await f.t.finishInProgressScheduledFunctions();
+      const mature = await f.getDigest();
+      expect(mature).toMatchObject({
+        publicVisible: !holdBeforeDue,
+        installable: !holdBeforeDue,
+        scan: stored!.scan,
+      });
+      expect(mature?.versionCooldownDueAt).toBeUndefined();
+      expect(mature?.versionCooldownSatisfiedAt !== undefined).toBe(!holdBeforeDue);
     },
   );
 

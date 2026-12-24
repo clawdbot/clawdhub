@@ -74,6 +74,7 @@ import {
 } from "./lib/templateCategoryBackfill";
 import { readStoredPluginManifests } from "./pluginCategoryRefresh";
 import { requestSkillEvaluationDispatch } from "./skillEvaluationDispatch";
+import { scheduleSkillsShMirrorMaturity } from "./skillsShMirrorVisibility";
 
 const DEFAULT_BATCH_SIZE = 50;
 const MAX_BATCH_SIZE = 200;
@@ -181,6 +182,7 @@ export const refreshSkillsShMirrorGithubPublicationInternal = internalMutation({
       if (
         keep &&
         patch.versionCooldownSatisfiedAt === undefined &&
+        patch.versionCooldownDueAt === digest.versionCooldownDueAt &&
         patch.publicVisible === digest.publicVisible &&
         patch.installable === digest.installable
       ) {
@@ -188,7 +190,10 @@ export const refreshSkillsShMirrorGithubPublicationInternal = internalMutation({
         continue;
       }
       changed.push({ digestId: entry.digestId, eligible: patch.publicVisible });
-      if (!dryRun) await ctx.db.patch(digest._id, { ...patch, githubPublication, updatedAt: now });
+      if (!dryRun) {
+        await scheduleSkillsShMirrorMaturity(ctx, digest, patch.versionCooldownDueAt);
+        await ctx.db.patch(digest._id, { ...patch, githubPublication, updatedAt: now });
+      }
     }
     if (!dryRun && changed.length) {
       await ctx.db.insert("auditLogs", {

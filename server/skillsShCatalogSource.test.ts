@@ -1461,6 +1461,108 @@ describe("skills.sh Vercel source boundary", () => {
       }
     });
 
+    it("keeps source pins when optional response bodies exceed the shared batch deadline", async () => {
+      const controller = new AbortController();
+      const content = "# Demo\n";
+      const blobSha = createHash("sha1")
+        .update(`blob ${Buffer.byteLength(content)}\0`)
+        .update(content)
+        .digest("hex");
+      let stalledBodies = 0;
+      let canceledBodies = 0;
+      let allStalled: () => void = () => {};
+      const stalled = new Promise<void>((resolve) => {
+        allStalled = resolve;
+      });
+      const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        const archive = /^https:\/\/github\.com\/owner\/(repo\d+)\/archive\/HEAD\.zip$/.exec(url);
+        if (archive) {
+          expect(init?.signal).toBeUndefined();
+          return new Response(null, {
+            status: 302,
+            headers: { location: `https://codeload.github.com/owner/${archive[1]}/zip/${current}` },
+          });
+        }
+        if (url.includes(`/git/trees/${current}?recursive=1`)) {
+          expect(init?.signal).toBeUndefined();
+          return Response.json({
+            truncated: false,
+            tree: [
+              { type: "tree", path: "skills/demo", sha: folder },
+              { type: "blob", path: "skills/demo/SKILL.md", sha: blobSha },
+            ],
+          });
+        }
+        expect(init?.signal).toBe(controller.signal);
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            pull() {
+              stalledBodies += 1;
+              if (stalledBodies === 8) allStalled();
+            },
+            cancel() {
+              canceledBodies += 1;
+            },
+          }),
+        );
+      });
+      const rows = Array.from({ length: 10 }, (_, index) => ({
+        sourceType: "github",
+        externalId: `owner/repo${index}/demo`,
+        owner: "owner",
+        repo: `repo${index}`,
+        slug: "demo",
+        detail: { path: "SKILL.md", content, truncated: false },
+      }));
+      const resolving = resolveSkillsShMirrorGitHubLocators(rows, {
+        fetchImpl: fetchImpl as typeof fetch,
+        resolvePublication: true,
+        publicationSignal: controller.signal,
+      });
+      await stalled;
+      controller.abort();
+      const result = await resolving;
+      expect(canceledBodies).toBe(8);
+      expect(result.sourceRequests).toBe(28);
+      for (const row of result.rows) {
+        expect(row).toMatchObject({
+          githubPath: "skills/demo",
+          githubCommit: current,
+          githubTreeSha: folder,
+        });
+        expect(row).not.toHaveProperty("githubPublication");
+      }
+    });
+
+    it("returns from overdue optional heartbeats without starting another fetch", async () => {
+      const controller = new AbortController();
+      const fetchImpl = vi.fn();
+      let started: () => void = () => {};
+      const heartbeat = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      let finish: () => void = () => {};
+      const blocked = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const resolving = resolveSkillsShMirrorGitHubPublication(args, {
+        now,
+        fetchImpl: fetchImpl as typeof fetch,
+        signal: controller.signal,
+        beforeRequest: async () => {
+          started();
+          await blocked;
+        },
+      });
+      await heartbeat;
+      controller.abort();
+      expect((await resolving).sourceRequests).toBe(0);
+      finish();
+      await Promise.resolve();
+      expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
     it("rejects private and wrong-repository events, ambiguous timestamps, and gaps in branch activity", async () => {
       for (const changes of [
         {
