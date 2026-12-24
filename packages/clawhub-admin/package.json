@@ -30,10 +30,10 @@
   },
   "dependencies": {
     "@clack/prompts": "1.9.0",
-    "arktype": "3.0.6",
+    "arktype": "3.0.10",
     "commander": "15.1.0",
-    "fflate": "0.8.3",
-    "ignore": "7.0.17",
+    "fflate": "0.8.4",
+    "ignore": "7.0.18",
     "json5": "2.2.3",
     "mime": "4.1.2",
     "ora": "10.0.0",
