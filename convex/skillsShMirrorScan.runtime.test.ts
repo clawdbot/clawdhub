@@ -11,6 +11,7 @@ import { getCompletedRolling24HourWindow } from "./lib/skillHourlyStats";
 import { getSkillsShMirrorGithubVersion } from "./lib/skillsShMirrorCooldown";
 import { buildUnclaimedSkillsShInstallResolution } from "./lib/skillsShMirrorPublic";
 import schema from "./schema";
+import { beginSkillsShClaimHandler } from "./skillsShClaims";
 
 const modules = import.meta.glob("./**/*.ts");
 const token = "mirror-test-worker";
@@ -1387,6 +1388,122 @@ describe("skills.sh mirror scan admission", () => {
       reviewedScan: { requestId: next.requestId },
     });
     await expect(f.getDetail()).resolves.toMatchObject({ kind: "redirect" });
+  });
+
+  it("approves a corrected scan for a failed claim and a rescan during its hidden retry", async () => {
+    const f = await setup();
+    f.fetchArchive();
+    await f.admit();
+    await f.finish(await f.claim());
+    const initial = (await f.getDigest())!;
+    const source = await f.t.mutation(internal.devSeed.seedGitHubBackedSkillSourceMutation, {
+      repo: "patrick-erichsen/skills",
+      ownerUserId: f.admin,
+      skills: [
+        {
+          slug: "retry-native",
+          displayName: "Retry native",
+          githubPath: "skills/html",
+          githubCurrentCommit: commit,
+          githubCurrentContentHash: initial.scan!.githubContentHash,
+          githubScanStatus: "pending",
+        },
+      ],
+    });
+    const begin = (githubCommit: string, githubContentHash: string) =>
+      f.t.run((ctx) =>
+        beginSkillsShClaimHandler(ctx as never, {
+          externalId,
+          ownerPublisherId: source.ownerPublisherId,
+          githubSourceId: source.sourceId,
+          githubPath: "skills/html",
+          githubCommit,
+          githubContentHash,
+        }),
+      );
+    const first = await begin(commit, initial.scan!.githubContentHash);
+    await pausePublication(f);
+    await f.t.mutation(internal.skillsShClaims.applyTestVerdictInternal, {
+      externalId,
+      phase: "first-claim",
+      verdict: "fail",
+      confirm: "fail-skills-sh-test-claim",
+    });
+    const nextCommit = "b".repeat(40);
+    const sourceContentHash = "b".repeat(64);
+    await f.t.run((ctx) =>
+      ctx.db.patch(f.digest, {
+        githubCommit: nextCommit,
+        sourceContentHash,
+        scan: undefined,
+      }),
+    );
+    const refresh = internal.maintenance.refreshSkillsShMirrorGithubPublicationInternal;
+    const args = {
+      actorUserId: f.admin,
+      confirm: "refresh-skills-sh-github-publication-local",
+      dryRun: false,
+    };
+    const pin = { digestId: f.digest, externalId, commit: nextCommit, sourceContentHash };
+    const hold = { state: "hold" as const, reason: "review corrected claim" };
+    const approve = { state: "approve" as const, reason: "reviewed exact scan" };
+    expect(
+      await f.t.mutation(refresh, {
+        ...args,
+        entries: [{ ...pin, repo: "patrick-erichsen/skills", path: "skills/html", review: hold }],
+      }),
+    ).toMatchObject({ changed: [{ status: "unscanned", eligible: false }] });
+    f.fetchArchive({ "skills/html/correction.txt": encode("corrected") }, nextCommit);
+    const corrected = await f.admit();
+    await f.finish(await f.claim());
+    const githubContentHash = (await f.getDigest())!.scan!.githubContentHash;
+    await f.t.run((ctx) =>
+      ctx.db.patch(first.skillId, {
+        githubCurrentCommit: nextCommit,
+        githubCurrentContentHash: githubContentHash,
+        githubScanStatus: "pending",
+        moderationStatus: "active",
+        moderationReason: "pending.scan",
+      }),
+    );
+    const retry = () => begin(nextCommit, githubContentHash);
+    await expect(retry()).rejects.toThrow("Exact skills.sh claim source no longer matches");
+    const entry = {
+      ...pin,
+      githubContentHash,
+      requestId: corrected.requestId,
+      jobId: corrected.jobId,
+    };
+    expect(
+      await f.t.mutation(refresh, { ...args, entries: [{ ...entry, review: approve }] }),
+    ).toMatchObject({ changed: [{ status: "clean", eligible: false }] });
+    expect(await f.getDigest()).toMatchObject({
+      claimStatus: "failed",
+      active: false,
+      publicVisible: false,
+      installable: false,
+    });
+    await expect(retry()).resolves.toMatchObject({ attempt: 2, phase: "first-claim" });
+    expect(
+      await f.t.mutation(refresh, { ...args, entries: [{ ...entry, review: hold }] }),
+    ).toMatchObject({ changed: [{ eligible: false }] });
+    const rescan = await f.admit(true);
+    await f.finish(await f.claim());
+    await expect(retry()).rejects.toThrow("Exact skills.sh claim source no longer matches");
+    expect(
+      await f.t.mutation(refresh, {
+        ...args,
+        entries: [{ ...entry, requestId: rescan.requestId, jobId: rescan.jobId, review: approve }],
+      }),
+    ).toMatchObject({ changed: [{ status: "clean", eligible: false }] });
+    await expect(retry()).resolves.toMatchObject({ attempt: 2, phase: "first-claim" });
+    expect(await f.getDigest()).toMatchObject({
+      claimStatus: "pending",
+      claimAttempt: 2,
+      active: false,
+      publicVisible: false,
+      installable: false,
+    });
   });
 
   it("rejects archive members that collide on a portable filesystem", async () => {

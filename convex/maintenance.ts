@@ -253,8 +253,8 @@ export const refreshSkillsShMirrorGithubPublicationInternal = internalMutation({
         }
         continue;
       }
-      const promotedReview =
-        digest.claimStatus === "promoted" &&
+      const heldClaim =
+        digest.claimStatus !== undefined &&
         (digest.securityHold === "manual-review" || review?.state === "hold");
       const target =
         review?.state === "hold" && digest.securityHold !== "leaderboardcoup"
@@ -268,10 +268,10 @@ export const refreshSkillsShMirrorGithubPublicationInternal = internalMutation({
         (!Number.isFinite(digest.scan.completedAt) && review?.state !== "hold") ||
         digest.scan.displayName !== digest.displayName ||
         digest.scan.summary !== digest.searchSummary ||
-        (!digest.active && !promotedReview) ||
+        (!digest.active && !heldClaim) ||
         (digest.claimStatus !== undefined &&
           (digest.claimStatus !== "pending" || digest.claimAttempt !== 1) &&
-          !promotedReview) ||
+          !heldClaim) ||
         !getSkillsShMirrorScanTarget(target) ||
         !isCurrentSkillsShMirrorScan(digest)
       ) {
