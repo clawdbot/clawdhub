@@ -1478,6 +1478,7 @@ describe("skills.sh Vercel source boundary", () => {
         .digest("hex");
       let stalledBodies = 0;
       let canceledBodies = 0;
+      let pinnedRepositories = 0;
       let allStalled: () => void = () => {};
       const stalled = new Promise<void>((resolve) => {
         allStalled = resolve;
@@ -1494,6 +1495,7 @@ describe("skills.sh Vercel source boundary", () => {
         }
         if (url.includes(`/git/trees/${current}?recursive=1`)) {
           expect(init?.signal).toBeUndefined();
+          pinnedRepositories += 1;
           return Response.json({
             truncated: false,
             tree: [
@@ -1502,6 +1504,7 @@ describe("skills.sh Vercel source boundary", () => {
             ],
           });
         }
+        expect(pinnedRepositories).toBe(10);
         expect(init?.signal).toBe(controller.signal);
         return new Response(
           new ReadableStream<Uint8Array>({

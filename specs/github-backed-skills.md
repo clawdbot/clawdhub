@@ -223,8 +223,11 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
     A later GitHub date can establish its own age, while credit for an
     earlier ClawHub observation still requires the qualifying repeat.
     Age is measured in elapsed hours.
-    Optional publication lookups share a 15-second batch deadline, including
-    streamed response bodies, and stop when GitHub reports 2,500 or fewer
+    All required GitHub pins finish before optional publication lookups start.
+    Their shared 15-second deadline starts when the first eligible pin is
+    resolved. If pinning uses that time, optional lookups are skipped.
+    The deadline covers streamed response bodies. Optional lookups also
+    stop when GitHub reports 2,500 or fewer
     requests remaining or responds with HTTP 403 or 429. If optional lease
     renewal fails, the importer keeps resolved pins and submits them under
     the current lease. Further required source requests can retry renewal

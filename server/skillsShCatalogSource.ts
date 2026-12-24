@@ -1249,7 +1249,6 @@ export async function resolveSkillsShMirrorGitHubLocators<T extends SkillsShMirr
   const accountBytes = (bytes: number) => {
     sourceBytes += bytes;
   };
-  const cache = new Map<string, Promise<GitHubRepoTreeSnapshot | null>>();
   const rateBudget = { remaining: Number.POSITIVE_INFINITY };
   let publicationSignal = options.publicationSignal;
   const nextRows = [...rows];
@@ -1273,27 +1272,26 @@ export async function resolveSkillsShMirrorGitHubLocators<T extends SkillsShMirr
   });
 
   const groupEntries = Array.from(groups);
+  const publicationGroups: Array<{
+    owner: string;
+    repo: string;
+    commit: string;
+    folders: Map<string, string>;
+    indexes: Map<number, string>;
+  }> = [];
   let nextGroup = 0;
   await Promise.all(
     Array.from({ length: Math.min(GITHUB_LOCATOR_CONCURRENCY, groupEntries.length) }, async () => {
       while (nextGroup < groupEntries.length) {
         const [key, group] = groupEntries[nextGroup++]!;
-        let snapshotPromise = cache.get(key);
-        if (!snapshotPromise) {
-          const [owner, repo] = key.split("/") as [string, string];
-          snapshotPromise = fetchGitHubRepoTreeSnapshot(owner, repo, {
-            fetchImpl,
-            beforeRequest: options.beforeRequest,
-            accountRequest,
-            accountBytes,
-            rateBudget,
-          }).then((snapshot) => {
-            if (!snapshot) cache.delete(key);
-            return snapshot;
-          });
-          cache.set(key, snapshotPromise);
-        }
-        const snapshot = await snapshotPromise;
+        const [owner, repo] = key.split("/") as [string, string];
+        const snapshot = await fetchGitHubRepoTreeSnapshot(owner, repo, {
+          fetchImpl,
+          beforeRequest: options.beforeRequest,
+          accountRequest,
+          accountBytes,
+          rateBudget,
+        });
         if (!snapshot) continue;
         const locatedFolders = new Map<string, string>();
         const locatedIndexes = new Map<number, string>();
@@ -1332,26 +1330,54 @@ export async function resolveSkillsShMirrorGitHubLocators<T extends SkillsShMirr
         }
         if (options.resolvePublication && locatedFolders.size) {
           publicationSignal ??= AbortSignal.timeout(MAX_GITHUB_PUBLICATION_BATCH_MS);
-          const [owner, repo] = key.split("/") as [string, string];
-          const evidence = await resolveSkillsShMirrorGitHubPublication(
-            { owner, repo, commit: snapshot.commit, folders: locatedFolders },
-            {
-              fetchImpl,
-              beforeRequest: options.beforeRequest,
-              rateBudget,
-              signal: publicationSignal,
-            },
-          );
-          sourceRequests += evidence.sourceRequests;
-          sourceBytes += evidence.sourceBytes;
-          for (const [index, path] of locatedIndexes) {
-            const githubPublication = evidence.publications.get(path);
-            if (githubPublication) nextRows[index] = { ...nextRows[index]!, githubPublication };
-          }
+          publicationGroups.push({
+            owner,
+            repo,
+            commit: snapshot.commit,
+            folders: locatedFolders,
+            indexes: locatedIndexes,
+          });
         }
       }
     }),
   );
+
+  // A stalled optional lease renewal is shared by the route's callers. Finish
+  // every required pin before optional work can start such a renewal.
+  const signal = publicationSignal;
+  if (signal) {
+    let nextPublication = 0;
+    await Promise.all(
+      Array.from(
+        { length: Math.min(GITHUB_LOCATOR_CONCURRENCY, publicationGroups.length) },
+        async () => {
+          while (nextPublication < publicationGroups.length) {
+            const group = publicationGroups[nextPublication++]!;
+            const evidence = await resolveSkillsShMirrorGitHubPublication(
+              {
+                owner: group.owner,
+                repo: group.repo,
+                commit: group.commit,
+                folders: group.folders,
+              },
+              {
+                fetchImpl,
+                beforeRequest: options.beforeRequest,
+                rateBudget,
+                signal,
+              },
+            );
+            sourceRequests += evidence.sourceRequests;
+            sourceBytes += evidence.sourceBytes;
+            for (const [index, path] of group.indexes) {
+              const githubPublication = evidence.publications.get(path);
+              if (githubPublication) nextRows[index] = { ...nextRows[index]!, githubPublication };
+            }
+          }
+        },
+      ),
+    );
+  }
   return { rows: nextRows, sourceRequests, sourceBytes };
 }
 

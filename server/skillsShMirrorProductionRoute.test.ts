@@ -50,6 +50,7 @@ vi.mock("./skillsShMirrorClassification", () => ({
 describe("skills.sh production mirror route", () => {
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
@@ -227,9 +228,13 @@ describe("skills.sh production mirror route", () => {
     });
   });
 
-  it.each([true, false])(
-    "submits resolved pins after optional lease renewal fails with final lease valid %s",
-    async (validLease) => {
+  it.each([
+    { validLease: true, repositories: 1, stall: false },
+    { validLease: false, repositories: 1, stall: false },
+    { validLease: true, repositories: 10, stall: true },
+  ])(
+    "submits $repositories pins after optional lease renewal fails with final lease valid $validLease",
+    async ({ validLease, repositories, stall }) => {
       const startedAt = Date.parse("2026-12-24T00:00:00Z");
       vi.useFakeTimers({ toFake: ["Date"], now: startedAt });
       vi.stubEnv("CONVEX_DEPLOYMENT", "prod:wry-manatee-359");
@@ -238,31 +243,31 @@ describe("skills.sh production mirror route", () => {
       const content = "# Demo\n";
       const commit = "a".repeat(40);
       const tree = "b".repeat(40);
-      const row = {
-        id: "owner/repo/demo",
-        installUrl: "https://github.com/owner/repo",
+      const rows = Array.from({ length: repositories }, (_, index) => ({
+        id: `owner/repo${index}/demo`,
+        installUrl: `https://github.com/owner/repo${index}`,
         installs: 1,
         name: "Demo",
         slug: "demo",
-        source: "owner/repo",
+        source: `owner/repo${index}`,
         sourceType: "github",
-        url: "https://skills.sh/owner/repo/demo",
-      };
+        url: `https://skills.sh/owner/repo${index}/demo`,
+      }));
       const { skillsShPageIdentityHash } = await import("./skillsShCatalogSource");
       const page = {
         page: 0,
-        sourceTotal: 1,
-        pageLength: 1,
+        sourceTotal: rows.length,
+        pageLength: rows.length,
         hasMore: false,
-        identityHash: skillsShPageIdentityHash([row]),
+        identityHash: skillsShPageIdentityHash(rows),
         contentHash: "c".repeat(64),
-        rows: [row],
+        rows,
       };
       parseProofSnapshotIdMock.mockReturnValue({
-        catalogTotal: 1,
+        catalogTotal: rows.length,
         controlledOverlayExternalIds: [],
         controlledSupplementExternalIds: [],
-        evidence: { pagination: { requestedPages: [{ ...page, count: 1 }] } },
+        evidence: { pagination: { requestedPages: [{ ...page, count: rows.length }] } },
       });
       readBodyMock.mockResolvedValue({
         operation: "step",
@@ -271,14 +276,43 @@ describe("skills.sh production mirror route", () => {
         offset: 0,
       });
       const operations: Array<Record<string, unknown>> = [];
+      let pinnedRepositories = 0;
+      let pinnedAtDeadlineStart = 0;
+      let optionalRequests = 0;
+      let renewalStarted: () => void = () => {};
+      const renewing = new Promise<void>((resolve) => {
+        renewalStarted = resolve;
+      });
+      let finishRenewal: (response: Response) => void = () => {};
+      const stalledRenewal = new Promise<Response>((resolve) => {
+        finishRenewal = resolve;
+      });
+      const publicationDeadline = new AbortController();
+      if (stall) {
+        const timeout = AbortSignal.timeout.bind(AbortSignal);
+        vi.spyOn(AbortSignal, "timeout").mockImplementation((milliseconds) => {
+          if (milliseconds !== 15_000) return timeout(milliseconds);
+          pinnedAtDeadlineStart = pinnedRepositories;
+          return publicationDeadline.signal;
+        });
+      }
       const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         const url = String(input);
         if (url === "https://wry-manatee-359.convex.site/api/v1/operator/skills-sh/mirror") {
           const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
           operations.push(body);
           if (body.operation === "mirror-batch-claim") {
-            if (operations.length > 1) return new Response("renewal unavailable", { status: 503 });
-            return Response.json({ snapshotId: "snapshot", sourceTotal: 1, sourcePage: page });
+            if (operations.length > 1) {
+              renewalStarted();
+              return stall
+                ? await stalledRenewal
+                : new Response("renewal unavailable", { status: 503 });
+            }
+            return Response.json({
+              snapshotId: "snapshot",
+              sourceTotal: rows.length,
+              sourcePage: page,
+            });
           }
           if (body.operation === "mirror-classification-states")
             return Response.json({ states: [] });
@@ -288,21 +322,29 @@ describe("skills.sh production mirror route", () => {
               : new Response("lease expired", { status: 409 });
           if (body.operation === "mirror-batch-release") return Response.json({ released: true });
         }
-        if (url === "https://skills.sh/api/v1/skills/owner/repo/demo")
+        const row = rows.find((item) => url === `https://skills.sh/api/v1/skills/${item.id}`);
+        if (row)
           return Response.json({
             ...row,
             hash: null,
             files: [{ path: "SKILL.md", contents: content }],
           });
-        if (url === "https://skills.sh/api/v1/skills/audit/owner/repo/demo")
+        if (rows.some((item) => url === `https://skills.sh/api/v1/skills/audit/${item.id}`))
           return Response.json({ audits: [] });
-        if (url === "https://github.com/owner/repo/archive/HEAD.zip")
+        const archive = rows.find((item) => url === `${item.installUrl}/archive/HEAD.zip`);
+        if (archive)
           return new Response(null, {
             status: 302,
-            headers: { location: `https://codeload.github.com/owner/repo/zip/${commit}` },
+            headers: { location: `https://codeload.github.com/${archive.source}/zip/${commit}` },
           });
-        if (url === `https://api.github.com/repos/owner/repo/git/trees/${commit}?recursive=1`) {
-          vi.setSystemTime(startedAt + 61_000);
+        if (
+          rows.some(
+            (item) =>
+              url === `https://api.github.com/repos/${item.source}/git/trees/${commit}?recursive=1`,
+          )
+        ) {
+          pinnedRepositories += 1;
+          if (!stall) vi.setSystemTime(startedAt + 61_000);
           const blob = createHash("sha1")
             .update(`blob ${Buffer.byteLength(content)}\0`)
             .update(content)
@@ -314,12 +356,38 @@ describe("skills.sh production mirror route", () => {
             ],
           });
         }
+        const repository = rows.find(
+          (item) => url === `https://api.github.com/repos/${item.source}`,
+        );
+        if (stall && repository) {
+          optionalRequests += 1;
+          vi.setSystemTime(startedAt + 61_000);
+          return Response.json({
+            id: rows.indexOf(repository) + 1,
+            private: false,
+            visibility: "public",
+            full_name: repository.source,
+            default_branch: "main",
+          });
+        }
         throw new Error(`Unexpected request ${url}`);
       });
       vi.stubGlobal("fetch", fetchImpl);
 
       const handler = (await import("./routes/ops/skills-sh/mirror.post")).default;
-      const response = (await handler({} as never)) as Response;
+      const handling = handler({} as never);
+      if (stall) {
+        await renewing;
+        const pinnedWhenRenewing = pinnedRepositories;
+        publicationDeadline.abort();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        finishRenewal(new Response("renewal unavailable", { status: 503 }));
+        expect(pinnedAtDeadlineStart).toBeGreaterThan(0);
+        expect(pinnedAtDeadlineStart).toBeLessThan(repositories);
+        expect(pinnedWhenRenewing).toBe(repositories);
+        expect(optionalRequests).toBeGreaterThan(0);
+      }
+      const response = (await handling) as Response;
       const result = await response.json();
       expect(response.status, JSON.stringify(result)).toBe(validLease ? 200 : 502);
       expect(operations.map((operation) => operation.operation)).toEqual([
@@ -332,12 +400,16 @@ describe("skills.sh production mirror route", () => {
       const submitted = operations[3]!;
       expect(submitted).toMatchObject({
         leaseToken: operations[0]!.leaseToken,
-        sourceRequests: 4,
-        rows: [{ githubPath: "skills/demo", githubCommit: commit, githubTreeSha: tree }],
+        sourceRequests: 4 * repositories + optionalRequests,
+        rows: rows.map((row) => ({
+          externalId: row.id,
+          githubPath: "skills/demo",
+          githubCommit: commit,
+          githubTreeSha: tree,
+        })),
       });
-      expect((submitted.rows as Array<Record<string, unknown>>)[0]).not.toHaveProperty(
-        "githubPublication",
-      );
+      for (const item of submitted.rows as Array<Record<string, unknown>>)
+        expect(item).not.toHaveProperty("githubPublication");
     },
   );
 
