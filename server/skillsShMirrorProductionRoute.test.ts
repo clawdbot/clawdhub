@@ -1,6 +1,7 @@
 /* @vitest-environment node */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getHeaderMock = vi.fn();
 const getVercelOidcTokenMock = vi.fn();
@@ -25,13 +26,14 @@ vi.mock("./convexProxy", () => ({
   resolveConvexProxyEnv: (...args: unknown[]) => resolveConvexProxyEnvMock(...args),
 }));
 
-vi.mock("./skillsShMirrorProof", () => ({
+vi.mock("./skillsShMirrorProof", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./skillsShMirrorProof")>()),
   buildSkillsShMirrorProofSnapshotId: (...args: unknown[]) => buildProofSnapshotIdMock(...args),
   parseSkillsShMirrorProofSnapshotId: (...args: unknown[]) => parseProofSnapshotIdMock(...args),
 }));
 
-vi.mock("./skillsShCatalogSource", () => ({
-  fetchSkillsShMirrorBatch: vi.fn(),
+vi.mock("./skillsShCatalogSource", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./skillsShCatalogSource")>()),
   fetchSkillsShMirrorControlledBatch: vi.fn(),
   getSkillsShCatalogProductionSourcePolicy: (...args: unknown[]) => productionPolicyMock(...args),
   getSkillsShCatalogTestSourcePolicy: vi.fn(),
@@ -42,10 +44,16 @@ vi.mock("./skillsShCatalogSource", () => ({
 
 vi.mock("./skillsShMirrorClassification", () => ({
   buildSkillsShMirrorReplayRows: vi.fn(),
-  enrichSkillsShMirrorClassifications: vi.fn(),
+  enrichSkillsShMirrorClassifications: (rows: unknown) => rows,
 }));
 
 describe("skills.sh production mirror route", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
   beforeEach(() => {
     vi.resetModules();
     getHeaderMock.mockReset();
@@ -218,6 +226,120 @@ describe("skills.sh production mirror route", () => {
       evidence: { pagination: { requestedPages: [] } },
     });
   });
+
+  it.each([true, false])(
+    "submits resolved pins after optional lease renewal fails with final lease valid %s",
+    async (validLease) => {
+      const startedAt = Date.parse("2026-12-24T00:00:00Z");
+      vi.useFakeTimers({ toFake: ["Date"], now: startedAt });
+      vi.stubEnv("CONVEX_DEPLOYMENT", "prod:wry-manatee-359");
+      vi.stubEnv("GITHUB_APP_ID", "");
+      vi.stubEnv("GITHUB_TOKEN", "");
+      const content = "# Demo\n";
+      const commit = "a".repeat(40);
+      const tree = "b".repeat(40);
+      const row = {
+        id: "owner/repo/demo",
+        installUrl: "https://github.com/owner/repo",
+        installs: 1,
+        name: "Demo",
+        slug: "demo",
+        source: "owner/repo",
+        sourceType: "github",
+        url: "https://skills.sh/owner/repo/demo",
+      };
+      const { skillsShPageIdentityHash } = await import("./skillsShCatalogSource");
+      const page = {
+        page: 0,
+        sourceTotal: 1,
+        pageLength: 1,
+        hasMore: false,
+        identityHash: skillsShPageIdentityHash([row]),
+        contentHash: "c".repeat(64),
+        rows: [row],
+      };
+      parseProofSnapshotIdMock.mockReturnValue({
+        catalogTotal: 1,
+        controlledOverlayExternalIds: [],
+        controlledSupplementExternalIds: [],
+        evidence: { pagination: { requestedPages: [{ ...page, count: 1 }] } },
+      });
+      readBodyMock.mockResolvedValue({
+        operation: "step",
+        runId: "skillsShMirrorRuns:production",
+        page: 0,
+        offset: 0,
+      });
+      const operations: Array<Record<string, unknown>> = [];
+      const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (url === "https://wry-manatee-359.convex.site/api/v1/operator/skills-sh/mirror") {
+          const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          operations.push(body);
+          if (body.operation === "mirror-batch-claim") {
+            if (operations.length > 1) return new Response("renewal unavailable", { status: 503 });
+            return Response.json({ snapshotId: "snapshot", sourceTotal: 1, sourcePage: page });
+          }
+          if (body.operation === "mirror-classification-states")
+            return Response.json({ states: [] });
+          if (body.operation === "mirror-batch")
+            return validLease
+              ? Response.json({ status: "reconciling" })
+              : new Response("lease expired", { status: 409 });
+          if (body.operation === "mirror-batch-release") return Response.json({ released: true });
+        }
+        if (url === "https://skills.sh/api/v1/skills/owner/repo/demo")
+          return Response.json({
+            ...row,
+            hash: null,
+            files: [{ path: "SKILL.md", contents: content }],
+          });
+        if (url === "https://skills.sh/api/v1/skills/audit/owner/repo/demo")
+          return Response.json({ audits: [] });
+        if (url === "https://github.com/owner/repo/archive/HEAD.zip")
+          return new Response(null, {
+            status: 302,
+            headers: { location: `https://codeload.github.com/owner/repo/zip/${commit}` },
+          });
+        if (url === `https://api.github.com/repos/owner/repo/git/trees/${commit}?recursive=1`) {
+          vi.setSystemTime(startedAt + 61_000);
+          const blob = createHash("sha1")
+            .update(`blob ${Buffer.byteLength(content)}\0`)
+            .update(content)
+            .digest("hex");
+          return Response.json({
+            tree: [
+              { path: "skills/demo", type: "tree", sha: tree },
+              { path: "skills/demo/SKILL.md", type: "blob", sha: blob },
+            ],
+          });
+        }
+        throw new Error(`Unexpected request ${url}`);
+      });
+      vi.stubGlobal("fetch", fetchImpl);
+
+      const handler = (await import("./routes/ops/skills-sh/mirror.post")).default;
+      const response = (await handler({} as never)) as Response;
+      const result = await response.json();
+      expect(response.status, JSON.stringify(result)).toBe(validLease ? 200 : 502);
+      expect(operations.map((operation) => operation.operation)).toEqual([
+        "mirror-batch-claim",
+        "mirror-batch-claim",
+        "mirror-classification-states",
+        "mirror-batch",
+        ...(validLease ? [] : ["mirror-batch-release"]),
+      ]);
+      const submitted = operations[3]!;
+      expect(submitted).toMatchObject({
+        leaseToken: operations[0]!.leaseToken,
+        sourceRequests: 4,
+        rows: [{ githubPath: "skills/demo", githubCommit: commit, githubTreeSha: tree }],
+      });
+      expect((submitted.rows as Array<Record<string, unknown>>)[0]).not.toHaveProperty(
+        "githubPublication",
+      );
+    },
+  );
 
   it("uses distinct production confirmations for activation and rollback", async () => {
     const forwarded: Array<Record<string, unknown>> = [];

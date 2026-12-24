@@ -1062,6 +1062,11 @@ export async function resolveSkillsShMirrorGitHubPublication(
     });
     try {
       return await Promise.race([request, aborted]);
+    } catch {
+      // Optional lease renewal can fail while the existing lease is still
+      // valid. Keep resolved pins and let the final Convex write check it.
+      rateBudget.remaining = 0;
+      return null;
     } finally {
       if (abort) signal.removeEventListener("abort", abort);
     }

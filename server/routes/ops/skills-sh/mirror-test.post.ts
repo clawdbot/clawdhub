@@ -180,9 +180,10 @@ function createBatchLeaseHeartbeat(args: {
         offset: args.offset,
         leaseToken: args.leaseToken,
       })
-      .then(() => undefined)
-      .finally(() => {
+      .then(() => {
         nextHeartbeatAt = Date.now() + BATCH_LEASE_HEARTBEAT_INTERVAL_MS;
+      })
+      .finally(() => {
         pending = null;
       });
     await pending;

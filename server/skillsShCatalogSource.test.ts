@@ -1571,6 +1571,26 @@ describe("skills.sh Vercel source boundary", () => {
       expect(fetchImpl).not.toHaveBeenCalled();
     });
 
+    it("keeps request accounting and stops optional lookups after a heartbeat failure", async () => {
+      const rateBudget = { remaining: Number.POSITIVE_INFINITY };
+      const fetchImpl = vi.fn(async () => Response.json(repository));
+      const beforeRequest = vi
+        .fn<() => Promise<void>>()
+        .mockResolvedValueOnce()
+        .mockRejectedValueOnce(new Error("lease renewal unavailable"));
+      const result = await resolveSkillsShMirrorGitHubPublication(args, {
+        now,
+        fetchImpl: fetchImpl as typeof fetch,
+        beforeRequest,
+        rateBudget,
+      });
+      expect(result.publications.size).toBe(0);
+      expect(result.sourceRequests).toBe(1);
+      expect(result.sourceBytes).toBeGreaterThan(0);
+      expect(rateBudget.remaining).toBe(0);
+      expect(fetchImpl).toHaveBeenCalledOnce();
+    });
+
     it("rejects private and wrong-repository events, ambiguous timestamps, and gaps in branch activity", async () => {
       for (const changes of [
         {

@@ -225,8 +225,11 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
     Age is measured in elapsed hours.
     Optional publication lookups share a 15-second batch deadline, including
     streamed response bodies, and stop when GitHub reports 2,500 or fewer
-    requests remaining or responds with HTTP 403 or 429. Source pin lookup
-    keeps the remaining quota and continues after the deadline.
+    requests remaining or responds with HTTP 403 or 429. If optional lease
+    renewal fails, the importer keeps resolved pins and submits them under
+    the current lease. Further required source requests can retry renewal
+    immediately. Convex checks the lease before accepting the batch.
+    Source pin lookup keeps the remaining quota and continues after the deadline.
   - The GitHub tree object ID covers the full folder, including nested and
     hidden files. When the tree ID is unavailable, the cooldown uses the
     pinned commit. An unchanged tree can retain its cooldown across commits.
