@@ -4368,6 +4368,47 @@ describe("httpApiV1 handlers", () => {
     expect(runQuery).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    { change: "none", status: 200 },
+    { change: "commit", status: 404 },
+    { change: "folder", status: 404 },
+  ])(
+    "checks the approved native revision for install and verify ($change)",
+    async ({ change, status }) => {
+      vi.stubEnv("CLAWHUB_ENV", "test");
+      vi.stubEnv("CLAWHUB_SKILLS_SH_ROLLOUT_MODE", "test");
+      const digest = makePublicSkillsShDigest();
+      const scan = digest.scan!;
+      const target = makeSkillsShAliasTarget();
+      target.skill.githubCurrentCommit = change === "commit" ? "1".repeat(40) : scan.commit;
+      target.skill.githubCurrentContentHash =
+        change === "folder" ? "2".repeat(64) : scan.githubContentHash;
+      const runQuery = vi.fn(async (_query: unknown, args: Record<string, unknown>) => {
+        if ("externalId" in args) {
+          return {
+            ...digest,
+            securityHold: "manual-review",
+            reviewedScan: {
+              requestId: scan.requestId,
+              jobId: scan.jobId,
+              githubContentHash: scan.githubContentHash,
+            },
+          };
+        }
+        return target;
+      });
+      for (const endpoint of ["install", "verify"]) {
+        const response = await skillHandlers.skillsGetRouterV1Handler(
+          makeCtx({ runQuery }),
+          new Request(
+            `https://example.com/api/v1/skills/html/${endpoint}?reference=skills-sh%3Apatrick-erichsen%2Fskills%2Fhtml`,
+          ),
+        );
+        expect(response.status).toBe(status);
+      }
+    },
+  );
+
   it.each(["skills-sh/patrick-erichsen/skills/html", "skills-sh:patrick-erichsen/skills/weather"])(
     "skill install resolver rejects invalid exact catalog reference %s",
     async (reference) => {

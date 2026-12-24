@@ -176,6 +176,9 @@ export function isCurrentSkillsShNativeAlias(
     alias.source.authorizationStatus !== "revoked" &&
     (alias.skill.githubCurrentRepo ?? alias.source.repo).toLowerCase() === repo &&
     alias.skill.githubPath === normalizeGitHubPath(digest.githubPath) &&
+    (digest.securityHold !== "manual-review" ||
+      (alias.skill.githubCurrentCommit === digest.scan?.commit &&
+        alias.skill.githubCurrentContentHash === digest.scan?.githubContentHash)) &&
     alias.skill.githubCurrentStatus === "present" &&
     alias.skill.githubScanStatus === "clean" &&
     Number.isFinite(alias.clawhubScan?.checkedAt) &&

@@ -192,6 +192,11 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
   Legacy receipts without these checks stay hidden. The bounded publication
   refresh or a repeat scan request can recover them from the exact successful
   request whose result was written back, while its reports are retained.
+  Deploy this policy behind a closed public catalog gate. Before cutover,
+  inventory both stored publication flags across active and inactive rows.
+  If any previously published rows need continuity, stage the receipt upgrade
+  first, recover their retained reports and rescan pins with expired evidence.
+  The initial production preflight found no rows with either flag set.
   Scanner request retention can remove stored file payloads and job
   records after seven days. A queued mirror job extends the request expiry only
   while its exact catalog receipt is current and eligible for scanning. A
@@ -205,8 +210,9 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
 - A source-review hold survives later imports and suppresses every public
   mirror surface, including native compatibility redirects. Held sources can
   still be scanned. An admin can approve only an exact current receipt with
-  three clean checks. A different receipt, folder, or source identity requires
-  another review. Campaign holds always take precedence and cannot be approved
+  three clean checks. A native alias must serve that approved commit and folder
+  hash. A different receipt, folder, or source identity requires another review.
+  Campaign holds always take precedence and cannot be approved
   through this operation. The bounded refresh records the actor, reason, and
   reviewed pin, and requires paused ingestion and a closed public gate.
 - The local/preview-only seed marks its synthetic receipt `local-fixture`.
