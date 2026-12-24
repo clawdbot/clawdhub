@@ -197,15 +197,28 @@ async function setup() {
     lease: { _id: Id<"securityScanJobs">; leaseToken: string },
     status = "clean",
     inspectionStatus: "completed" | "partial" | null = "completed",
+    components: { aig?: string; skillSpector?: string; verdict?: string } = {},
   ) =>
     t.action(api.securityScan.completeCodexScanJob, {
       token,
       jobId: lease._id,
       leaseToken: lease.leaseToken,
-      llmAnalysis: { status, verdict: status === "clean" ? "benign" : status, checkedAt: 3 },
-      aigAnalysis: { status: "clean", issueCount: 0, findings: [], checkedAt: 3 },
+      llmAnalysis: {
+        status,
+        verdict: components.verdict ?? (status === "clean" ? "benign" : status),
+        checkedAt: 3,
+      },
+      aigAnalysis: {
+        status: components.aig ?? "clean",
+        issueCount: components.aig && components.aig !== "clean" ? 1 : 0,
+        findings:
+          components.aig && components.aig !== "clean"
+            ? [{ ruleId: "fixture", level: "warning", message: "Review fixture" }]
+            : [],
+        checkedAt: 3,
+      },
       skillSpectorAnalysis: {
-        status: "clean",
+        status: components.skillSpector ?? "clean",
         ...(inspectionStatus ? { inspectionStatus } : {}),
         issueCount: 0,
         issues: [],
@@ -213,6 +226,26 @@ async function setup() {
       },
     });
   return { t, ...ids, fetchArchive, admit, getDigest, getDetail, claim, finish };
+}
+
+async function pausePublication(f: Awaited<ReturnType<typeof setup>>) {
+  vi.stubEnv("CONVEX_CLOUD_URL", "http://127.0.0.1:3210");
+  vi.stubEnv("CONVEX_SITE_URL", "http://127.0.0.1:3211");
+  await f.t.mutation(internal.skillsShMirror.configureInternal, {
+    actor: "test",
+    reason: "review",
+    confirm: "enable-skills-sh-mirror-test",
+    enabled: false,
+    maxRowsPerRun: 100,
+    maxRowsPerBatch: 10,
+    maxDetailBytes: 64 * 1024,
+  });
+  await f.t.mutation(internal.skillsShMirrorVisibility.setPublicGateInternal, {
+    enabled: false,
+    actor: "test",
+    reason: "review",
+    confirm: "deactivate-skills-sh-public-test",
+  });
 }
 
 describe("skills.sh mirror scan admission", () => {
@@ -945,6 +978,226 @@ describe("skills.sh mirror scan admission", () => {
     await f.finish(lease);
     expect(await f.getDetail()).toBeNull();
     expect((await f.getDigest())?.scan?.status).toBe("pending");
+  });
+
+  it.each([
+    { components: { skillSpector: "suspicious" }, expected: "suspicious" },
+    { components: { skillSpector: "malicious" }, expected: "malicious" },
+    { components: { aig: "suspicious" }, expected: "suspicious" },
+    { components: { aig: "malicious" }, expected: "malicious" },
+    { components: { verdict: "suspicious" }, expected: "suspicious" },
+    { components: { verdict: "unknown" }, expected: "failed" },
+  ])(
+    "withholds a clean judge status when component results disagree ($components)",
+    async ({ components, expected }) => {
+      const f = await setup();
+      f.fetchArchive();
+      await f.admit();
+      await f.finish(await f.claim(), "clean", "completed", components);
+      const digest = await f.getDigest();
+      expect(digest).toMatchObject({
+        scan: { status: expected, checks: { skillSpectorInspection: "completed" } },
+        publicVisible: false,
+        installable: false,
+      });
+      expect(await f.getDetail()).toBeNull();
+      expect(buildUnclaimedSkillsShInstallResolution(digest!)).toBeNull();
+    },
+  );
+
+  it("upgrades exact legacy reports and keeps component disagreements hidden", async () => {
+    const f = await setup();
+    f.fetchArchive();
+    const admitted = await f.admit();
+    await f.finish(await f.claim(), "clean", "completed", { skillSpector: "suspicious" });
+    const saved = (await f.getDigest())!;
+    await f.t.run((ctx) =>
+      ctx.db.patch(f.digest, {
+        scan: { ...saved.scan!, status: "clean", checks: undefined },
+        publicVisible: true,
+        installable: true,
+      }),
+    );
+    expect(await f.getDetail()).toBeNull();
+    const legacy = (await f.getDigest())!;
+    expect(buildUnclaimedSkillsShInstallResolution(legacy)).toBeNull();
+    const entry = {
+      digestId: f.digest,
+      externalId,
+      commit,
+      sourceContentHash: legacy.sourceContentHash!,
+      githubContentHash: legacy.scan!.githubContentHash,
+      requestId: admitted.requestId,
+      jobId: admitted.jobId,
+    };
+    const args = {
+      actorUserId: f.admin,
+      confirm: "refresh-skills-sh-github-publication-local",
+      entries: [entry],
+    };
+    const refresh = internal.maintenance.refreshSkillsShMirrorGithubPublicationInternal;
+    await pausePublication(f);
+    expect(await f.t.mutation(refresh, args)).toMatchObject({
+      dryRun: true,
+      changed: [{ digestId: f.digest, status: "suspicious", eligible: false }],
+    });
+    expect((await f.getDigest())?.scan?.checks).toBeUndefined();
+    await f.t.run((ctx) => ctx.db.patch(admitted.requestId, { writtenBack: false }));
+    expect(await f.t.mutation(refresh, args)).toMatchObject({
+      changed: [],
+      rejected: [{ digestId: f.digest, reason: "scan-report-unavailable" }],
+    });
+    expect(
+      await f.t.mutation(refresh, {
+        ...args,
+        dryRun: false,
+        entries: [{ ...entry, review: { state: "hold", reason: "source review" } }],
+      }),
+    ).toMatchObject({ changed: [{ digestId: f.digest, eligible: false }], rejected: [] });
+    expect(await f.getDigest()).toMatchObject({
+      securityHold: "manual-review",
+      publicVisible: false,
+    });
+    await f.t.run((ctx) => ctx.db.patch(admitted.requestId, { writtenBack: true }));
+    expect(await f.t.mutation(refresh, { ...args, dryRun: false })).toMatchObject({
+      dryRun: false,
+      changed: [{ digestId: f.digest, status: "suspicious", eligible: false }],
+    });
+    expect(await f.getDigest()).toMatchObject({
+      scan: {
+        status: "suspicious",
+        checks: {
+          clawscan: "clean",
+          aig: "clean",
+          skillSpector: "suspicious",
+          skillSpectorInspection: "completed",
+        },
+      },
+      publicVisible: false,
+      installable: false,
+    });
+    expect(await f.t.mutation(refresh, { ...args, dryRun: false })).toMatchObject({
+      changed: [],
+      unchanged: [f.digest],
+    });
+    expect(await f.admit(false, f.admin, true)).toEqual({ ...admitted, reused: true });
+  });
+
+  it("reuses a legacy clean receipt only with its written-back reports", async () => {
+    const f = await setup();
+    f.fetchArchive();
+    const admitted = await f.admit();
+    await f.finish(await f.claim());
+    const saved = (await f.getDigest())!;
+    const legacyScan = { ...saved.scan!, checks: undefined };
+    await f.t.run((ctx) => ctx.db.patch(f.digest, { scan: legacyScan }));
+    expect(await f.getDetail()).toBeNull();
+    expect(await f.admit()).toEqual({ ...admitted, reused: true });
+    expect(await f.getDetail()).toMatchObject({ kind: "external" });
+    await f.t.run(async (ctx) => {
+      await ctx.db.patch(f.digest, { scan: legacyScan });
+      await ctx.db.patch(admitted.requestId, { writtenBack: false });
+    });
+    const replacement = await f.admit(false, f.admin, true);
+    expect(replacement.reused).toBe(false);
+    expect(replacement.requestId).not.toBe(admitted.requestId);
+    expect(await f.getDetail()).toBeNull();
+  });
+
+  it("holds review sources across rescans and limits approvals to the exact clean receipt", async () => {
+    const f = await setup();
+    f.fetchArchive();
+    const admitted = await f.admit();
+    await f.finish(await f.claim());
+    const saved = (await f.getDigest())!;
+    const entry = {
+      digestId: f.digest,
+      externalId,
+      commit,
+      sourceContentHash: saved.sourceContentHash!,
+      githubContentHash: saved.scan!.githubContentHash,
+      requestId: admitted.requestId,
+      jobId: admitted.jobId,
+    };
+    const refresh = internal.maintenance.refreshSkillsShMirrorGithubPublicationInternal;
+    const args = { actorUserId: f.admin, confirm: "refresh-skills-sh-github-publication-local" };
+    const review = (state: "hold" | "approve", reason = "reviewed source", dryRun = false) =>
+      f.t.mutation(refresh, {
+        ...args,
+        dryRun,
+        entries: [{ ...entry, review: { state, reason } }],
+      });
+    await pausePublication(f);
+    expect(await review("approve")).toMatchObject({
+      rejected: [{ digestId: f.digest, reason: "review-requires-held-clean-scan" }],
+    });
+    expect(await review("hold", " ")).toMatchObject({
+      rejected: [{ digestId: f.digest, reason: "review-reason-required" }],
+    });
+    expect(await review("hold", "mutable secondary tool", true)).toMatchObject({
+      changed: [{ digestId: f.digest, eligible: false }],
+    });
+    expect((await f.getDigest())?.securityHold).toBeUndefined();
+    await review("hold", "mutable secondary tool");
+    expect(await f.getDigest()).toMatchObject({
+      securityHold: "manual-review",
+      publicVisible: false,
+      installable: false,
+    });
+    expect(await review("approve")).toMatchObject({
+      changed: [{ digestId: f.digest, eligible: true }],
+    });
+    expect(await f.getDigest()).toMatchObject({
+      securityHold: "manual-review",
+      reviewedScan: { requestId: admitted.requestId },
+      publicVisible: true,
+      installable: true,
+    });
+    const replacement = await f.admit(true);
+    await f.finish(await f.claim(), "clean", "completed", { skillSpector: "suspicious" });
+    expect(await f.getDigest()).toMatchObject({
+      securityHold: "manual-review",
+      scan: { requestId: replacement.requestId, status: "suspicious" },
+      publicVisible: false,
+      installable: false,
+    });
+    expect(await review("approve")).toMatchObject({
+      rejected: [{ digestId: f.digest, reason: "pin-or-receipt-changed" }],
+    });
+    const replacementEntry = {
+      ...entry,
+      requestId: replacement.requestId,
+      jobId: replacement.jobId,
+    };
+    expect(
+      await f.t.mutation(refresh, {
+        ...args,
+        entries: [{ ...replacementEntry, review: { state: "approve", reason: "reviewed" } }],
+      }),
+    ).toMatchObject({
+      rejected: [{ digestId: f.digest, reason: "review-requires-held-clean-scan" }],
+    });
+    const clean = await f.admit(true);
+    await f.finish(await f.claim());
+    expect(await f.getDigest()).toMatchObject({
+      scan: { requestId: clean.requestId, status: "clean" },
+      publicVisible: false,
+      installable: false,
+    });
+    await f.t.run((ctx) => ctx.db.patch(f.digest, { securityHold: "leaderboardcoup" }));
+    expect(
+      await f.t.mutation(refresh, {
+        ...args,
+        entries: [
+          {
+            ...entry,
+            requestId: clean.requestId,
+            jobId: clean.jobId,
+            review: { state: "approve", reason: "reviewed" },
+          },
+        ],
+      }),
+    ).toMatchObject({ rejected: [{ digestId: f.digest, reason: "pin-or-receipt-changed" }] });
   });
 
   it("rejects archive members that collide on a portable filesystem", async () => {

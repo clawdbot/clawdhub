@@ -498,7 +498,7 @@ function newMirrorDigest(
 }
 
 function observedSecurityHold(existing: Doc<"skillsShMirrorDigests">, row: MirrorRow) {
-  return existing.securityHold ?? getSkillsShSecurityHold(existing) ?? getSkillsShSecurityHold(row);
+  return getSkillsShSecurityHold(existing) ?? getSkillsShSecurityHold(row) ?? existing.securityHold;
 }
 
 function mirrorDigestPatch(

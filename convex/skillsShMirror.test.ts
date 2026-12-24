@@ -2690,4 +2690,36 @@ describe("skills.sh mirror version cooldown", () => {
       installable: false,
     });
   });
+
+  it("retains a source review across observations and gives campaign holds precedence", async () => {
+    startClock();
+    useProductionEnvironment();
+    const t = convexTest(schema, modules);
+    await configureProduction(t);
+    await sync(t, FIRST_SYNC, exactGithubRow);
+    await recordCleanScan(t);
+    const before = (await stored(t)).digest!;
+    await t.run((ctx) => ctx.db.patch(before._id, { securityHold: "manual-review" }));
+    await sync(t, SECOND_SYNC, exactGithubRow);
+    expect((await stored(t)).digest).toMatchObject({
+      securityHold: "manual-review",
+      publicVisible: false,
+      installable: false,
+    });
+    await sync(t, THIRD_SYNC, updatedRow);
+    expect((await stored(t)).digest).toMatchObject({
+      securityHold: "manual-review",
+      publicVisible: false,
+      installable: false,
+    });
+    await sync(t, THIRD_SYNC + WEEK_MS, {
+      ...updatedRow,
+      canonicalRepoUrl: "https://github.com/buruviqis88/agent-skills-kit",
+    });
+    expect((await stored(t)).digest).toMatchObject({
+      securityHold: "leaderboardcoup",
+      publicVisible: false,
+      installable: false,
+    });
+  });
 });

@@ -6,6 +6,7 @@ import {
 import type { Doc } from "../_generated/dataModel";
 import { canUseSkillsShLocalScanFixture } from "./skillsShCatalogEnvironment";
 import { isSkillsShMirrorVersionCooldownSatisfied } from "./skillsShMirrorCooldown";
+import { skillsShMirrorScanStatus } from "./skillsShMirrorScan";
 import { getSkillsShSecurityHold } from "./skillsShSecurityHold";
 
 // Mirror inferences can use non-ClawHub labels. Only advertise an actual canonical match.
@@ -45,7 +46,8 @@ export type SkillsShMirrorDigest = {
   githubPublication?: Doc<"skillsShMirrorDigests">["githubPublication"];
   sourceContentHash?: string;
   scan?: Doc<"skillsShMirrorDigests">["scan"];
-  securityHold?: "leaderboardcoup";
+  securityHold?: Doc<"skillsShMirrorDigests">["securityHold"];
+  reviewedScan?: Doc<"skillsShMirrorDigests">["reviewedScan"];
   upstreamInstalls: number;
   upstreamScanners: {
     genAgentTrustHub: UpstreamScanner;
@@ -169,8 +171,7 @@ export function isCurrentSkillsShNativeAlias(
   const repo = buildSkillsShCanonicalGitHubRepo(digest);
   return Boolean(
     repo &&
-    !digest.securityHold &&
-    !getSkillsShSecurityHold(digest) &&
+    !hasSkillsShMirrorSecurityHold(digest) &&
     alias.source.repo.toLowerCase() === repo &&
     alias.source.authorizationStatus !== "revoked" &&
     (alias.skill.githubCurrentRepo ?? alias.source.repo).toLowerCase() === repo &&
@@ -205,7 +206,7 @@ function getSkillsShMirrorPinnedSource(digest: SkillsShMirrorDigest) {
 
 export function getSkillsShMirrorScanTarget(digest: SkillsShMirrorDigest) {
   if (
-    digest.securityHold ||
+    digest.securityHold === "leaderboardcoup" ||
     getSkillsShSecurityHold(digest) ||
     digest.sourceFreshnessStatus !== "observed-only" ||
     digest.tombstonedAt !== undefined ||
@@ -233,17 +234,36 @@ export function isCurrentSkillsShMirrorScan(digest: SkillsShMirrorDigest) {
 }
 
 export function hasCleanSkillsShMirrorScan(digest: SkillsShMirrorDigest) {
+  const scan = digest.scan;
+  const localFixture = scan?.kind === "local-fixture" && canUseSkillsShLocalScanFixture();
   return Boolean(
-    !digest.securityHold &&
-    !getSkillsShSecurityHold(digest) &&
+    !hasSkillsShMirrorSecurityHold(digest) &&
     isCurrentSkillsShMirrorScan(digest) &&
-    digest.scan?.status === "clean" &&
-    digest.scan.jobId &&
-    (digest.scan.kind === "clawscan" ||
-      (digest.scan.kind === "local-fixture" && canUseSkillsShLocalScanFixture())) &&
-    Number.isFinite(digest.scan.completedAt) &&
-    digest.displayName === digest.scan.displayName &&
-    digest.searchSummary === digest.scan.summary,
+    scan?.status === "clean" &&
+    (scan.checks ? skillsShMirrorScanStatus(scan.checks) === "clean" : localFixture) &&
+    scan.jobId &&
+    (scan.kind === "clawscan" || localFixture) &&
+    Number.isFinite(scan.completedAt) &&
+    digest.displayName === scan.displayName &&
+    digest.searchSummary === scan.summary,
+  );
+}
+
+export function hasSkillsShMirrorSecurityHold(digest: SkillsShMirrorDigest) {
+  const hold = getSkillsShSecurityHold(digest) ?? digest.securityHold;
+  if (hold !== "manual-review") return Boolean(hold);
+  const scan = digest.scan;
+  const reviewed = digest.reviewedScan;
+  return !(
+    reviewed &&
+    scan?.kind === "clawscan" &&
+    scan.status === "clean" &&
+    scan.checks &&
+    skillsShMirrorScanStatus(scan.checks) === "clean" &&
+    isCurrentSkillsShMirrorScan(digest) &&
+    scan.requestId === reviewed.requestId &&
+    scan.jobId === reviewed.jobId &&
+    scan.githubContentHash === reviewed.githubContentHash
   );
 }
 

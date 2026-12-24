@@ -124,9 +124,14 @@ describe("skills.sh mirror public contract", () => {
     expect(
       buildSkillsShMirrorCatalogDetail({ digest: simulated, detail })?.clawhubScan,
     ).toMatchObject({ simulated: true });
+    const older = { ...simulated, scan: { ...simulated.scan, checks: undefined } };
+    expect(buildUnclaimedSkillsShInstallResolution(older)?.trust).toMatchObject({
+      simulated: true,
+    });
     vi.stubEnv("CLAWHUB_PREVIEW", "1");
     vi.stubEnv("CLAWHUB_DEPLOYMENT_NAME", "wry-manatee-359");
     expect(buildUnclaimedSkillsShInstallResolution(simulated)).toBeNull();
+    expect(buildUnclaimedSkillsShInstallResolution(older)).toBeNull();
     expect(buildSkillsShMirrorCatalogDetail({ digest: simulated, detail })).toBeNull();
   });
 
@@ -195,6 +200,18 @@ describe("skills.sh mirror public contract", () => {
   it("denies legacy flags and stale, unfinished, or adverse scan receipts", () => {
     for (const candidate of [
       { ...digest, scan: undefined },
+      { ...digest, scan: { ...digest.scan!, checks: undefined } },
+      {
+        ...digest,
+        scan: { ...digest.scan!, checks: { ...digest.scan!.checks!, aig: "suspicious" as const } },
+      },
+      {
+        ...digest,
+        scan: {
+          ...digest.scan!,
+          checks: { ...digest.scan!.checks!, skillSpectorInspection: "partial" as const },
+        },
+      },
       { ...digest, githubCommit: "a".repeat(40) },
       { ...digest, githubPath: "skills/other" },
       { ...digest, sourceContentHash: "e".repeat(64) },

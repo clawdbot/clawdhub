@@ -52,7 +52,11 @@ import {
   getSkillsShMirrorCooldownDays,
   isSkillsShMirrorGithubPublicationValid,
 } from "./lib/skillsShMirrorCooldown";
-import { isSkillsShMirrorDigestEligible } from "./lib/skillsShMirrorPublic";
+import {
+  getSkillsShMirrorScanTarget,
+  isCurrentSkillsShMirrorScan,
+} from "./lib/skillsShMirrorPublic";
+import { readSkillsShMirrorScanAssessment } from "./lib/skillsShMirrorScan";
 import { skillsShMirrorMaturedPublicationPatch } from "./lib/skillsShPublicVisibility";
 import { readCanonicalStat } from "./lib/skillStats";
 import { generateSkillSummary } from "./lib/skillSummary";
@@ -81,8 +85,8 @@ const MAX_BATCH_SIZE = 200;
 const DEFAULT_MAX_BATCHES = 20;
 const MAX_MAX_BATCHES = 200;
 
-// Refresh already-scanned pins without starting an import or replacing their
-// receipts. The caller owns the bounded manifest and resumes by digest ID.
+// Reassess retained receipts and refresh publication evidence for exact pins.
+// The caller owns the bounded manifest and resumes by digest ID.
 export const refreshSkillsShMirrorGithubPublicationInternal = internalMutation({
   args: {
     actorUserId: v.id("users"),
@@ -97,7 +101,13 @@ export const refreshSkillsShMirrorGithubPublicationInternal = internalMutation({
         githubContentHash: v.string(),
         requestId: v.id("skillScanRequests"),
         jobId: v.id("securityScanJobs"),
-        publication: skillsShMirrorGithubPublicationValidator,
+        publication: v.optional(skillsShMirrorGithubPublicationValidator),
+        review: v.optional(
+          v.object({
+            state: v.union(v.literal("hold"), v.literal("approve")),
+            reason: v.string(),
+          }),
+        ),
       }),
     ),
   },
@@ -146,7 +156,20 @@ export const refreshSkillsShMirrorGithubPublicationInternal = internalMutation({
     const dryRun = args.dryRun !== false;
     const now = Date.now();
     const cooldownDays = getSkillsShMirrorCooldownDays(environment);
-    const changed: Array<{ digestId: Id<"skillsShMirrorDigests">; eligible: boolean }> = [];
+    const changed: Array<{
+      digestId: Id<"skillsShMirrorDigests">;
+      eligible: boolean;
+      status: NonNullable<Doc<"skillsShMirrorDigests">["scan"]>["status"];
+      externalId: string;
+      repo: string;
+      path: string;
+      commit: string;
+      requestId: Id<"skillScanRequests">;
+      jobId: Id<"securityScanJobs">;
+      sourceContentHash: string;
+      githubContentHash: string;
+      review?: { state: "hold" | "approve"; reason: string };
+    }> = [];
     const unchanged: Array<Id<"skillsShMirrorDigests">> = [];
     const rejected: Array<{ digestId: Id<"skillsShMirrorDigests">; reason: string }> = [];
     for (const entry of args.entries) {
@@ -159,28 +182,75 @@ export const refreshSkillsShMirrorGithubPublicationInternal = internalMutation({
         digest.scan?.requestId !== entry.requestId ||
         digest.scan.jobId !== entry.jobId ||
         digest.scan.githubContentHash !== entry.githubContentHash ||
-        !isSkillsShMirrorDigestEligible(digest)
+        digest.scan.kind !== "clawscan" ||
+        !Number.isFinite(digest.scan.completedAt) ||
+        digest.scan.displayName !== digest.displayName ||
+        digest.scan.summary !== digest.searchSummary ||
+        !digest.active ||
+        (digest.claimStatus !== undefined &&
+          (digest.claimStatus !== "pending" || digest.claimAttempt !== 1)) ||
+        !getSkillsShMirrorScanTarget(digest) ||
+        !isCurrentSkillsShMirrorScan(digest)
       ) {
         rejected.push({ digestId: entry.digestId, reason: "pin-or-receipt-changed" });
         continue;
       }
-      if (!isSkillsShMirrorGithubPublicationValid(digest, entry.publication, now)) {
+      if (
+        entry.publication &&
+        !isSkillsShMirrorGithubPublicationValid(digest, entry.publication, now)
+      ) {
         rejected.push({ digestId: entry.digestId, reason: "publication-does-not-match-pin" });
         continue;
       }
+      const review = entry.review;
+      if (review && (!review.reason.trim() || review.reason.length > 500)) {
+        rejected.push({ digestId: entry.digestId, reason: "review-reason-required" });
+        continue;
+      }
+      const assessment = await readSkillsShMirrorScanAssessment(ctx, digest);
+      if (!assessment && review?.state !== "hold") {
+        rejected.push({ digestId: entry.digestId, reason: "scan-report-unavailable" });
+        continue;
+      }
+      if (
+        review?.state === "approve" &&
+        (digest.securityHold !== "manual-review" || assessment?.status !== "clean")
+      ) {
+        rejected.push({ digestId: entry.digestId, reason: "review-requires-held-clean-scan" });
+        continue;
+      }
+      const scan = assessment ? { ...digest.scan, ...assessment } : digest.scan;
+      const securityHold = review?.state === "hold" ? "manual-review" : digest.securityHold;
+      const reviewedScan =
+        review?.state === "approve"
+          ? {
+              requestId: entry.requestId,
+              jobId: entry.jobId,
+              githubContentHash: entry.githubContentHash,
+            }
+          : review?.state === "hold"
+            ? undefined
+            : digest.reviewedScan;
       const old = digest.githubPublication;
       const keep =
-        old &&
-        isSkillsShMirrorGithubPublicationValid(digest, old, now) &&
-        old.knownPublicAt <= entry.publication.knownPublicAt;
+        !entry.publication ||
+        (old &&
+          isSkillsShMirrorGithubPublicationValid(digest, old, now) &&
+          old.knownPublicAt <= entry.publication.knownPublicAt);
       const githubPublication = keep ? old : entry.publication;
       const patch = skillsShMirrorMaturedPublicationPatch(
-        { ...digest, githubPublication },
+        { ...digest, scan, securityHold, reviewedScan, githubPublication },
         now,
         cooldownDays,
       );
       if (
         keep &&
+        (!assessment || digest.scan.checks) &&
+        digest.scan.status === scan.status &&
+        securityHold === digest.securityHold &&
+        reviewedScan?.requestId === digest.reviewedScan?.requestId &&
+        reviewedScan?.jobId === digest.reviewedScan?.jobId &&
+        reviewedScan?.githubContentHash === digest.reviewedScan?.githubContentHash &&
         patch.versionCooldownSatisfiedAt === undefined &&
         patch.versionCooldownDueAt === digest.versionCooldownDueAt &&
         patch.publicVisible === digest.publicVisible &&
@@ -189,10 +259,30 @@ export const refreshSkillsShMirrorGithubPublicationInternal = internalMutation({
         unchanged.push(entry.digestId);
         continue;
       }
-      changed.push({ digestId: entry.digestId, eligible: patch.publicVisible });
+      changed.push({
+        digestId: entry.digestId,
+        eligible: patch.publicVisible,
+        status: scan.status,
+        externalId: entry.externalId,
+        repo: scan.repo,
+        path: scan.path,
+        commit: entry.commit,
+        requestId: entry.requestId,
+        jobId: entry.jobId,
+        sourceContentHash: entry.sourceContentHash,
+        githubContentHash: entry.githubContentHash,
+        ...(review ? { review } : {}),
+      });
       if (!dryRun) {
         await scheduleSkillsShMirrorMaturity(ctx, digest, patch.versionCooldownDueAt);
-        await ctx.db.patch(digest._id, { ...patch, githubPublication, updatedAt: now });
+        await ctx.db.patch(digest._id, {
+          ...patch,
+          scan,
+          securityHold,
+          reviewedScan,
+          githubPublication,
+          updatedAt: now,
+        });
       }
     }
     if (!dryRun && changed.length) {

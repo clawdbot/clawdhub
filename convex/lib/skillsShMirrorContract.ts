@@ -49,6 +49,24 @@ export const skillsShMirrorGithubPublicationValidator = v.object({
   source: v.union(v.literal("public-push"), v.literal("public-event")),
 });
 
+const scanCheckStatus = v.union(
+  v.literal("clean"),
+  v.literal("suspicious"),
+  v.literal("malicious"),
+  v.literal("failed"),
+);
+
+export const skillsShMirrorScanChecksValidator = v.object({
+  clawscan: scanCheckStatus,
+  aig: scanCheckStatus,
+  skillSpector: scanCheckStatus,
+  skillSpectorInspection: v.union(
+    v.literal("completed"),
+    v.literal("partial"),
+    v.literal("missing"),
+  ),
+});
+
 export const skillsShMirrorRowValidator = v.object({
   externalId: v.string(),
   sourceType: v.union(v.literal("github"), v.literal("well-known")),

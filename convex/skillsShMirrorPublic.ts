@@ -6,12 +6,12 @@ import { getRuntimeRolloutCapabilities } from "./lib/rolloutCapabilities";
 import {
   buildSkillsShCanonicalGitHubRepo,
   buildSkillsShMirrorCatalogDetail,
+  hasSkillsShMirrorSecurityHold,
   isCurrentSkillsShNativeAlias,
   type SkillsShNativeAliasIdentity,
   type SkillsShMirrorDetail,
   type SkillsShMirrorDigest,
 } from "./lib/skillsShMirrorPublic";
-import { getSkillsShSecurityHold } from "./lib/skillsShSecurityHold";
 
 const internalRefs = internal as unknown as {
   githubSkillSources: { getSkillsShAliasTargetInternal: unknown };
@@ -67,7 +67,7 @@ export async function getSkillsShMirrorByRoute(
   ]);
   // A promoted native repo/path remains the canonical compatibility target even
   // after the external listing itself is no longer published.
-  if (!digest || digest.securityHold || getSkillsShSecurityHold(digest)) return null;
+  if (!digest || hasSkillsShMirrorSecurityHold(digest)) return null;
   const canonicalRepo = buildSkillsShCanonicalGitHubRepo(digest);
   const alias =
     digest?.githubPath && canonicalRepo

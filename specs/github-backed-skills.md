@@ -185,9 +185,14 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
 - The worker authenticates with its existing token and lease. Completion checks
   linked request, job, digest, newest scan, and source identity in a single
   mutation. A missing, incomplete, failed, suspicious, malicious, canceled, or
-  superseded result cannot release a row. The synthesized verdict must be clean,
-  its mapped status must agree, and SkillSpector evidence must be usable and
-  complete. Scanner request retention can remove stored file payloads and job
+  superseded result cannot release a row. The synthesized ClawScan verdict and
+  its mapped status, AIG, and SkillSpector must all be clean. SkillSpector must
+  have completed its inspection. The digest stores each check and inspection
+  coverage, with the most severe adverse result determining the overall status.
+  Legacy receipts without these checks stay hidden. The bounded publication
+  refresh or a repeat scan request can recover them from the exact successful
+  request whose result was written back, while its reports are retained.
+  Scanner request retention can remove stored file payloads and job
   records after seven days. A queued mirror job extends the request expiry only
   while its exact catalog receipt is current and eligible for scanning. A
   running job retains its files through its lease even if the source changes.
@@ -196,7 +201,14 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
   older workers, and background admission treats a missing job on a pre-upgrade
   pending receipt as failed. Explicit failed-job recovery returns only its own
   current receipt to pending. The digest receipt retains its exact identity,
-  source hashes, completed time, and request/job IDs.
+  source hashes, completed time, component checks, and request/job IDs.
+- A source-review hold survives later imports and suppresses every public
+  mirror surface, including native compatibility redirects. Held sources can
+  still be scanned. An admin can approve only an exact current receipt with
+  three clean checks. A different receipt, folder, or source identity requires
+  another review. Campaign holds always take precedence and cannot be approved
+  through this operation. The bounded refresh records the actor, reason, and
+  reviewed pin, and requires paused ingestion and a closed public gate.
 - The local/preview-only seed marks its synthetic receipt `local-fixture`.
   Detail, install, and verification responses label that simulated evidence.
   Search and Trending withhold the ClawHub verdict for synthetic receipts.
