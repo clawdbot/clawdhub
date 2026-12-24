@@ -11,7 +11,10 @@ import {
 } from "./lib/canonicalTrending";
 import { getRuntimeRolloutCapabilities } from "./lib/rolloutCapabilities";
 import { getSkillsShMirrorCooldownDays } from "./lib/skillsShMirrorCooldown";
-import { isPublicSkillsShMirrorDigest } from "./lib/skillsShMirrorPublic";
+import {
+  hasSkillsShMirrorSecurityHold,
+  isPublicSkillsShMirrorDigest,
+} from "./lib/skillsShMirrorPublic";
 import {
   assertSkillsShPublicVisibilityMutationAllowed,
   isSkillsShMirrorSourceEligible,
@@ -238,7 +241,7 @@ export const reconcileEligibilityBatchInternal = internalMutation({
     const now = Date.now();
     const cooldownDays = getSkillsShMirrorCooldownDays(environment);
     for (const digest of page.page) {
-      const securityHold = digest.securityHold ?? getSkillsShSecurityHold(digest);
+      const securityHold = getSkillsShSecurityHold(digest) ?? digest.securityHold;
       const expected = {
         ...skillsShMirrorMaturedPublicationPatch(digest, now, cooldownDays),
         securityHold,
@@ -910,9 +913,9 @@ export const getAuditPageInternal = internalQuery({
       // reason a source-eligible row stays unpublished.
       const cooldownPending = sourceEligible && !eligible && digest.claimStatus === undefined;
       const published = digest.publicVisible && digest.installable;
-      const securityHold = digest.securityHold ?? getSkillsShSecurityHold(digest);
-      if (securityHold) counts.securityHeld += 1;
-      if (securityHold && !digest.securityHold) counts.missingSecurityHold += 1;
+      const securityHold = getSkillsShSecurityHold(digest) ?? digest.securityHold;
+      if (hasSkillsShMirrorSecurityHold(digest)) counts.securityHeld += 1;
+      if (securityHold !== digest.securityHold) counts.missingSecurityHold += 1;
       if (digest.active) counts.active += 1;
       if (sourceEligible) counts.sourceEligible += 1;
       if (eligible) counts.eligible += 1;

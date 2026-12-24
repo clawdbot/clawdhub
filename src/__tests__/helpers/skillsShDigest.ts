@@ -41,6 +41,12 @@ export function makeSkillsShMirrorScan(
     displayName: digest.displayName,
     summary: digest.searchSummary,
     status: "clean",
+    checks: {
+      clawscan: "clean",
+      aig: "clean",
+      skillSpector: "clean",
+      skillSpectorInspection: "completed",
+    },
     completedAt: 123,
   };
 }

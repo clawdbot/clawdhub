@@ -2180,6 +2180,42 @@ describe("skills.sh mirror version cooldown", () => {
     });
   });
 
+  it("observes a new pin for review without reactivating a promoted mirror", async () => {
+    startClock();
+    useTestEnvironment();
+    const t = convexTest(schema, modules);
+    await configure(t);
+    await sync(t, FIRST_SYNC, exactGithubRow);
+    await recordCleanScan(t);
+    const old = (await stored(t)).digest!;
+    await t.run((ctx) =>
+      ctx.db.patch(old._id, {
+        claimStatus: "promoted",
+        active: false,
+        publicVisible: false,
+        installable: false,
+        securityHold: "manual-review",
+        reviewedScan: {
+          requestId: old.scan!.requestId,
+          jobId: old.scan!.jobId!,
+          githubContentHash: old.scan!.githubContentHash,
+        },
+      }),
+    );
+    await sync(t, SECOND_SYNC, updatedRow);
+    const digest = (await stored(t)).digest!;
+    expect(digest).toMatchObject({
+      claimStatus: "promoted",
+      active: false,
+      publicVisible: false,
+      installable: false,
+      securityHold: "manual-review",
+      githubCommit: updatedRow.githubCommit,
+      sourceContentHash: updatedRow.sourceContentHash,
+    });
+    expect(digest.scan).toBeUndefined();
+  });
+
   it("accounts for bounded GitHub publication requests and bytes in production", async () => {
     startClock();
     useProductionEnvironment();
@@ -2684,6 +2720,38 @@ describe("skills.sh mirror version cooldown", () => {
       installable: false,
     });
     await sync(t, THIRD_SYNC + WEEK_MS, exactGithubRow);
+    expect((await stored(t)).digest).toMatchObject({
+      securityHold: "leaderboardcoup",
+      publicVisible: false,
+      installable: false,
+    });
+  });
+
+  it("retains a source review across observations and gives campaign holds precedence", async () => {
+    startClock();
+    useProductionEnvironment();
+    const t = convexTest(schema, modules);
+    await configureProduction(t);
+    await sync(t, FIRST_SYNC, exactGithubRow);
+    await recordCleanScan(t);
+    const before = (await stored(t)).digest!;
+    await t.run((ctx) => ctx.db.patch(before._id, { securityHold: "manual-review" }));
+    await sync(t, SECOND_SYNC, exactGithubRow);
+    expect((await stored(t)).digest).toMatchObject({
+      securityHold: "manual-review",
+      publicVisible: false,
+      installable: false,
+    });
+    await sync(t, THIRD_SYNC, updatedRow);
+    expect((await stored(t)).digest).toMatchObject({
+      securityHold: "manual-review",
+      publicVisible: false,
+      installable: false,
+    });
+    await sync(t, THIRD_SYNC + WEEK_MS, {
+      ...updatedRow,
+      canonicalRepoUrl: "https://github.com/buruviqis88/agent-skills-kit",
+    });
     expect((await stored(t)).digest).toMatchObject({
       securityHold: "leaderboardcoup",
       publicVisible: false,

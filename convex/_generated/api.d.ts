@@ -305,6 +305,7 @@ import type * as lib_skillsShMirrorClassification from "../lib/skillsShMirrorCla
 import type * as lib_skillsShMirrorContract from "../lib/skillsShMirrorContract.js";
 import type * as lib_skillsShMirrorCooldown from "../lib/skillsShMirrorCooldown.js";
 import type * as lib_skillsShMirrorPublic from "../lib/skillsShMirrorPublic.js";
+import type * as lib_skillsShMirrorScan from "../lib/skillsShMirrorScan.js";
 import type * as lib_skillsShPublicVisibility from "../lib/skillsShPublicVisibility.js";
 import type * as lib_skillsShSecurityHold from "../lib/skillsShSecurityHold.js";
 import type * as lib_storageDigests from "../lib/storageDigests.js";
@@ -729,6 +730,7 @@ declare const fullApi: ApiFromModules<{
   "lib/skillsShMirrorContract": typeof lib_skillsShMirrorContract;
   "lib/skillsShMirrorCooldown": typeof lib_skillsShMirrorCooldown;
   "lib/skillsShMirrorPublic": typeof lib_skillsShMirrorPublic;
+  "lib/skillsShMirrorScan": typeof lib_skillsShMirrorScan;
   "lib/skillsShPublicVisibility": typeof lib_skillsShPublicVisibility;
   "lib/skillsShSecurityHold": typeof lib_skillsShSecurityHold;
   "lib/storageDigests": typeof lib_storageDigests;

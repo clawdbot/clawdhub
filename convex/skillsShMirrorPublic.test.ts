@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { makePublicSkillsShDigest } from "../src/__tests__/helpers/skillsShDigest";
 import { getSkillsShMirrorByRoute } from "./skillsShMirrorPublic";
 
 const route = { owner: "patrick-erichsen", repo: "skills", slug: "html" };
@@ -46,6 +47,52 @@ describe("skillsShMirrorPublic.getSkillsShMirrorByRoute", () => {
       path: "skills/html",
     });
   });
+
+  it.each([
+    { change: "none", redirect: true },
+    { change: "commit", redirect: false },
+    { change: "folder", redirect: false },
+  ])(
+    "applies manual approval to the redirected revision ($change)",
+    async ({ change, redirect }) => {
+      const digest = makePublicSkillsShDigest();
+      const scan = digest.scan!;
+      const runQuery = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ...digest,
+          securityHold: "manual-review",
+          reviewedScan: {
+            requestId: scan.requestId,
+            jobId: scan.jobId,
+            githubContentHash: scan.githubContentHash,
+          },
+        })
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          clawhubScan: { checkedAt: 1 },
+          source: { repo: "patrick-erichsen/skills" },
+          skill: {
+            githubPath: "skills/html",
+            githubCurrentCommit: change === "commit" ? "1".repeat(40) : scan.commit,
+            githubCurrentContentHash: change === "folder" ? "2".repeat(64) : scan.githubContentHash,
+            githubCurrentStatus: "present",
+            githubScanStatus: "clean",
+          },
+          canonicalRoute: "/openclaw/skills/html",
+          canonicalRef: "@openclaw/html",
+        });
+      await expect(getSkillsShMirrorByRoute({ runQuery } as never, route)).resolves.toEqual(
+        redirect
+          ? {
+              kind: "redirect",
+              canonicalRoute: "/openclaw/skills/html",
+              canonicalRef: "@openclaw/html",
+            }
+          : null,
+      );
+    },
+  );
 
   it("returns null while the skills.sh runtime is disabled", async () => {
     vi.stubEnv("CLAWHUB_SKILLS_SH_ROLLOUT_MODE", "off");

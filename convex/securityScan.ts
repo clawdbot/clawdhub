@@ -62,6 +62,10 @@ import {
   getSkillsShMirrorScanTarget,
   isCurrentSkillsShMirrorScan,
 } from "./lib/skillsShMirrorPublic";
+import {
+  assessSkillsShMirrorScan,
+  readSkillsShMirrorScanAssessment,
+} from "./lib/skillsShMirrorScan";
 import { skillsShMirrorMaturedPublicationPatch } from "./lib/skillsShPublicVisibility";
 import { redactWorkerPublicText } from "./lib/workerTextRedaction";
 import { llmAnalysisValidator } from "./schema";
@@ -1862,15 +1866,33 @@ export const prepareSkillsShMirrorScanInternal = internalMutation({
         digest.scan.status === "pending" &&
         digest.scan.jobId &&
         (!existingJob || existingJob.status === "failed");
+      const assessment =
+        !args.force && digest.scan.status === "clean"
+          ? await readSkillsShMirrorScanAssessment(ctx, digest)
+          : null;
+      const reusableClean = assessment?.status === "clean";
+      const reusableBackground =
+        digest.scan.status === "clean"
+          ? assessment !== null
+          : digest.scan.status !== "pending" || Boolean(terminalWorker);
       if (
         (!args.force &&
           digest.scan.jobId &&
-          (digest.scan.status === "clean" ||
-            (args.background && (digest.scan.status !== "pending" || terminalWorker)))) ||
+          (reusableClean || (args.background && reusableBackground))) ||
         (digest.scan.status === "pending" &&
           (existingJob?.status === "queued" || existingJob?.status === "running"))
       ) {
         const now = Date.now();
+        if (assessment && (!digest.scan.checks || digest.scan.status !== assessment.status)) {
+          const scan = { ...digest.scan, ...assessment };
+          const publication = skillsShMirrorMaturedPublicationPatch(
+            { ...digest, scan },
+            now,
+            getSkillsShMirrorCooldownDays(getRuntimeRolloutCapabilities().environment),
+          );
+          await scheduleSkillsShMirrorMaturity(ctx, digest, publication.versionCooldownDueAt);
+          await ctx.db.patch(digest._id, { scan, ...publication, updatedAt: now });
+        }
         if (
           !args.background &&
           digest.scan.status === "pending" &&
@@ -2568,13 +2590,7 @@ export const completeMirrorSkillScanJobInternal = internalMutation({
       getSkillsShMirrorScanTarget(digest) &&
       isCurrentSkillsShMirrorScan(digest),
     );
-    const verdict = githubSkillScanStatusFromLlmAnalysis(args.llmAnalysis);
-    const incomplete =
-      !args.skillSpectorAnalysis ||
-      !["clean", "suspicious", "malicious"].includes(args.skillSpectorAnalysis.status) ||
-      args.skillSpectorAnalysis.inspectionStatus !== "completed" ||
-      normalizePackageScanStatus(args.llmAnalysis.status) !== verdict;
-    const status = verdict === "clean" && incomplete ? "failed" : verdict;
+    const assessment = assessSkillsShMirrorScan(args);
     await ctx.db.patch(request._id, {
       status: "succeeded",
       llmAnalysis: args.llmAnalysis,
@@ -2594,7 +2610,7 @@ export const completeMirrorSkillScanJobInternal = internalMutation({
       updatedAt: now,
     });
     if (current && digest?.scan) {
-      const scan = { ...digest.scan, status, completedAt: now };
+      const scan = { ...digest.scan, ...assessment, completedAt: now };
       const publication = skillsShMirrorMaturedPublicationPatch(
         { ...digest, scan },
         now,

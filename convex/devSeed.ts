@@ -1304,6 +1304,12 @@ export const seedCanonicalSearchFixture = internalMutation({
         summary:
           "Find relevant Reddit conversations and draft genuinely useful, disclosed replies.",
         status: "clean" as const,
+        checks: {
+          clawscan: "clean" as const,
+          aig: "clean" as const,
+          skillSpector: "clean" as const,
+          skillSpectorInspection: "completed" as const,
+        },
         completedAt: now,
       },
       upstreamInstalls: 202_996,

@@ -68,6 +68,7 @@ import { qualityAssessmentValidator } from "./lib/skillQualityContract";
 import {
   skillsShMirrorDetailValidator,
   skillsShMirrorGithubPublicationValidator,
+  skillsShMirrorScanChecksValidator,
   skillsShMirrorSourceRowValidator,
   skillsShMirrorStoredRowValidator,
 } from "./lib/skillsShMirrorContract";
@@ -3440,7 +3441,14 @@ const skillsShMirrorClaimStatusValidator = v.union(
 
 const skillsShMirrorDigests = defineTable({
   ...skillsShMirrorStoredRowValidator.fields,
-  securityHold: v.optional(v.literal("leaderboardcoup")),
+  securityHold: v.optional(v.union(v.literal("leaderboardcoup"), v.literal("manual-review"))),
+  reviewedScan: v.optional(
+    v.object({
+      requestId: v.id("skillScanRequests"),
+      jobId: v.id("securityScanJobs"),
+      githubContentHash: v.string(),
+    }),
+  ),
   scan: v.optional(
     v.object({
       kind: v.union(v.literal("clawscan"), v.literal("local-fixture")),
@@ -3463,6 +3471,7 @@ const skillsShMirrorDigests = defineTable({
         v.literal("malicious"),
         v.literal("failed"),
       ),
+      checks: v.optional(skillsShMirrorScanChecksValidator),
       completedAt: v.optional(v.number()),
     }),
   ),

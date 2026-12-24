@@ -21,6 +21,7 @@ import {
 import {
   buildSkillsShMirrorCatalogDetail,
   buildSkillsShCanonicalGitHubRepo,
+  hasSkillsShMirrorSecurityHold,
   isCurrentSkillsShNativeAlias,
   buildUnclaimedSkillsShInstallResolution,
   buildUnclaimedSkillsShVerifyResponse,
@@ -28,7 +29,6 @@ import {
   type SkillsShMirrorDetail,
   type SkillsShMirrorDigest,
 } from "../lib/skillsShMirrorPublic";
-import { getSkillsShSecurityHold } from "../lib/skillsShSecurityHold";
 import {
   json,
   requireAdminOrResponse,
@@ -155,7 +155,7 @@ async function getSkillsShResolutionState(
   );
   // Promotion deliberately outlives external publication: a public, scan-complete
   // native repo/path remains the compatibility target for the original skills.sh ref.
-  if (!digest || digest.securityHold || getSkillsShSecurityHold(digest))
+  if (!digest || hasSkillsShMirrorSecurityHold(digest))
     return { externalId, digest: null, alias: null };
   const canonicalRepo = buildSkillsShCanonicalGitHubRepo(digest);
   const alias =
