@@ -42,6 +42,7 @@ export type SkillsShMirrorDigest = {
   githubPath?: string;
   githubCommit?: string;
   githubTreeSha?: string;
+  githubPublication?: Doc<"skillsShMirrorDigests">["githubPublication"];
   sourceContentHash?: string;
   scan?: Doc<"skillsShMirrorDigests">["scan"];
   securityHold?: "leaderboardcoup";
@@ -60,10 +61,12 @@ export type SkillsShMirrorDigest = {
   installable: boolean;
   versionFirstObservedAt?: number;
   versionCooldownSatisfiedAt?: number;
+  versionCooldownDueAt?: number;
   versionGithubIdentity?: string;
   pendingContentHash?: string;
   pendingGithubIdentity?: string;
   pendingFirstObservedAt?: number;
+  pendingGithubPublication?: Doc<"skillsShMirrorDigests">["pendingGithubPublication"];
   claimStatus?: "pending" | "failed" | "promoted";
   claimAttempt?: number;
   tombstonedAt?: number;

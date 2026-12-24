@@ -168,6 +168,8 @@ export function buildSkillsShMirrorReplayRows(
       ...(digest.canonicalRepoUrl ? { canonicalRepoUrl: digest.canonicalRepoUrl } : {}),
       ...(digest.githubPath ? { githubPath: digest.githubPath } : {}),
       ...(digest.githubCommit ? { githubCommit: digest.githubCommit } : {}),
+      ...(digest.githubTreeSha ? { githubTreeSha: digest.githubTreeSha } : {}),
+      ...(digest.githubPublication ? { githubPublication: digest.githubPublication } : {}),
       ...(sourceContentHash ? { sourceContentHash } : {}),
       upstreamInstalls: digest.upstreamInstalls,
       upstreamScanners: digest.upstreamScanners,

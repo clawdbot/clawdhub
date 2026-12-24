@@ -6,6 +6,11 @@ import { parse, type DefaultTreeAdapterMap } from "parse5";
 import { buildGitHubApiHeaders } from "../convex/lib/githubAuth";
 import type { skillsShMirrorDetailValidator } from "../convex/lib/skillsShMirrorContract";
 import {
+  getSkillsShMirrorGithubVersion,
+  SKILLS_SH_MIRROR_PRODUCTION_COOLDOWN_DAYS,
+  type SkillsShMirrorGithubPublication,
+} from "../convex/lib/skillsShMirrorCooldown";
+import {
   MAX_PROOF_SOURCE_ROWS,
   SKILLS_SH_MIRROR_CONTROLLED_EXTERNAL_IDS,
   SKILLS_SH_MIRROR_CONTROLLED_SUPPLEMENTS,
@@ -28,6 +33,9 @@ const MAX_IDENTITY_PAGE_BYTES = 512 * 1024;
 const MAX_IDENTITY_PAGE_REDIRECTS = 2;
 const MAX_GITHUB_TREE_BYTES = 8 * 1024 * 1024;
 const MAX_GITHUB_TREE_ENTRIES = 100_000;
+// Keep half a standard 5,000-request GitHub quota for source pins and other work.
+const MIN_GITHUB_PUBLICATION_REMAINING_REQUESTS = 2_500;
+const MAX_GITHUB_PUBLICATION_BATCH_MS = 15_000;
 const MAX_CONTROLLED_DETAIL_BYTES = 1024 * 1024;
 const MAX_PROOF_METADATA_BYTES = 1024 * 1024;
 // skills.sh ranks the all-time view by installs and serves up to a 100k-row window (2026-10), and
@@ -252,6 +260,15 @@ type GitHubRepoTreeSnapshot = {
   commit: string;
   blobs: Array<{ path: string; sha: string }>;
   trees: Map<string, string>;
+};
+
+type GitHubSourceFetch = {
+  fetchImpl: typeof fetch;
+  beforeRequest?: () => Promise<void> | void;
+  accountRequest: () => void;
+  accountBytes: (sourceBytes: number) => void;
+  rateBudget?: { remaining: number };
+  signal?: AbortSignal;
 };
 
 class SkillsShSourceHttpError extends Error {
@@ -720,18 +737,30 @@ async function fetchSkillsShIdentityPage(
   return failure("identity-page-fetch-failed");
 }
 
-async function readBoundedResponseBytes(response: Response, maximumBytes: number) {
+async function readBoundedResponseBytes(
+  response: Response,
+  maximumBytes: number,
+  signal?: AbortSignal,
+  accountBytes?: (bytes: number) => void,
+) {
   if (!response.body) {
     return { ok: true as const, bytes: new Uint8Array(), sourceBytes: 0 };
   }
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let byteLength = 0;
+  const abort = () => {
+    void reader.cancel().catch(() => {});
+  };
+  if (signal?.aborted) abort();
+  else signal?.addEventListener("abort", abort, { once: true });
   try {
     while (true) {
       const chunk = await reader.read();
       if (chunk.done) break;
       byteLength += chunk.value.byteLength;
+      accountBytes?.(chunk.value.byteLength);
+      if (signal?.aborted) return { ok: false as const, sourceBytes: byteLength };
       if (byteLength > maximumBytes) {
         await reader.cancel();
         return { ok: true as const, bytes: null, sourceBytes: byteLength };
@@ -740,7 +769,10 @@ async function readBoundedResponseBytes(response: Response, maximumBytes: number
     }
   } catch {
     return { ok: false as const, sourceBytes: byteLength };
+  } finally {
+    signal?.removeEventListener("abort", abort);
   }
+  if (signal?.aborted) return { ok: false as const, sourceBytes: byteLength };
   const bytes = new Uint8Array(byteLength);
   let offset = 0;
   for (const chunk of chunks) {
@@ -857,12 +889,7 @@ function githubCommitFromArchiveRedirect(value: string, owner: string, repo: str
 async function fetchGitHubRepoTreeSnapshot(
   owner: string,
   repo: string,
-  options: {
-    fetchImpl: typeof fetch;
-    beforeRequest?: () => Promise<void> | void;
-    accountRequest: () => void;
-    accountBytes: (sourceBytes: number) => void;
-  },
+  options: GitHubSourceFetch,
 ): Promise<GitHubRepoTreeSnapshot | null> {
   // GitHub resolves HEAD.zip to an immutable codeload commit URL. Fail closed
   // if that redirect ever stops carrying the exact repository commit SHA.
@@ -889,35 +916,68 @@ async function fetchGitHubRepoTreeSnapshot(
     userAgent: "clawhub/skills-sh-mirror",
     fetchImpl: options.fetchImpl,
   });
+  const payload = await fetchGitHubSourceJson(
+    `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${commit}?recursive=1`,
+    headers,
+    MAX_GITHUB_TREE_BYTES,
+    options,
+  );
+  return parseGitHubTreeSnapshot(commit, payload);
+}
+
+async function fetchGitHubSourceJson(
+  url: string,
+  headers: Record<string, string>,
+  maximumBytes: number,
+  options: GitHubSourceFetch,
+): Promise<unknown> {
   await options.beforeRequest?.();
+  if (options.signal?.aborted) return null;
   options.accountRequest();
-  let treeResponse: Response;
+  let response: Response;
   try {
-    treeResponse = await options.fetchImpl(
-      `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${commit}?recursive=1`,
-      { headers },
-    );
+    response = await options.fetchImpl(url, {
+      headers,
+      redirect: "error",
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
   } catch {
     return null;
   }
-  if (!treeResponse.ok) {
-    await cancelResponseBody(treeResponse);
+  if (options.rateBudget) {
+    const remaining = response.headers.get("x-ratelimit-remaining");
+    if (remaining !== null && /^\d+$/.test(remaining)) {
+      options.rateBudget.remaining = Math.min(options.rateBudget.remaining, Number(remaining));
+    }
+    // A secondary-limit 403 can omit Retry-After and retain primary quota.
+    if (response.status === 429 || response.status === 403) {
+      options.rateBudget.remaining = 0;
+    }
+  }
+  if (!response.ok) {
+    await cancelResponseBody(response);
     return null;
   }
   let body: Awaited<ReturnType<typeof readBoundedResponseBytes>>;
   try {
-    body = await readBoundedResponseBytes(treeResponse, MAX_GITHUB_TREE_BYTES);
+    body = await readBoundedResponseBytes(
+      response,
+      maximumBytes,
+      options.signal,
+      options.accountBytes,
+    );
   } catch {
     return null;
   }
-  options.accountBytes(body.sourceBytes);
   if (!body.ok || body.bytes === null) return null;
-  let payload: unknown;
   try {
-    payload = JSON.parse(new TextDecoder().decode(body.bytes));
+    return JSON.parse(new TextDecoder().decode(body.bytes));
   } catch {
     return null;
   }
+}
+
+function parseGitHubTreeSnapshot(commit: string, payload: unknown): GitHubRepoTreeSnapshot | null {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
   const record = payload as Record<string, unknown>;
   if (record.truncated === true || !Array.isArray(record.tree)) return null;
@@ -936,12 +996,248 @@ async function fetchGitHubRepoTreeSnapshot(
   return { commit, blobs, trees };
 }
 
+function jsonObject(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function githubTimestamp(value: unknown, now: number) {
+  const timestamp = typeof value === "string" ? Date.parse(value) : Number.NaN;
+  return Number.isSafeInteger(timestamp) && timestamp > 0 && timestamp <= now
+    ? timestamp
+    : undefined;
+}
+
+type GitHubPublicationPoint = {
+  commit: string;
+  eventId: string;
+  knownPublicAt: number;
+  source: SkillsShMirrorGithubPublication["source"];
+};
+
+// Git author/committer dates are publisher-controlled. GitHub's public event
+// records establish what was public, and branch activity binds other public
+// events to a commit. A currently public repository or fork alone cannot do so.
+export async function resolveSkillsShMirrorGitHubPublication(
+  args: { owner: string; repo: string; commit: string; folders: ReadonlyMap<string, string> },
+  options: Pick<GitHubSourceFetch, "fetchImpl" | "beforeRequest" | "rateBudget" | "signal"> & {
+    now?: number;
+  },
+) {
+  const publications = new Map<string, SkillsShMirrorGithubPublication>();
+  let sourceRequests = 0;
+  let sourceBytes = 0;
+  const result = () => ({ publications, sourceRequests, sourceBytes });
+  const rateBudget = options.rateBudget ?? { remaining: Number.POSITIVE_INFINITY };
+  const signal = options.signal ?? AbortSignal.timeout(MAX_GITHUB_PUBLICATION_BATCH_MS);
+  if (
+    signal.aborted ||
+    !args.folders.size ||
+    rateBudget.remaining <= MIN_GITHUB_PUBLICATION_REMAINING_REQUESTS
+  ) {
+    return result();
+  }
+  const now = options.now ?? Date.now();
+  const cutoff = now - SKILLS_SH_MIRROR_PRODUCTION_COOLDOWN_DAYS * 86_400_000;
+  const fetchOptions: GitHubSourceFetch = {
+    ...options,
+    rateBudget,
+    signal,
+    accountRequest: () => {
+      sourceRequests += 1;
+    },
+    accountBytes: (bytes) => {
+      sourceBytes += bytes;
+    },
+  };
+  // The deadline also bounds token acquisition, lease heartbeats and stream
+  // cancellation. Native fetch receives the same signal to stop real I/O.
+  const untilAbort = async <T>(request: Promise<T>) => {
+    let abort: (() => void) | undefined;
+    const aborted = new Promise<null>((resolve) => {
+      abort = () => resolve(null);
+      if (signal.aborted) abort();
+      else signal.addEventListener("abort", abort, { once: true });
+    });
+    try {
+      return await Promise.race([request, aborted]);
+    } catch {
+      // Optional lease renewal can fail while the existing lease is still
+      // valid. Keep resolved pins and let the final Convex write check it.
+      rateBudget.remaining = 0;
+      return null;
+    } finally {
+      if (abort) signal.removeEventListener("abort", abort);
+    }
+  };
+  const headers = await untilAbort(
+    buildGitHubApiHeaders({
+      userAgent: "clawhub/skills-sh-mirror",
+      fetchImpl: (input, init) => options.fetchImpl(input, { ...init, signal }),
+    }),
+  );
+  if (!headers || signal.aborted) return result();
+  const read = (url: string, maximumBytes = MAX_PROOF_METADATA_BYTES) =>
+    signal.aborted || rateBudget.remaining <= MIN_GITHUB_PUBLICATION_REMAINING_REQUESTS
+      ? Promise.resolve(null)
+      : untilAbort(fetchGitHubSourceJson(url, headers, maximumBytes, fetchOptions));
+  const repository = jsonObject(
+    await read(
+      `https://api.github.com/repos/${encodeURIComponent(args.owner)}/${encodeURIComponent(args.repo)}`,
+    ),
+  );
+  const repositoryId = repository?.id;
+  const branch = repository?.default_branch;
+  if (
+    !repository ||
+    repository.private !== false ||
+    repository.visibility !== "public" ||
+    typeof repository.full_name !== "string" ||
+    repository.full_name.toLowerCase() !== `${args.owner}/${args.repo}`.toLowerCase() ||
+    typeof repositoryId !== "number" ||
+    !Number.isSafeInteger(repositoryId) ||
+    repositoryId <= 0 ||
+    typeof branch !== "string" ||
+    !branch ||
+    branch.length > 255
+  )
+    return result();
+  const base = `https://api.github.com/repositories/${repositoryId}`;
+  const ref = `refs/heads/${branch}`;
+  const activity = await read(
+    `${base}/activity?ref=${encodeURIComponent(ref)}&per_page=100&time_period=year`,
+  );
+  const head = jsonObject(
+    await read(`${base}/git/ref/heads/${branch.split("/").map(encodeURIComponent).join("/")}`),
+  );
+  const headObject = jsonObject(head?.object);
+  const branchStates: Array<{ commit: string; from: number; until: number }> = [];
+  let actor: string | undefined;
+  if (
+    Array.isArray(activity) &&
+    head?.ref === ref &&
+    headObject?.type === "commit" &&
+    typeof headObject.sha === "string" &&
+    /^[a-f0-9]{40}$/.test(headObject.sha)
+  ) {
+    let nextChange = now + 1;
+    let expectedAfter = headObject.sha;
+    for (const value of activity) {
+      const item = jsonObject(value);
+      const at = githubTimestamp(item?.timestamp, now);
+      const commit = item?.after;
+      const before = item?.before;
+      if (
+        item?.ref !== ref ||
+        !at ||
+        at > nextChange ||
+        commit !== expectedAfter ||
+        typeof before !== "string" ||
+        !/^[a-f0-9]{40}$/.test(before)
+      )
+        break;
+      if (!/^0{40}$/.test(commit)) {
+        branchStates.push({ commit, from: at, until: nextChange });
+        const login = jsonObject(item.actor)?.login;
+        if (!actor && at <= cutoff && typeof login === "string" && /^[a-z\d-]{1,39}$/i.test(login))
+          actor = login;
+      }
+      nextChange = at;
+      expectedAfter = before;
+    }
+  }
+  let current: GitHubPublicationPoint | undefined;
+  let historical: GitHubPublicationPoint | undefined;
+  const readEvents = async (url: string) => {
+    for (let page = 1; page <= 2; page++) {
+      const events = await read(`${url}?per_page=100&page=${page}`);
+      if (!Array.isArray(events) || !events.length) break;
+      for (const value of events) {
+        const item = jsonObject(value);
+        const payload = jsonObject(item?.payload);
+        const at = githubTimestamp(item?.created_at, now);
+        const eventId =
+          typeof item?.id === "string" || Number.isSafeInteger(item?.id) ? String(item?.id) : "";
+        if (
+          item?.public !== true ||
+          jsonObject(item.repo)?.id !== repositoryId ||
+          !at ||
+          !/^\d{1,32}$/.test(eventId)
+        )
+          continue;
+        const pushed =
+          item.type === "PushEvent" &&
+          payload?.ref === ref &&
+          typeof payload.head === "string" &&
+          /^[a-f0-9]{40}$/.test(payload.head) &&
+          !/^0{40}$/.test(payload.head)
+            ? payload.head
+            : undefined;
+        // GitHub timestamps have one-second precision. A simultaneous branch
+        // change is ambiguous unless the event itself identifies the commit.
+        const commit =
+          pushed ?? branchStates.find((state) => state.from < at && at < state.until)?.commit;
+        if (!commit) continue;
+        const point: GitHubPublicationPoint = {
+          commit,
+          eventId,
+          knownPublicAt: at,
+          source: pushed ? "public-push" : "public-event",
+        };
+        if (commit === args.commit && (!current || at < current.knownPublicAt)) current = point;
+        if (at <= cutoff && (!historical || at > historical.knownPublicAt)) historical = point;
+      }
+      if ((current && current.knownPublicAt <= cutoff) || historical) break;
+    }
+  };
+  await readEvents(`${base}/events`);
+  if ((!current || current.knownPublicAt > cutoff) && !historical && actor) {
+    // Busy repositories can exhaust the public event feed in hours. The
+    // branch actor's public feed can retain the original push for longer.
+    await readEvents(`https://api.github.com/users/${encodeURIComponent(actor)}/events/public`);
+  }
+  let oldTrees: Map<string, string> | undefined;
+  if (
+    historical &&
+    historical.commit !== args.commit &&
+    (!current || current.knownPublicAt > cutoff)
+  ) {
+    const tree = await read(
+      `${base}/git/trees/${historical.commit}?recursive=1`,
+      MAX_GITHUB_TREE_BYTES,
+    );
+    oldTrees = parseGitHubTreeSnapshot(historical.commit, tree)?.trees;
+  }
+  for (const [path, treeSha] of args.folders) {
+    let point = current;
+    if (
+      historical &&
+      (historical.commit === args.commit || oldTrees?.get(path) === treeSha) &&
+      (!point || historical.knownPublicAt < point.knownPublicAt)
+    )
+      point = historical;
+    if (!point) continue;
+    const identity = getSkillsShMirrorGithubVersion({
+      owner: args.owner,
+      repo: args.repo,
+      githubPath: path,
+      githubCommit: args.commit,
+      githubTreeSha: treeSha,
+    });
+    if (identity) publications.set(path, { identity, repositoryId, ref, ...point });
+  }
+  return result();
+}
+
 export async function resolveSkillsShMirrorGitHubLocators<T extends SkillsShMirrorGitHubLocatorRow>(
   rows: T[],
   options: {
     fetchImpl?: typeof fetch;
     beforeRequest?: () => Promise<void> | void;
     fullDetailContentByExternalId?: ReadonlyMap<string, string>;
+    resolvePublication?: boolean;
+    publicationSignal?: AbortSignal;
   } = {},
 ) {
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -953,7 +1249,8 @@ export async function resolveSkillsShMirrorGitHubLocators<T extends SkillsShMirr
   const accountBytes = (bytes: number) => {
     sourceBytes += bytes;
   };
-  const cache = new Map<string, Promise<GitHubRepoTreeSnapshot | null>>();
+  const rateBudget = { remaining: Number.POSITIVE_INFINITY };
+  let publicationSignal = options.publicationSignal;
   const nextRows = [...rows];
   const groups = new Map<string, Array<{ index: number; row: T }>>();
   rows.forEach((row, index) => {
@@ -975,27 +1272,29 @@ export async function resolveSkillsShMirrorGitHubLocators<T extends SkillsShMirr
   });
 
   const groupEntries = Array.from(groups);
+  const publicationGroups: Array<{
+    owner: string;
+    repo: string;
+    commit: string;
+    folders: Map<string, string>;
+    indexes: Map<number, string>;
+  }> = [];
   let nextGroup = 0;
   await Promise.all(
     Array.from({ length: Math.min(GITHUB_LOCATOR_CONCURRENCY, groupEntries.length) }, async () => {
       while (nextGroup < groupEntries.length) {
         const [key, group] = groupEntries[nextGroup++]!;
-        let snapshotPromise = cache.get(key);
-        if (!snapshotPromise) {
-          const [owner, repo] = key.split("/") as [string, string];
-          snapshotPromise = fetchGitHubRepoTreeSnapshot(owner, repo, {
-            fetchImpl,
-            beforeRequest: options.beforeRequest,
-            accountRequest,
-            accountBytes,
-          }).then((snapshot) => {
-            if (!snapshot) cache.delete(key);
-            return snapshot;
-          });
-          cache.set(key, snapshotPromise);
-        }
-        const snapshot = await snapshotPromise;
+        const [owner, repo] = key.split("/") as [string, string];
+        const snapshot = await fetchGitHubRepoTreeSnapshot(owner, repo, {
+          fetchImpl,
+          beforeRequest: options.beforeRequest,
+          accountRequest,
+          accountBytes,
+          rateBudget,
+        });
         if (!snapshot) continue;
+        const locatedFolders = new Map<string, string>();
+        const locatedIndexes = new Map<number, string>();
         for (const { index, row } of group) {
           const relativePath = normalizedRepoRelativePath(row.detail!.path);
           if (!relativePath) continue;
@@ -1018,6 +1317,10 @@ export async function resolveSkillsShMirrorGitHubLocators<T extends SkillsShMirr
           const githubPath = matches[0]!.path.split("/").slice(0, -1).join("/");
           if (!githubPath) continue;
           const githubTreeSha = snapshot.trees.get(githubPath);
+          if (githubTreeSha) {
+            locatedFolders.set(githubPath, githubTreeSha);
+            locatedIndexes.set(index, githubPath);
+          }
           nextRows[index] = {
             ...row,
             githubPath,
@@ -1025,9 +1328,56 @@ export async function resolveSkillsShMirrorGitHubLocators<T extends SkillsShMirr
             ...(githubTreeSha ? { githubTreeSha } : {}),
           };
         }
+        if (options.resolvePublication && locatedFolders.size) {
+          publicationSignal ??= AbortSignal.timeout(MAX_GITHUB_PUBLICATION_BATCH_MS);
+          publicationGroups.push({
+            owner,
+            repo,
+            commit: snapshot.commit,
+            folders: locatedFolders,
+            indexes: locatedIndexes,
+          });
+        }
       }
     }),
   );
+
+  // A stalled optional lease renewal is shared by the route's callers. Finish
+  // every required pin before optional work can start such a renewal.
+  const signal = publicationSignal;
+  if (signal) {
+    let nextPublication = 0;
+    await Promise.all(
+      Array.from(
+        { length: Math.min(GITHUB_LOCATOR_CONCURRENCY, publicationGroups.length) },
+        async () => {
+          while (nextPublication < publicationGroups.length) {
+            const group = publicationGroups[nextPublication++]!;
+            const evidence = await resolveSkillsShMirrorGitHubPublication(
+              {
+                owner: group.owner,
+                repo: group.repo,
+                commit: group.commit,
+                folders: group.folders,
+              },
+              {
+                fetchImpl,
+                beforeRequest: options.beforeRequest,
+                rateBudget,
+                signal,
+              },
+            );
+            sourceRequests += evidence.sourceRequests;
+            sourceBytes += evidence.sourceBytes;
+            for (const [index, path] of group.indexes) {
+              const githubPublication = evidence.publications.get(path);
+              if (githubPublication) nextRows[index] = { ...nextRows[index]!, githubPublication };
+            }
+          }
+        },
+      ),
+    );
+  }
   return { rows: nextRows, sourceRequests, sourceBytes };
 }
 
@@ -2074,6 +2424,8 @@ export async function fetchSkillsShMirrorBatch(
         fetchImpl: baseFetch,
         beforeRequest: options.beforeRequest,
         fullDetailContentByExternalId,
+        resolvePublication:
+          getClawHubRolloutCapabilities(options.env ?? process.env).environment === "production",
       })
     : { rows, sourceRequests: 0, sourceBytes: 0 };
   sourceRequests += located.sourceRequests;

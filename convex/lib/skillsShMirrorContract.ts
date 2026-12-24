@@ -39,6 +39,16 @@ export const skillsShMirrorSourceRowValidator = v.object({
   url: v.string(),
 });
 
+export const skillsShMirrorGithubPublicationValidator = v.object({
+  identity: v.string(),
+  repositoryId: v.number(),
+  commit: v.string(),
+  ref: v.string(),
+  eventId: v.string(),
+  knownPublicAt: v.number(),
+  source: v.union(v.literal("public-push"), v.literal("public-event")),
+});
+
 export const skillsShMirrorRowValidator = v.object({
   externalId: v.string(),
   sourceType: v.union(v.literal("github"), v.literal("well-known")),
@@ -53,6 +63,7 @@ export const skillsShMirrorRowValidator = v.object({
   githubPath: v.optional(v.string()),
   githubCommit: v.optional(v.string()),
   githubTreeSha: v.optional(v.string()),
+  githubPublication: v.optional(skillsShMirrorGithubPublicationValidator),
   sourceContentHash: v.optional(v.string()),
   upstreamInstalls: v.number(),
   upstreamScanners: upstreamScannersValidator,

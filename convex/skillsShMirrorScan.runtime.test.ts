@@ -26,6 +26,7 @@ beforeEach(() => {
   vi.stubEnv("SECURITY_SCAN_WORKER_TOKEN", token);
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
@@ -537,6 +538,112 @@ describe("skills.sh mirror scan admission", () => {
     });
     expect(await f.getDetail()).toMatchObject({ kind: "external", entry: { content: null } });
     expect(await f.admit()).toEqual({ ...admitted, reused: true });
+  });
+
+  it.each([
+    { ageDays: 8, publicVisible: true, holdBeforeDue: false },
+    { ageDays: 6, publicVisible: false, holdBeforeDue: false },
+    { ageDays: 6, publicVisible: false, holdBeforeDue: true },
+  ])(
+    "applies production publication age at scan completion and maturity ($ageDays days, hold $holdBeforeDue)",
+    async ({ ageDays, publicVisible, holdBeforeDue }) => {
+      vi.useFakeTimers();
+      vi.stubEnv("CLAWHUB_ENV", "production");
+      vi.stubEnv("CLAWHUB_SKILLS_SH_ROLLOUT_MODE", "production");
+      const f = await setup();
+      f.fetchArchive();
+      const now = Date.now();
+      await f.t.run(async (ctx) => {
+        const digest = (await ctx.db.get(f.digest))!;
+        const version = { ...digest, githubTreeSha: "e".repeat(40) };
+        const identity = getSkillsShMirrorGithubVersion(version)!;
+        await ctx.db.patch(f.digest, {
+          githubTreeSha: version.githubTreeSha,
+          githubPublication: {
+            identity,
+            repositoryId: 123,
+            commit,
+            ref: "refs/heads/main",
+            eventId: "12345",
+            knownPublicAt: now - ageDays * 86_400_000,
+            source: "public-push",
+          },
+          versionFirstObservedAt: now,
+          versionGithubIdentity: identity,
+          versionCooldownSatisfiedAt: undefined,
+          publicVisible: false,
+          installable: false,
+        });
+      });
+      await f.admit();
+      await f.finish(await f.claim());
+      const stored = await f.getDigest();
+      expect(stored).toMatchObject({
+        publicVisible,
+        installable: publicVisible,
+        scan: { status: "clean" },
+      });
+      expect(stored?.versionCooldownSatisfiedAt !== undefined).toBe(publicVisible);
+      if (publicVisible) {
+        expect(stored?.versionCooldownDueAt).toBeUndefined();
+        return;
+      }
+      const dueAt = now + (7 - ageDays) * 86_400_000;
+      expect(stored?.versionCooldownDueAt).toBe(dueAt);
+      const reconcile = () =>
+        f.t.mutation(internal.skillsShMirrorVisibility.reconcileEligibilityBatchInternal, {
+          confirm: "activate-skills-sh-public-production",
+          paginationOpts: { cursor: null, numItems: 10 },
+        });
+      expect(await reconcile()).toMatchObject({ changed: 0 });
+      const scheduled = await f.t.run((ctx) =>
+        ctx.db.system.query("_scheduled_functions").collect(),
+      );
+      expect(scheduled.filter((job) => job.name.endsWith(":matureDigestInternal"))).toHaveLength(1);
+      if (holdBeforeDue) {
+        await f.t.run((ctx) => ctx.db.patch(f.digest, { securityHold: "leaderboardcoup" }));
+      }
+      vi.advanceTimersByTime(dueAt - Date.now() + 1_000);
+      await f.t.finishInProgressScheduledFunctions();
+      const mature = await f.getDigest();
+      expect(mature).toMatchObject({
+        publicVisible: !holdBeforeDue,
+        installable: !holdBeforeDue,
+        scan: stored!.scan,
+      });
+      expect(mature?.versionCooldownDueAt).toBeUndefined();
+      expect(mature?.versionCooldownSatisfiedAt !== undefined).toBe(!holdBeforeDue);
+    },
+  );
+
+  it("keeps a clean result hidden when a once-observed listing lacks verified GitHub age", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("CLAWHUB_ENV", "production");
+    vi.stubEnv("CLAWHUB_SKILLS_SH_ROLLOUT_MODE", "production");
+    const f = await setup();
+    f.fetchArchive();
+    const first = Date.now() - 8 * 86_400_000;
+    await f.t.run((ctx) =>
+      ctx.db.patch(f.digest, {
+        versionFirstObservedAt: first,
+        lastObservedAt: first,
+        versionCooldownSatisfiedAt: undefined,
+        publicVisible: false,
+        installable: false,
+      }),
+    );
+    await f.admit();
+    await f.finish(await f.claim());
+    const stored = await f.getDigest();
+    expect(stored).toMatchObject({
+      publicVisible: false,
+      installable: false,
+      scan: { status: "clean" },
+    });
+    expect(stored?.versionCooldownDueAt).toBeUndefined();
+    expect(stored?.versionCooldownSatisfiedAt).toBeUndefined();
+    const scheduled = await f.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+    expect(scheduled.filter((job) => job.name.endsWith(":matureDigestInternal"))).toHaveLength(0);
   });
 
   it("routes background mirror scans behind native publishes and retains adverse results", async () => {

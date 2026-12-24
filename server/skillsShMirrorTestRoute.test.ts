@@ -729,7 +729,7 @@ describe("skills.sh permanent Test mirror route", () => {
     expect(fetchBatchMock).not.toHaveBeenCalled();
   });
 
-  it("renews the durable lease during a long source batch", async () => {
+  it.each([false, true])("renews or retries the batch lease (%s)", async (renewalFails) => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-07-22T20:00:00.000Z"));
     readBodyMock.mockResolvedValue({
@@ -742,6 +742,9 @@ describe("skills.sh permanent Test mirror route", () => {
     fetchBatchMock.mockImplementation(async (_args, options) => {
       await options.beforeRequest();
       vi.setSystemTime(new Date("2026-07-22T20:01:01.000Z"));
+      if (renewalFails) {
+        await expect(options.beforeRequest()).rejects.toThrow("HTTP 503");
+      }
       await options.beforeRequest();
       return {
         page: 3,
@@ -755,9 +758,14 @@ describe("skills.sh permanent Test mirror route", () => {
         rows: [{ externalId: "vercel-labs/skills/find-skills" }],
       };
     });
+    let claimsSeen = 0;
     const convexFetch = vi.fn(async (_url: string, init: RequestInit) => {
       const body = JSON.parse(String(init.body));
       if (body.operation === "mirror-batch-claim") {
+        claimsSeen += 1;
+        if (renewalFails && claimsSeen === 2) {
+          return new Response("renewal unavailable", { status: 503 });
+        }
         return new Response(
           JSON.stringify({
             ...body,
@@ -786,13 +794,15 @@ describe("skills.sh permanent Test mirror route", () => {
     const claims = convexFetch.mock.calls
       .map(([, init]) => JSON.parse(String(init?.body)))
       .filter((body) => body.operation === "mirror-batch-claim");
-    expect(claims).toHaveLength(2);
-    expect(claims[1]).toMatchObject({
-      runId: claims[0].runId,
-      page: claims[0].page,
-      offset: claims[0].offset,
-      leaseToken: claims[0].leaseToken,
-    });
+    expect(claims).toHaveLength(renewalFails ? 3 : 2);
+    for (const claim of claims.slice(1)) {
+      expect(claim).toMatchObject({
+        runId: claims[0].runId,
+        page: claims[0].page,
+        offset: claims[0].offset,
+        leaseToken: claims[0].leaseToken,
+      });
+    }
   });
 
   it("stops a paused run before fetching another source batch", async () => {

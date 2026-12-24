@@ -28,6 +28,7 @@ import {
   isPublisherActive,
 } from "./lib/publishers";
 import { recomputePublisherStats } from "./lib/publisherStats";
+import { getRuntimeRolloutCapabilities } from "./lib/rolloutCapabilities";
 import { buildSkillSummaryBackfillPatch, type ParsedSkillData } from "./lib/skillBackfill";
 import { isSkillCardPath } from "./lib/skillCards";
 import {
@@ -46,6 +47,13 @@ import { hashSkillFiles } from "./lib/skills/fileHash";
 import { getFrontmatterValue } from "./lib/skills/frontmatterValue";
 import { computeIsSuspicious } from "./lib/skillSafety";
 import { getFirstSearchToken, getMirrorFirstSearchToken } from "./lib/skillSearchDigestProjection";
+import { skillsShMirrorGithubPublicationValidator } from "./lib/skillsShMirrorContract";
+import {
+  getSkillsShMirrorCooldownDays,
+  isSkillsShMirrorGithubPublicationValid,
+} from "./lib/skillsShMirrorCooldown";
+import { isSkillsShMirrorDigestEligible } from "./lib/skillsShMirrorPublic";
+import { skillsShMirrorMaturedPublicationPatch } from "./lib/skillsShPublicVisibility";
 import { readCanonicalStat } from "./lib/skillStats";
 import { generateSkillSummary } from "./lib/skillSummary";
 import {
@@ -66,11 +74,140 @@ import {
 } from "./lib/templateCategoryBackfill";
 import { readStoredPluginManifests } from "./pluginCategoryRefresh";
 import { requestSkillEvaluationDispatch } from "./skillEvaluationDispatch";
+import { scheduleSkillsShMirrorMaturity } from "./skillsShMirrorVisibility";
 
 const DEFAULT_BATCH_SIZE = 50;
 const MAX_BATCH_SIZE = 200;
 const DEFAULT_MAX_BATCHES = 20;
 const MAX_MAX_BATCHES = 200;
+
+// Refresh already-scanned pins without starting an import or replacing their
+// receipts. The caller owns the bounded manifest and resumes by digest ID.
+export const refreshSkillsShMirrorGithubPublicationInternal = internalMutation({
+  args: {
+    actorUserId: v.id("users"),
+    confirm: v.string(),
+    dryRun: v.optional(v.boolean()),
+    entries: v.array(
+      v.object({
+        digestId: v.id("skillsShMirrorDigests"),
+        externalId: v.string(),
+        commit: v.string(),
+        sourceContentHash: v.string(),
+        githubContentHash: v.string(),
+        requestId: v.id("skillScanRequests"),
+        jobId: v.id("securityScanJobs"),
+        publication: skillsShMirrorGithubPublicationValidator,
+      }),
+    ),
+  },
+  handler: async (ctx, args) => {
+    const { environment, skillsSh } = getRuntimeRolloutCapabilities();
+    if (
+      !skillsSh.runtimeEnabled ||
+      !["local", "test", "production"].includes(environment) ||
+      args.confirm !== `refresh-skills-sh-github-publication-${environment}`
+    ) {
+      throw new ConvexError("Invalid skills.sh publication refresh confirmation");
+    }
+    if (
+      !args.entries.length ||
+      args.entries.length > 32 ||
+      new Set(args.entries.map((entry) => entry.digestId)).size !== args.entries.length
+    ) {
+      throw new ConvexError("Select 1–32 unique skills.sh digests");
+    }
+    const [actor, catalog, mirror] = await Promise.all([
+      ctx.db.get(args.actorUserId),
+      ctx.db
+        .query("skillsShCatalogControls")
+        .withIndex("by_key", (q) => q.eq("key", "global"))
+        .unique(),
+      ctx.db
+        .query("skillsShMirrorControls")
+        .withIndex("by_key", (q) => q.eq("key", "global"))
+        .unique(),
+    ]);
+    if (!actor || actor.deletedAt !== undefined || actor.deactivatedAt !== undefined) {
+      throw new ConvexError("Active admin actor is required");
+    }
+    assertRole(actor, ["admin"]);
+    if (
+      catalog?.mirrorPublicVisibilityEnabled === true ||
+      !mirror ||
+      mirror.enabled ||
+      !mirror.paused ||
+      mirror.activationLockToken
+    ) {
+      throw new ConvexError(
+        "Publication refresh requires paused ingestion and a closed public gate",
+      );
+    }
+    const dryRun = args.dryRun !== false;
+    const now = Date.now();
+    const cooldownDays = getSkillsShMirrorCooldownDays(environment);
+    const changed: Array<{ digestId: Id<"skillsShMirrorDigests">; eligible: boolean }> = [];
+    const unchanged: Array<Id<"skillsShMirrorDigests">> = [];
+    const rejected: Array<{ digestId: Id<"skillsShMirrorDigests">; reason: string }> = [];
+    for (const entry of args.entries) {
+      const digest = await ctx.db.get(entry.digestId);
+      if (
+        !digest ||
+        digest.externalId !== entry.externalId ||
+        digest.githubCommit !== entry.commit ||
+        digest.sourceContentHash !== entry.sourceContentHash ||
+        digest.scan?.requestId !== entry.requestId ||
+        digest.scan.jobId !== entry.jobId ||
+        digest.scan.githubContentHash !== entry.githubContentHash ||
+        !isSkillsShMirrorDigestEligible(digest)
+      ) {
+        rejected.push({ digestId: entry.digestId, reason: "pin-or-receipt-changed" });
+        continue;
+      }
+      if (!isSkillsShMirrorGithubPublicationValid(digest, entry.publication, now)) {
+        rejected.push({ digestId: entry.digestId, reason: "publication-does-not-match-pin" });
+        continue;
+      }
+      const old = digest.githubPublication;
+      const keep =
+        old &&
+        isSkillsShMirrorGithubPublicationValid(digest, old, now) &&
+        old.knownPublicAt <= entry.publication.knownPublicAt;
+      const githubPublication = keep ? old : entry.publication;
+      const patch = skillsShMirrorMaturedPublicationPatch(
+        { ...digest, githubPublication },
+        now,
+        cooldownDays,
+      );
+      if (
+        keep &&
+        patch.versionCooldownSatisfiedAt === undefined &&
+        patch.versionCooldownDueAt === digest.versionCooldownDueAt &&
+        patch.publicVisible === digest.publicVisible &&
+        patch.installable === digest.installable
+      ) {
+        unchanged.push(entry.digestId);
+        continue;
+      }
+      changed.push({ digestId: entry.digestId, eligible: patch.publicVisible });
+      if (!dryRun) {
+        await scheduleSkillsShMirrorMaturity(ctx, digest, patch.versionCooldownDueAt);
+        await ctx.db.patch(digest._id, { ...patch, githubPublication, updatedAt: now });
+      }
+    }
+    if (!dryRun && changed.length) {
+      await ctx.db.insert("auditLogs", {
+        actorUserId: actor._id,
+        action: "maintenance.skills-sh.publication.refresh",
+        targetType: "skillsShMirrorDigests",
+        targetId: changed[0]!.digestId,
+        metadata: { changed },
+        createdAt: now,
+      });
+    }
+    return { dryRun, changed, unchanged, rejected };
+  },
+});
 
 // Operator-only removal of one unwanted redirect left by a same-owner merge.
 // The merged parent and its retained uploads must remain hidden and untouched.

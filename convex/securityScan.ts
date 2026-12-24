@@ -57,15 +57,17 @@ import {
   isExactSkillsShCatalogAttempt,
   shouldPublishSkillsShCatalogEntry,
 } from "./lib/skillsShCatalogPublication";
+import { getSkillsShMirrorCooldownDays } from "./lib/skillsShMirrorCooldown";
 import {
   getSkillsShMirrorScanTarget,
   isCurrentSkillsShMirrorScan,
 } from "./lib/skillsShMirrorPublic";
-import { skillsShMirrorPublicationFlags } from "./lib/skillsShPublicVisibility";
+import { skillsShMirrorMaturedPublicationPatch } from "./lib/skillsShPublicVisibility";
 import { redactWorkerPublicText } from "./lib/workerTextRedaction";
 import { llmAnalysisValidator } from "./schema";
 import { requestSecurityScanDispatch } from "./securityScanDispatch";
 import { skillsShMirrorSearchFields } from "./skillsShMirror";
+import { scheduleSkillsShMirrorMaturity } from "./skillsShMirrorVisibility";
 
 const DEFAULT_LEASE_MS = 60 * 60 * 1000;
 const MAX_TARGETED_TEST_GITHUB_SYNC_JOBS = 32;
@@ -2593,9 +2595,15 @@ export const completeMirrorSkillScanJobInternal = internalMutation({
     });
     if (current && digest?.scan) {
       const scan = { ...digest.scan, status, completedAt: now };
+      const publication = skillsShMirrorMaturedPublicationPatch(
+        { ...digest, scan },
+        now,
+        getSkillsShMirrorCooldownDays(getRuntimeRolloutCapabilities().environment),
+      );
+      await scheduleSkillsShMirrorMaturity(ctx, digest, publication.versionCooldownDueAt);
       await ctx.db.patch(digest._id, {
         scan,
-        ...skillsShMirrorPublicationFlags({ ...digest, scan }),
+        ...publication,
         updatedAt: now,
       });
     }

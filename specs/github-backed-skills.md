@@ -201,32 +201,68 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
   Detail, install, and verification responses label that simulated evidence.
   Search and Trending withhold the ClawHub verdict for synthetic receipts.
   Permanent Test, staging, and production reject it regardless of row flags.
-- Production publishes a version only after a cooldown. The importer must
-  observe the same upstream hash and pinned GitHub folder on two UTC calendar
-  days at least seven days apart
-  (`convex/lib/skillsShMirrorCooldown.ts`). The purpose is to keep freshly
-  published upstream content, including a malicious update to an established
-  source, away from ClawHub search and install resolution until it has survived
-  upstream for a week. Preserve these rules:
-  - Age is measured from the importer's own first observation, because
-    skills.sh exposes no trustworthy first-seen date. The measure is whole UTC
-    days, not elapsed milliseconds, so scheduler jitter on the weekly sync
-    cannot turn a seven-day wait into fourteen.
+- Production requires seven elapsed days from verifiable public publication of
+  the pinned GitHub folder (`convex/lib/skillsShMirrorCooldown.ts`). This keeps
+  newly published content, including updates to established sources, away from
+  search and install resolution for a week. Preserve these rules:
+  - GitHub public events provide publication evidence. A public push identifies
+    its branch and commit directly. Other public events can identify the
+    branch state when the API's ref history connects the current head through
+    the event time. Ambiguous same-second ref changes are excluded. The
+    evidence records the stable repository ID, event ID, ref, commit,
+    timestamp and exact folder identity. The source adapter checks public
+    repository visibility and uses the numeric repository ID for further
+    repository requests. Commit dates, repository creation dates and fork
+    dates alone do not establish public publication of the folder.
+  - If bounded GitHub event or history lookups cannot establish a date,
+    ClawHub's first observation of the exact version starts the interval.
+    This fallback requires a matching observation on or after the seventh
+    UTC date. A timer or scan completion cannot confirm that a listing
+    is still present upstream. GitHub evidence can establish publication
+    independently on a first import or when refreshing an existing scan.
+    A later GitHub date can establish its own age, while credit for an
+    earlier ClawHub observation still requires the qualifying repeat.
+    Age is measured in elapsed hours.
+    All required GitHub pins finish before optional publication lookups start.
+    Their shared 15-second deadline starts when the first eligible pin is
+    resolved. If pinning uses that time, optional lookups are skipped.
+    The deadline covers streamed response bodies. Optional lookups also
+    stop when GitHub reports 2,500 or fewer
+    requests remaining or responds with HTTP 403 or 429. If optional lease
+    renewal fails, the importer keeps resolved pins and submits them under
+    the current lease. Further required source requests can retry renewal
+    immediately. Convex checks the lease before accepting the batch.
+    Source pin lookup keeps the remaining quota and continues after the deadline.
   - The GitHub tree object ID covers the full folder, including nested and
     hidden files. When the tree ID is unavailable, the cooldown uses the
     pinned commit. An unchanged tree can retain its cooldown across commits.
     The scan receipt still has to match the new commit.
-  - A first sighting stores the row unpublished. If the content changes before
-    it qualifies, the wait restarts.
+  - A first sighting can pass the cooldown with older publication evidence.
+    A changed folder must establish its own age. An exact clean scan remains
+    necessary for every public version.
   - Once a version has cooled, newer upstream content is held. The digest,
     detail, and facets keep the prior version while the pending observation
     ages. Publication still requires the prior version's own clean receipt,
     and any new incident hold applies immediately. The pending upstream hash,
-    GitHub identity, and first observation track the waiting version. Once
-    it ages, the importer stores the new version and waits for its exact scan.
-  - The decision is made once, at ingestion, and stored in
-    `versionCooldownSatisfiedAt` and `versionGithubIdentity`. Publication flags are a pure function of the
-    stored row, so activation reconcile and audit cannot disagree about time.
+    GitHub identity, and first observation track the waiting version. The
+    importer stores the new version for scanning once it ages or the weekly
+    observation reaches the seventh UTC date after the first sighting.
+    The calendar rule preserves the weekly import cadence despite scheduler
+    jitter. Public access still requires seven full elapsed days.
+  - Ingestion, completion of a clean scan, a bounded operator refresh and
+    eligibility reconciliation may record `versionCooldownSatisfiedAt` and
+    `versionGithubIdentity`. When a clean and otherwise eligible receipt has
+    verified GitHub publication or a qualifying repeat and is still too
+    young, the backend schedules one check for its exact due time.
+    The check reads the current pin, receipt, holds and eligibility again.
+    Superseded checks cannot publish a changed row. Read paths use only the
+    stored decision. The operator refresh requires paused ingestion, a closed
+    public gate and the existing exact clean receipt. Its dry run and
+    idempotent batches use an operator-held manifest of digest IDs. This is a
+    targeted repair with per-row GitHub evidence, so a table-wide migration
+    is unnecessary.
+  - Publication evidence is excluded from the observation fingerprint. It
+    can be unavailable on a retry without altering the observed source bytes.
   - Rows written before the cooldown carry no version state. Those already
     public retain their cooldown exception while their clean receipt and
     other publication evidence qualify. Hidden rows and rows with older

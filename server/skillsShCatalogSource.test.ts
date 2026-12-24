@@ -16,6 +16,7 @@ import {
   getSkillsShCatalogTestSourcePolicy,
   measureSkillsShMirrorProofSource,
   measureSkillsShTrendingSource,
+  resolveSkillsShMirrorGitHubPublication,
   resolveSkillsShMirrorGitHubLocators,
   skillsShSourceRetryAfterSeconds,
   SkillsShCatalogOwnerProofRequiredError,
@@ -1302,6 +1303,7 @@ describe("skills.sh Vercel source boundary", () => {
               { path: "README.md", type: "blob", sha: "f".repeat(40) },
             ],
           }),
+          { headers: { "x-ratelimit-remaining": "2200" } },
         );
       }
       return new Response("not found", { status: 404 });
@@ -1326,6 +1328,7 @@ describe("skills.sh Vercel source boundary", () => {
         {
           fetchImpl: fetchImpl as typeof fetch,
           fullDetailContentByExternalId: new Map([["patrick-erichsen/skills/html", content]]),
+          resolvePublication: true,
         },
       ),
     ).resolves.toEqual({
@@ -1338,6 +1341,300 @@ describe("skills.sh Vercel source boundary", () => {
       ],
       sourceRequests: 2,
       sourceBytes: expect.any(Number),
+    });
+  });
+
+  describe("GitHub folder publication", () => {
+    const now = Date.parse("2026-12-24T00:00:00Z");
+    const current = "a".repeat(40);
+    const old = "b".repeat(40);
+    const folder = "c".repeat(40);
+    const ref = "refs/heads/main";
+    const base = "https://api.github.com/repositories/123";
+    const args = {
+      owner: "owner",
+      repo: "repo",
+      commit: current,
+      folders: new Map([["skills/demo", folder]]),
+    };
+    const repository = {
+      id: 123,
+      private: false,
+      visibility: "public",
+      full_name: "Owner/Repo",
+      default_branch: "main",
+    };
+    const activity = [
+      {
+        ref,
+        timestamp: "2026-12-20T12:00:00Z",
+        after: current,
+        before: old,
+        actor: { login: "owner" },
+      },
+      {
+        ref,
+        timestamp: "2026-12-01T12:00:00Z",
+        after: old,
+        before: "0".repeat(40),
+        actor: { login: "owner" },
+      },
+    ];
+    const event = (at: string, overrides: Record<string, unknown> = {}) => ({
+      id: "12345",
+      public: true,
+      type: "WatchEvent",
+      repo: { id: 123 },
+      created_at: at,
+      ...overrides,
+    });
+    const responses = (): Record<string, unknown> => ({
+      "https://api.github.com/repos/owner/repo": repository,
+      [`${base}/activity?ref=refs%2Fheads%2Fmain&per_page=100&time_period=year`]: activity,
+      [`${base}/git/ref/heads/main`]: { ref, object: { type: "commit", sha: current } },
+      [`${base}/events?per_page=100&page=1`]: [event("2026-12-15T12:00:00Z")],
+      [`${base}/git/trees/${old}?recursive=1`]: {
+        truncated: false,
+        tree: [{ type: "tree", path: "skills/demo", sha: folder }],
+      },
+    });
+    const resolve = async (values: Record<string, unknown>) => {
+      const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        return Object.hasOwn(values, url)
+          ? Response.json(values[url])
+          : new Response("not found", { status: 404 });
+      });
+      const result = await resolveSkillsShMirrorGitHubPublication(args, {
+        now,
+        fetchImpl: fetchImpl as typeof fetch,
+      });
+      return { ...result, urls: fetchImpl.mock.calls.map(([url]) => String(url)) };
+    };
+
+    it("binds a public event to the historical branch state and identical subtree", async () => {
+      const result = await resolve(responses());
+      expect(result.publications.get("skills/demo")).toEqual({
+        identity: JSON.stringify([
+          "https://github.com/owner/repo",
+          "skills/demo",
+          `tree:${folder}`,
+        ]),
+        repositoryId: 123,
+        commit: old,
+        ref,
+        eventId: "12345",
+        knownPublicAt: Date.parse("2026-12-15T12:00:00Z"),
+        source: "public-event",
+      });
+      expect(result.sourceRequests).toBe(5);
+      expect(result.sourceBytes).toBeGreaterThan(0);
+    });
+
+    it("does not credit a different or truncated historical tree", async () => {
+      for (const tree of [
+        { truncated: false, tree: [{ type: "tree", path: "skills/demo", sha: "d".repeat(40) }] },
+        { truncated: true, tree: [{ type: "tree", path: "skills/demo", sha: folder }] },
+      ]) {
+        const values = responses();
+        values[`${base}/git/trees/${old}?recursive=1`] = tree;
+        expect((await resolve(values)).publications.size).toBe(0);
+      }
+    });
+
+    it("stops optional lookups when GitHub reports low quota or throttling", async () => {
+      for (const response of [
+        Response.json(repository, { headers: { "x-ratelimit-remaining": "2500" } }),
+        new Response(null, { status: 429 }),
+        new Response(null, { status: 403, headers: { "retry-after": "60" } }),
+        new Response(null, { status: 403, headers: { "x-ratelimit-remaining": "4700" } }),
+      ]) {
+        const fetchImpl = vi.fn(async () => response);
+        const rateBudget = { remaining: Number.POSITIVE_INFINITY };
+        const result = await resolveSkillsShMirrorGitHubPublication(args, {
+          now,
+          fetchImpl: fetchImpl as typeof fetch,
+          rateBudget,
+        });
+        expect(result.publications.size).toBe(0);
+        expect(result.sourceRequests).toBe(1);
+        expect(rateBudget.remaining).toBeLessThanOrEqual(2500);
+        const next = await resolveSkillsShMirrorGitHubPublication(args, {
+          now,
+          fetchImpl: fetchImpl as typeof fetch,
+          rateBudget,
+        });
+        expect(next.sourceRequests).toBe(0);
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
+      }
+    });
+
+    it("keeps source pins when optional response bodies exceed the shared batch deadline", async () => {
+      const controller = new AbortController();
+      const content = "# Demo\n";
+      const blobSha = createHash("sha1")
+        .update(`blob ${Buffer.byteLength(content)}\0`)
+        .update(content)
+        .digest("hex");
+      let stalledBodies = 0;
+      let canceledBodies = 0;
+      let pinnedRepositories = 0;
+      let allStalled: () => void = () => {};
+      const stalled = new Promise<void>((resolve) => {
+        allStalled = resolve;
+      });
+      const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        const archive = /^https:\/\/github\.com\/owner\/(repo\d+)\/archive\/HEAD\.zip$/.exec(url);
+        if (archive) {
+          expect(init?.signal).toBeUndefined();
+          return new Response(null, {
+            status: 302,
+            headers: { location: `https://codeload.github.com/owner/${archive[1]}/zip/${current}` },
+          });
+        }
+        if (url.includes(`/git/trees/${current}?recursive=1`)) {
+          expect(init?.signal).toBeUndefined();
+          pinnedRepositories += 1;
+          return Response.json({
+            truncated: false,
+            tree: [
+              { type: "tree", path: "skills/demo", sha: folder },
+              { type: "blob", path: "skills/demo/SKILL.md", sha: blobSha },
+            ],
+          });
+        }
+        expect(pinnedRepositories).toBe(10);
+        expect(init?.signal).toBe(controller.signal);
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            pull() {
+              stalledBodies += 1;
+              if (stalledBodies === 8) allStalled();
+            },
+            cancel() {
+              canceledBodies += 1;
+            },
+          }),
+        );
+      });
+      const rows = Array.from({ length: 10 }, (_, index) => ({
+        sourceType: "github",
+        externalId: `owner/repo${index}/demo`,
+        owner: "owner",
+        repo: `repo${index}`,
+        slug: "demo",
+        detail: { path: "SKILL.md", content, truncated: false },
+      }));
+      const resolving = resolveSkillsShMirrorGitHubLocators(rows, {
+        fetchImpl: fetchImpl as typeof fetch,
+        resolvePublication: true,
+        publicationSignal: controller.signal,
+      });
+      await stalled;
+      controller.abort();
+      const result = await resolving;
+      expect(canceledBodies).toBe(8);
+      expect(result.sourceRequests).toBe(28);
+      for (const row of result.rows) {
+        expect(row).toMatchObject({
+          githubPath: "skills/demo",
+          githubCommit: current,
+          githubTreeSha: folder,
+        });
+        expect(row).not.toHaveProperty("githubPublication");
+      }
+    });
+
+    it("returns from overdue optional heartbeats without starting another fetch", async () => {
+      const controller = new AbortController();
+      const fetchImpl = vi.fn();
+      let started: () => void = () => {};
+      const heartbeat = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      let finish: () => void = () => {};
+      const blocked = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const resolving = resolveSkillsShMirrorGitHubPublication(args, {
+        now,
+        fetchImpl: fetchImpl as typeof fetch,
+        signal: controller.signal,
+        beforeRequest: async () => {
+          started();
+          await blocked;
+        },
+      });
+      await heartbeat;
+      controller.abort();
+      expect((await resolving).sourceRequests).toBe(0);
+      finish();
+      await Promise.resolve();
+      expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    it("keeps request accounting and stops optional lookups after a heartbeat failure", async () => {
+      const rateBudget = { remaining: Number.POSITIVE_INFINITY };
+      const fetchImpl = vi.fn(async () => Response.json(repository));
+      const beforeRequest = vi
+        .fn<() => Promise<void>>()
+        .mockResolvedValueOnce()
+        .mockRejectedValueOnce(new Error("lease renewal unavailable"));
+      const result = await resolveSkillsShMirrorGitHubPublication(args, {
+        now,
+        fetchImpl: fetchImpl as typeof fetch,
+        beforeRequest,
+        rateBudget,
+      });
+      expect(result.publications.size).toBe(0);
+      expect(result.sourceRequests).toBe(1);
+      expect(result.sourceBytes).toBeGreaterThan(0);
+      expect(rateBudget.remaining).toBe(0);
+      expect(fetchImpl).toHaveBeenCalledOnce();
+    });
+
+    it("rejects private and wrong-repository events, ambiguous timestamps, and gaps in branch activity", async () => {
+      for (const changes of [
+        {
+          [`${base}/events?per_page=100&page=1`]: [
+            event("2026-12-15T12:00:00Z", { public: false }),
+          ],
+        },
+        {
+          [`${base}/events?per_page=100&page=1`]: [
+            event("2026-12-15T12:00:00Z", { repo: { id: 456 } }),
+          ],
+        },
+        { [`${base}/events?per_page=100&page=1`]: [event("2026-12-20T12:00:00Z")] },
+        {
+          [`${base}/git/ref/heads/main`]: { ref, object: { type: "commit", sha: "d".repeat(40) } },
+        },
+        {
+          [`${base}/activity?ref=refs%2Fheads%2Fmain&per_page=100&time_period=year`]: [
+            { ...activity[0], before: "d".repeat(40) },
+            activity[1],
+          ],
+        },
+        { "https://api.github.com/repos/owner/repo": { ...repository, private: true } },
+      ]) {
+        expect((await resolve({ ...responses(), ...changes })).publications.size).toBe(0);
+      }
+    });
+
+    it("uses an exact public push from the branch actor when repository events are too recent", async () => {
+      const values = responses();
+      values[`${base}/events?per_page=100&page=1`] = [event("2026-12-23T12:00:00Z")];
+      values[`${base}/events?per_page=100&page=2`] = [];
+      values["https://api.github.com/users/owner/events/public?per_page=100&page=1"] = [
+        event("2026-12-15T12:00:00Z", { type: "PushEvent", payload: { ref, head: old } }),
+      ];
+      const result = await resolve(values);
+      expect(result.publications.get("skills/demo")).toMatchObject({
+        commit: old,
+        source: "public-push",
+        knownPublicAt: Date.parse("2026-12-15T12:00:00Z"),
+      });
     });
   });
 

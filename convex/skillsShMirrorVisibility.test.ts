@@ -310,7 +310,7 @@ describe("skills.sh mirror visibility operations", () => {
           sourceUrl: "https://skills.sh/patrick/skills/waiting",
           githubPath: "skills/waiting",
           lastObservedRunId: leaderboardRunId,
-          // First seen by this run, so its version has not passed the cooldown.
+          // Reconciliation can mature this first sighting in the zero-day test environment.
           versionFirstObservedAt: now - 2_500,
           versionCooldownSatisfiedAt: undefined,
         }),
@@ -443,11 +443,11 @@ describe("skills.sh mirror visibility operations", () => {
         sourceEligible: 3,
         activationRunAccepted: 4,
         activationRunTrendingEligible: 1,
-        eligible: 1,
+        eligible: 2,
         claimExcluded: 1,
-        cooldownPending: 1,
+        cooldownPending: 0,
         cooldownHeld: 0,
-        eligiblePublished: 1,
+        eligiblePublished: 2,
         hiddenEligible: 0,
         unsafePublished: 0,
       },
@@ -492,7 +492,12 @@ describe("skills.sh mirror visibility operations", () => {
           .withIndex("by_external_id", (q) => q.eq("externalId", "patrick/skills/waiting"))
           .unique(),
     );
-    expect(waiting).toMatchObject({ active: true, publicVisible: false, installable: false });
+    expect(waiting).toMatchObject({
+      active: true,
+      publicVisible: true,
+      installable: true,
+      versionCooldownSatisfiedAt: expect.any(Number),
+    });
     await expect(
       t.query(internal.canonicalTrending.getPageInternal, { cursor: null, limit: 20 }),
     ).resolves.toMatchObject({
