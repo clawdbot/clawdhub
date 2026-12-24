@@ -2224,7 +2224,7 @@ describe("skills.sh mirror version cooldown", () => {
     });
   });
 
-  it("matures the current stored clean receipt during reconciliation without a second import", async () => {
+  it("keeps a once-observed clean receipt hidden when GitHub age is unavailable", async () => {
     startClock();
     useProductionEnvironment();
     const t = convexTest(schema, modules);
@@ -2242,12 +2242,55 @@ describe("skills.sh mirror version cooldown", () => {
     vi.setSystemTime(first.observedAt + WEEK_MS + 60_000);
     await reconcile();
     expect((await stored(t)).digest).toMatchObject({
-      publicVisible: true,
-      installable: true,
+      publicVisible: false,
+      installable: false,
       lastObservedAt: first.observedAt,
-      versionCooldownSatisfiedAt: expect.any(Number),
     });
+    expect((await stored(t)).digest?.versionCooldownDueAt).toBeUndefined();
+    expect((await stored(t)).digest?.versionCooldownSatisfiedAt).toBeUndefined();
   });
+
+  it.each(["leaderboard", "trending"] as const)(
+    "matures a clean receipt at hour 168 after an early %s repeat",
+    async (sourceView) => {
+      vi.useFakeTimers({ now: FIRST_SYNC - 60_000 });
+      useProductionEnvironment();
+      const t = convexTest(schema, modules);
+      await configureProduction(t);
+      const first = await sync(t, FIRST_SYNC, exactGithubRow);
+      await recordCleanScan(t);
+      const dueAt = first.observedAt + WEEK_MS;
+      const repeatAt = dueAt - 21 * 60_000;
+      if (sourceView === "leaderboard") {
+        await sync(t, repeatAt, exactGithubRow);
+      } else {
+        await sync(t, repeatAt - 60_000, null);
+        vi.setSystemTime(repeatAt);
+        const { runId } = await startRun(t, "snapshot:trending:repeat", 1, undefined, "trending");
+        const leaseToken = await claimLease(t, runId, 0, 0);
+        await t.mutation(trendingRefs.hydrateTrendingBatchInternal, {
+          runId,
+          page: 0,
+          offset: 0,
+          leaseToken,
+          rows: [exactGithubRow],
+        });
+      }
+      const waiting = (await stored(t)).digest!;
+      expect(waiting).toMatchObject({
+        publicVisible: false,
+        installable: false,
+        versionCooldownDueAt: dueAt,
+      });
+      expect(Math.abs(waiting.lastObservedAt - repeatAt)).toBeLessThan(1_000);
+      vi.advanceTimersByTime(dueAt - Date.now() + 1_000);
+      await t.finishInProgressScheduledFunctions();
+      const mature = (await stored(t)).digest!;
+      expect(mature).toMatchObject({ publicVisible: true, installable: true, scan: waiting.scan });
+      expect(mature.versionCooldownSatisfiedAt).toBeGreaterThanOrEqual(dueAt);
+      expect(mature.versionCooldownDueAt).toBeUndefined();
+    },
+  );
 
   it("accepts an old exact GitHub folder on the first import and requires its clean scan", async () => {
     startClock();

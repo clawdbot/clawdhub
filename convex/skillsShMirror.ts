@@ -22,8 +22,12 @@ import {
   type SkillsShMirrorCooldownState,
 } from "./lib/skillsShMirrorCooldown";
 import { isCurrentSkillsShMirrorScan } from "./lib/skillsShMirrorPublic";
-import { skillsShMirrorFreshObservationFlags } from "./lib/skillsShPublicVisibility";
+import {
+  skillsShMirrorFreshObservationFlags,
+  skillsShMirrorMaturedPublicationPatch,
+} from "./lib/skillsShPublicVisibility";
 import { getSkillsShSecurityHold } from "./lib/skillsShSecurityHold";
+import { scheduleSkillsShMirrorMaturity } from "./skillsShMirrorVisibility";
 
 const CONTROL_KEY = "global";
 const TEST_ENABLE_CONFIRM = "enable-skills-sh-mirror-test";
@@ -605,6 +609,22 @@ function heldMirrorDigestPatch(
   };
 }
 
+async function patchObservedMirrorDigest(
+  ctx: MutationCtx,
+  existing: Doc<"skillsShMirrorDigests">,
+  patch: ReturnType<typeof mirrorDigestPatch | typeof heldMirrorDigestPatch>,
+  now: number,
+  cooldownDays: number,
+) {
+  const publication = skillsShMirrorMaturedPublicationPatch(
+    { ...existing, ...patch },
+    now,
+    cooldownDays,
+  );
+  await scheduleSkillsShMirrorMaturity(ctx, existing, publication.versionCooldownDueAt);
+  await ctx.db.patch(existing._id, { ...patch, ...publication });
+}
+
 function heldFacetRow(row: MirrorRow, existing: Doc<"skillsShMirrorDigests">): MirrorRow {
   return {
     ...row,
@@ -1034,8 +1054,9 @@ async function upsertHydratedMirrorRow(
     else args.counts.updated += 1;
     if (!existing.active) args.counts.reactivated += 1;
     const patchDigest = cooldown.mode === "hold" ? heldMirrorDigestPatch : mirrorDigestPatch;
-    await ctx.db.patch(
-      existing._id,
+    await patchObservedMirrorDigest(
+      ctx,
+      existing,
       patchDigest(
         args.row,
         existing,
@@ -1045,6 +1066,8 @@ async function upsertHydratedMirrorRow(
         args.now,
         cooldown.state,
       ),
+      args.now,
+      args.cooldownDays,
     );
     writes += 1;
   }
@@ -1782,9 +1805,12 @@ export const processBatchInternal = internalMutation({
         else counts.updated += 1;
         if (!existing.active) counts.reactivated += 1;
         const patchDigest = cooldown.mode === "hold" ? heldMirrorDigestPatch : mirrorDigestPatch;
-        await ctx.db.patch(
-          existing._id,
+        await patchObservedMirrorDigest(
+          ctx,
+          existing,
           patchDigest(row, existing, run._id, sourceSnapshotId, fingerprint, now, cooldown.state),
+          now,
+          cooldownDays,
         );
         writes += 1;
       }

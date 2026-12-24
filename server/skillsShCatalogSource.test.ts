@@ -1447,6 +1447,7 @@ describe("skills.sh Vercel source boundary", () => {
         Response.json(repository, { headers: { "x-ratelimit-remaining": "2500" } }),
         new Response(null, { status: 429 }),
         new Response(null, { status: 403, headers: { "retry-after": "60" } }),
+        new Response(null, { status: 403, headers: { "x-ratelimit-remaining": "4700" } }),
       ]) {
         const fetchImpl = vi.fn(async () => response);
         const rateBudget = { remaining: Number.POSITIVE_INFINITY };
@@ -1458,6 +1459,13 @@ describe("skills.sh Vercel source boundary", () => {
         expect(result.publications.size).toBe(0);
         expect(result.sourceRequests).toBe(1);
         expect(rateBudget.remaining).toBeLessThanOrEqual(2500);
+        const next = await resolveSkillsShMirrorGitHubPublication(args, {
+          now,
+          fetchImpl: fetchImpl as typeof fetch,
+          rateBudget,
+        });
+        expect(next.sourceRequests).toBe(0);
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
       }
     });
 

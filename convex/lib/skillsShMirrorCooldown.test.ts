@@ -133,7 +133,7 @@ describe("skills.sh mirror version cooldown", () => {
     expect(qualified.state.versionCooldownSatisfiedAt).toBe(NEXT_SUNDAY);
   });
 
-  it("matures a stored pin without another observation and preserves pending state", () => {
+  it("matures a verified stored pin without another observation and preserves pending state", () => {
     const version = {
       owner: "owner",
       repo: "repo",
@@ -144,6 +144,15 @@ describe("skills.sh mirror version cooldown", () => {
     const current = digest({
       ...version,
       versionGithubIdentity: getSkillsShMirrorGithubVersion(version),
+      githubPublication: {
+        identity: getSkillsShMirrorGithubVersion(version)!,
+        repositoryId: 123,
+        commit: version.githubCommit,
+        ref: "refs/heads/main",
+        eventId: "12345",
+        knownPublicAt: SUNDAY,
+        source: "public-push",
+      },
       pendingContentHash: HASH_B,
       pendingGithubIdentity: "other",
       pendingFirstObservedAt: SATURDAY,
@@ -161,12 +170,64 @@ describe("skills.sh mirror version cooldown", () => {
         {
           ...current,
           versionGithubIdentity: "old",
+          githubPublication: undefined,
           lastObservedAt: SATURDAY,
         },
         NEXT_SUNDAY,
         7,
       ),
-    ).toEqual({ versionCooldownDueAt: SATURDAY + 7 * 86_400_000 });
+    ).toEqual({});
+  });
+
+  it("requires a qualifying repeat before crediting the first observation", () => {
+    const version = {
+      owner: "owner",
+      repo: "repo",
+      githubPath: "skills/demo",
+      githubCommit: "a".repeat(40),
+      githubTreeSha: "b".repeat(40),
+    };
+    const current = digest({
+      ...version,
+      versionGithubIdentity: getSkillsShMirrorGithubVersion(version),
+    });
+    expect(maturedSkillsShMirrorCooldown(current, NEXT_SUNDAY + 1, 7)).toEqual({});
+    expect(
+      maturedSkillsShMirrorCooldown({ ...current, lastObservedAt: SATURDAY }, NEXT_SUNDAY, 7),
+    ).toEqual({});
+    const repeated = { ...current, lastObservedAt: NEXT_SUNDAY - 21 * 60_000 };
+    expect(maturedSkillsShMirrorCooldown(repeated, NEXT_SUNDAY - 1, 7)).toEqual({
+      versionCooldownDueAt: NEXT_SUNDAY,
+    });
+    expect(maturedSkillsShMirrorCooldown(repeated, NEXT_SUNDAY, 7).versionCooldownSatisfiedAt).toBe(
+      NEXT_SUNDAY,
+    );
+    expect(
+      maturedSkillsShMirrorCooldown({ ...repeated, pendingContentHash: HASH_B }, NEXT_SUNDAY, 7),
+    ).toEqual({});
+    const laterPublication = {
+      identity: getSkillsShMirrorGithubVersion(version)!,
+      repositoryId: 123,
+      commit: version.githubCommit,
+      ref: "refs/heads/main",
+      eventId: "12345",
+      knownPublicAt: SUNDAY + 86_400_000,
+      source: "public-push" as const,
+    };
+    expect(
+      maturedSkillsShMirrorCooldown(
+        { ...current, githubPublication: laterPublication },
+        NEXT_SUNDAY,
+        7,
+      ),
+    ).toEqual({ versionCooldownDueAt: NEXT_SUNDAY + 86_400_000 });
+    expect(
+      maturedSkillsShMirrorCooldown(
+        { ...repeated, githubPublication: laterPublication },
+        NEXT_SUNDAY,
+        7,
+      ).versionCooldownSatisfiedAt,
+    ).toBe(NEXT_SUNDAY);
   });
 
   it("promotes an existing pending version for scanning when the weekly run starts early", () => {

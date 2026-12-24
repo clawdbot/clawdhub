@@ -949,10 +949,8 @@ async function fetchGitHubSourceJson(
     if (remaining !== null && /^\d+$/.test(remaining)) {
       options.rateBudget.remaining = Math.min(options.rateBudget.remaining, Number(remaining));
     }
-    if (
-      response.status === 429 ||
-      (response.status === 403 && response.headers.has("retry-after"))
-    ) {
+    // A secondary-limit 403 can omit Retry-After and retain primary quota.
+    if (response.status === 429 || response.status === 403) {
       options.rateBudget.remaining = 0;
     }
   }

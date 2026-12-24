@@ -216,11 +216,16 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
     dates alone do not establish public publication of the folder.
   - If bounded GitHub event or history lookups cannot establish a date,
     ClawHub's first observation of the exact version starts the interval.
-    GitHub evidence can establish earlier publication on a first import or
-    when refreshing an existing scan. Age is measured in elapsed hours.
+    This fallback requires a matching observation on or after the seventh
+    UTC date. A timer or scan completion cannot confirm that a listing
+    is still present upstream. GitHub evidence can establish publication
+    independently on a first import or when refreshing an existing scan.
+    A later GitHub date can establish its own age, while credit for an
+    earlier ClawHub observation still requires the qualifying repeat.
+    Age is measured in elapsed hours.
     Optional publication lookups share a 15-second batch deadline, including
     streamed response bodies, and stop when GitHub reports 2,500 or fewer
-    requests remaining or asks the batch to back off. Source pin lookup
+    requests remaining or responds with HTTP 403 or 429. Source pin lookup
     keeps the remaining quota and continues after the deadline.
   - The GitHub tree object ID covers the full folder, including nested and
     hidden files. When the tree ID is unavailable, the cooldown uses the
@@ -240,15 +245,16 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
     jitter. Public access still requires seven full elapsed days.
   - Ingestion, completion of a clean scan, a bounded operator refresh and
     eligibility reconciliation may record `versionCooldownSatisfiedAt` and
-    `versionGithubIdentity`. When a clean and otherwise eligible receipt is
-    still too young, the backend schedules one check for its exact due time.
+    `versionGithubIdentity`. When a clean and otherwise eligible receipt has
+    verified GitHub publication or a qualifying repeat and is still too
+    young, the backend schedules one check for its exact due time.
     The check reads the current pin, receipt, holds and eligibility again.
     Superseded checks cannot publish a changed row. Read paths use only the
-    stored decision. The
-    operator refresh requires paused ingestion, a closed public gate and the
-    existing exact clean receipt. Its dry run and idempotent batches use an
-    operator-held manifest of digest IDs. This is a targeted repair with
-    per-row GitHub evidence, so a table-wide migration is unnecessary.
+    stored decision. The operator refresh requires paused ingestion, a closed
+    public gate and the existing exact clean receipt. Its dry run and
+    idempotent batches use an operator-held manifest of digest IDs. This is a
+    targeted repair with per-row GitHub evidence, so a table-wide migration
+    is unnecessary.
   - Publication evidence is excluded from the observation fingerprint. It
     can be unavailable on a retry without altering the observed source bytes.
   - Rows written before the cooldown carry no version state. Those already

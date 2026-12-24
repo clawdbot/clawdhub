@@ -616,6 +616,36 @@ describe("skills.sh mirror scan admission", () => {
     },
   );
 
+  it("keeps a clean result hidden when a once-observed listing lacks verified GitHub age", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("CLAWHUB_ENV", "production");
+    vi.stubEnv("CLAWHUB_SKILLS_SH_ROLLOUT_MODE", "production");
+    const f = await setup();
+    f.fetchArchive();
+    const first = Date.now() - 8 * 86_400_000;
+    await f.t.run((ctx) =>
+      ctx.db.patch(f.digest, {
+        versionFirstObservedAt: first,
+        lastObservedAt: first,
+        versionCooldownSatisfiedAt: undefined,
+        publicVisible: false,
+        installable: false,
+      }),
+    );
+    await f.admit();
+    await f.finish(await f.claim());
+    const stored = await f.getDigest();
+    expect(stored).toMatchObject({
+      publicVisible: false,
+      installable: false,
+      scan: { status: "clean" },
+    });
+    expect(stored?.versionCooldownDueAt).toBeUndefined();
+    expect(stored?.versionCooldownSatisfiedAt).toBeUndefined();
+    const scheduled = await f.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+    expect(scheduled.filter((job) => job.name.endsWith(":matureDigestInternal"))).toHaveLength(0);
+  });
+
   it("routes background mirror scans behind native publishes and retains adverse results", async () => {
     const f = await setup();
     f.fetchArchive();
