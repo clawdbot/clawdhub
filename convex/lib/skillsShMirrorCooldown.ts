@@ -1,8 +1,14 @@
-// Both the upstream observation and the pinned GitHub folder must survive
-// this many UTC calendar days before production can publish the version.
+import type { Infer } from "convex/values";
+import type { skillsShMirrorGithubPublicationValidator } from "./skillsShMirrorContract";
+
+// Production measures elapsed time from verifiable publication of the pinned folder.
 export const SKILLS_SH_MIRROR_PRODUCTION_COOLDOWN_DAYS = 7;
 
 const DAY_MS = 24 * 60 * 60_000;
+
+export type SkillsShMirrorGithubPublication = Infer<
+  typeof skillsShMirrorGithubPublicationValidator
+>;
 
 type SkillsShMirrorVersion = {
   sourceContentHash?: string;
@@ -12,6 +18,7 @@ type SkillsShMirrorVersion = {
   githubPath?: string;
   githubCommit?: string;
   githubTreeSha?: string;
+  githubPublication?: SkillsShMirrorGithubPublication;
 };
 
 export type SkillsShMirrorCooldownDigest = SkillsShMirrorVersion & {
@@ -24,15 +31,18 @@ export type SkillsShMirrorCooldownDigest = SkillsShMirrorVersion & {
   pendingContentHash?: string;
   pendingGithubIdentity?: string;
   pendingFirstObservedAt?: number;
+  pendingGithubPublication?: SkillsShMirrorGithubPublication;
 };
 
 export type SkillsShMirrorCooldownState = {
   versionFirstObservedAt: number;
   versionCooldownSatisfiedAt: number | undefined;
   versionGithubIdentity: string | undefined;
+  githubPublication: SkillsShMirrorGithubPublication | undefined;
   pendingContentHash: string | undefined;
   pendingGithubIdentity: string | undefined;
   pendingFirstObservedAt: number | undefined;
+  pendingGithubPublication: SkillsShMirrorGithubPublication | undefined;
 };
 
 export type SkillsShMirrorCooldownPlan =
@@ -47,8 +57,6 @@ export function getSkillsShMirrorCooldownDays(environment: string) {
   return environment === "production" ? SKILLS_SH_MIRROR_PRODUCTION_COOLDOWN_DAYS : 0;
 }
 
-// Whole UTC days, not elapsed milliseconds: the production sync is weekly, and
-// scheduler jitter of a few minutes must not turn a 7-day wait into 14.
 export function hasSkillsShMirrorVersionAged(args: {
   firstObservedAt: number;
   now: number;
@@ -56,7 +64,9 @@ export function hasSkillsShMirrorVersionAged(args: {
 }) {
   if (args.cooldownDays <= 0) return true;
   return (
-    Math.floor(args.now / DAY_MS) - Math.floor(args.firstObservedAt / DAY_MS) >= args.cooldownDays
+    Number.isFinite(args.firstObservedAt) &&
+    args.firstObservedAt >= 0 &&
+    args.now - args.firstObservedAt >= args.cooldownDays * DAY_MS
   );
 }
 
@@ -90,11 +100,83 @@ export function getSkillsShMirrorGithubVersion(version: SkillsShMirrorVersion) {
   ]);
 }
 
+export function isSkillsShMirrorGithubPublicationValid(
+  version: SkillsShMirrorVersion,
+  evidence: SkillsShMirrorGithubPublication,
+  now: number,
+) {
+  return (
+    /^[a-f0-9]{40}$/.test(version.githubTreeSha ?? "") &&
+    evidence.identity === getSkillsShMirrorGithubVersion(version) &&
+    Number.isSafeInteger(evidence.repositoryId) &&
+    evidence.repositoryId > 0 &&
+    /^[a-f0-9]{40}$/.test(evidence.commit) &&
+    /^refs\/heads\/.{1,255}$/.test(evidence.ref) &&
+    /^\d{1,32}$/.test(evidence.eventId) &&
+    Number.isSafeInteger(evidence.knownPublicAt) &&
+    evidence.knownPublicAt > 0 &&
+    evidence.knownPublicAt <= now
+  );
+}
+
+function earlierPublication(
+  version: SkillsShMirrorVersion,
+  now: number,
+  ...publications: Array<SkillsShMirrorGithubPublication | undefined>
+) {
+  let earliest: SkillsShMirrorGithubPublication | undefined;
+  for (const publication of publications) {
+    if (
+      publication &&
+      isSkillsShMirrorGithubPublicationValid(version, publication, now) &&
+      (!earliest || publication.knownPublicAt < earliest.knownPublicAt)
+    ) {
+      earliest = publication;
+    }
+  }
+  return earliest;
+}
+
+function ageStart(firstObservedAt: number, publication?: SkillsShMirrorGithubPublication) {
+  return Math.min(firstObservedAt, publication?.knownPublicAt ?? firstObservedAt);
+}
+
 export function isSkillsShMirrorVersionCooldownSatisfied(digest: SkillsShMirrorCooldownDigest) {
   if (digest.versionCooldownSatisfiedAt !== undefined) {
     return digest.versionGithubIdentity === getSkillsShMirrorGithubVersion(digest);
   }
   return isLegacyDigest(digest) && digest.publicVisible && digest.installable;
+}
+
+// A clean scan or eligibility reconciliation can mature the current version
+// without requiring another import. Preserve any separately pending update.
+export function maturedSkillsShMirrorCooldown(
+  digest: SkillsShMirrorCooldownDigest,
+  now: number,
+  cooldownDays: number,
+): Partial<
+  Pick<
+    SkillsShMirrorCooldownDigest,
+    "versionFirstObservedAt" | "versionGithubIdentity" | "versionCooldownSatisfiedAt"
+  >
+> {
+  if (isSkillsShMirrorVersionCooldownSatisfied(digest)) return {};
+  const versionGithubIdentity = getSkillsShMirrorGithubVersion(digest);
+  if (!versionGithubIdentity || !digest.sourceContentHash) return {};
+  const versionFirstObservedAt =
+    digest.versionGithubIdentity === versionGithubIdentity
+      ? (digest.versionFirstObservedAt ?? digest.lastObservedAt)
+      : digest.lastObservedAt;
+  const publication = earlierPublication(digest, now, digest.githubPublication);
+  if (
+    !hasSkillsShMirrorVersionAged({
+      firstObservedAt: ageStart(versionFirstObservedAt, publication),
+      now,
+      cooldownDays,
+    })
+  )
+    return {};
+  return { versionFirstObservedAt, versionGithubIdentity, versionCooldownSatisfiedAt: now };
 }
 
 export function planSkillsShMirrorVersionObservation(args: {
@@ -106,17 +188,28 @@ export function planSkillsShMirrorVersionObservation(args: {
   const { existing, observation, now, cooldownDays } = args;
   const contentHash = observation.sourceContentHash;
   const githubVersion = getSkillsShMirrorGithubVersion(observation);
-  const satisfiedIfAged = (firstObservedAt: number) =>
-    hasSkillsShMirrorVersionAged({ firstObservedAt, now, cooldownDays }) ? now : undefined;
+  const publication = contentHash
+    ? earlierPublication(observation, now, observation.githubPublication)
+    : undefined;
+  const satisfiedIfAged = (firstObservedAt: number, evidence?: SkillsShMirrorGithubPublication) =>
+    hasSkillsShMirrorVersionAged({
+      firstObservedAt: ageStart(firstObservedAt, evidence),
+      now,
+      cooldownDays,
+    })
+      ? now
+      : undefined;
   const fresh = (): SkillsShMirrorCooldownPlan => ({
     mode: "apply",
     state: {
       versionFirstObservedAt: now,
-      versionCooldownSatisfiedAt: satisfiedIfAged(now),
+      versionCooldownSatisfiedAt: satisfiedIfAged(now, publication),
       versionGithubIdentity: githubVersion,
+      githubPublication: publication,
       pendingContentHash: undefined,
       pendingGithubIdentity: undefined,
       pendingFirstObservedAt: undefined,
+      pendingGithubPublication: undefined,
     },
   });
 
@@ -142,17 +235,25 @@ export function planSkillsShMirrorVersionObservation(args: {
     existing.sourceContentHash === contentHash &&
     (storedGithubVersion === githubVersion || samePinnedCommit)
   ) {
+    const matchingPublication = earlierPublication(
+      observation,
+      now,
+      existing.githubPublication,
+      publication,
+    );
     return {
       mode: "apply",
       state: {
         versionFirstObservedAt: storedFirstObservedAt,
         versionCooldownSatisfiedAt: cooled
           ? (existing.versionCooldownSatisfiedAt ?? now)
-          : satisfiedIfAged(storedFirstObservedAt),
+          : satisfiedIfAged(storedFirstObservedAt, matchingPublication),
         versionGithubIdentity: githubVersion,
+        githubPublication: matchingPublication,
         pendingContentHash: undefined,
         pendingGithubIdentity: undefined,
         pendingFirstObservedAt: undefined,
+        pendingGithubPublication: undefined,
       },
     };
   }
@@ -160,24 +261,27 @@ export function planSkillsShMirrorVersionObservation(args: {
   // Nothing published yet, so there is no older version worth keeping.
   if (!cooled) return fresh();
 
-  const pendingFirstObservedAt =
-    existing.pendingContentHash === contentHash &&
-    existing.pendingGithubIdentity === githubVersion &&
-    existing.pendingFirstObservedAt !== undefined
-      ? existing.pendingFirstObservedAt
-      : now;
-  if (
-    hasSkillsShMirrorVersionAged({ firstObservedAt: pendingFirstObservedAt, now, cooldownDays })
-  ) {
+  const samePending =
+    existing.pendingContentHash === contentHash && existing.pendingGithubIdentity === githubVersion;
+  const pendingFirstObservedAt = samePending ? (existing.pendingFirstObservedAt ?? now) : now;
+  const pendingPublication = earlierPublication(
+    observation,
+    now,
+    samePending ? existing.pendingGithubPublication : undefined,
+    publication,
+  );
+  if (satisfiedIfAged(pendingFirstObservedAt, pendingPublication) !== undefined) {
     return {
       mode: "apply",
       state: {
         versionFirstObservedAt: pendingFirstObservedAt,
         versionCooldownSatisfiedAt: now,
         versionGithubIdentity: githubVersion,
+        githubPublication: pendingPublication,
         pendingContentHash: undefined,
         pendingGithubIdentity: undefined,
         pendingFirstObservedAt: undefined,
+        pendingGithubPublication: undefined,
       },
     };
   }
@@ -187,9 +291,11 @@ export function planSkillsShMirrorVersionObservation(args: {
       versionFirstObservedAt: storedFirstObservedAt,
       versionCooldownSatisfiedAt: existing.versionCooldownSatisfiedAt ?? now,
       versionGithubIdentity: storedGithubVersion,
+      githubPublication: earlierPublication(existing, now, existing.githubPublication),
       pendingContentHash: contentHash,
       pendingGithubIdentity: githubVersion,
       pendingFirstObservedAt,
+      pendingGithubPublication: pendingPublication,
     },
   };
 }

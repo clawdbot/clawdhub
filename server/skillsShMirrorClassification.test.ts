@@ -205,6 +205,15 @@ describe("skills.sh mirror classification enrichment", () => {
   });
 
   it("rebuilds bounded rows from the captured digest and detail snapshot", () => {
+    const githubPublication = {
+      identity: "folder-identity",
+      repositoryId: 123,
+      commit: "b".repeat(40),
+      ref: "refs/heads/main",
+      eventId: "12345",
+      knownPublicAt: 123,
+      source: "public-push" as const,
+    };
     const [replayed] = buildSkillsShMirrorReplayRows(
       [
         {
@@ -216,6 +225,8 @@ describe("skills.sh mirror classification enrichment", () => {
             repo: "skills",
             sourceUrl: "https://skills.sh/patrick-erichsen/skills/html",
             canonicalRepoUrl: "https://github.com/patrick-erichsen/skills",
+            githubTreeSha: "a".repeat(40),
+            githubPublication,
             upstreamInstalls: 42,
             upstreamScanners: {
               genAgentTrustHub: { status: "unavailable" },
@@ -241,6 +252,8 @@ describe("skills.sh mirror classification enrichment", () => {
       externalId: row.externalId,
       owner: "patrick-erichsen",
       repo: "skills",
+      githubTreeSha: "a".repeat(40),
+      githubPublication,
       detail: {
         path: "skills/html/SKILL.md",
         content: row.detail.content,

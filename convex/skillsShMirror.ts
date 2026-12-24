@@ -37,11 +37,13 @@ const MAX_DETAIL_BYTES = 64 * 1024;
 const MAX_DETAIL_PAGE_ROWS = 50;
 const MAX_RECONCILE_ROWS = 250;
 const MAX_SOURCE_ATTEMPTS = 4;
-// Accounting includes consumed upstream bodies, including at most one bounded
-// 8 MiB GitHub tree per distinct repository. Retryable API/identity responses
-// and non-OK tree responses are canceled unread, so retries do not multiply
-// tree bytes. This is not the Convex mutation payload size.
+// Accounting includes consumed upstream bodies and the bounded 8 MiB current
+// GitHub tree per repository. Production age resolution may add seven 1 MiB
+// metadata responses and one 8 MiB historical tree per repository. The extra
+// byte allowance includes a final read chunk on oversized responses.
 const MAX_ACCOUNTED_SOURCE_BYTES_PER_BATCH = 512 * 1024 * 1024;
+const MAX_PUBLICATION_REQUESTS_PER_REPOSITORY = 8;
+const MAX_PUBLICATION_BYTES_PER_REPOSITORY = 16 * 1024 * 1024;
 const MAX_SEARCH_ROWS = 50;
 const MAX_SCANNER_STATUS_LENGTH = 32;
 const MAX_SCANNER_URL_LENGTH = 2_048;
@@ -411,6 +413,7 @@ function searchFields(row: MirrorRow) {
 function definedCooldownState(state: SkillsShMirrorCooldownState) {
   return {
     versionFirstObservedAt: state.versionFirstObservedAt,
+    ...(state.githubPublication ? { githubPublication: state.githubPublication } : {}),
     ...(state.versionCooldownSatisfiedAt !== undefined
       ? { versionCooldownSatisfiedAt: state.versionCooldownSatisfiedAt }
       : {}),
@@ -425,6 +428,9 @@ function definedCooldownState(state: SkillsShMirrorCooldownState) {
       : {}),
     ...(state.pendingFirstObservedAt !== undefined
       ? { pendingFirstObservedAt: state.pendingFirstObservedAt }
+      : {}),
+    ...(state.pendingGithubPublication
+      ? { pendingGithubPublication: state.pendingGithubPublication }
       : {}),
   };
 }
@@ -1588,13 +1594,21 @@ export const processBatchInternal = internalMutation({
     assertIntegerInRange("offset", args.offset, 0, run.sourcePageSize);
     assertIntegerInRange("pageLength", args.pageLength, 1, run.sourcePageSize);
     assertIntegerInRange("rows.length", args.rows.length, 1, control.maxRowsPerBatch);
+    const publicationRepositories = cooldownDays > 0 ? args.rows.length : 0;
     assertIntegerInRange(
       "sourceRequests",
       args.sourceRequests,
       0,
-      MAX_SOURCE_ATTEMPTS * (1 + 5 * args.rows.length),
+      MAX_SOURCE_ATTEMPTS * (1 + 5 * args.rows.length) +
+        publicationRepositories * MAX_PUBLICATION_REQUESTS_PER_REPOSITORY,
     );
-    assertIntegerInRange("sourceBytes", args.sourceBytes, 0, MAX_ACCOUNTED_SOURCE_BYTES_PER_BATCH);
+    assertIntegerInRange(
+      "sourceBytes",
+      args.sourceBytes,
+      0,
+      MAX_ACCOUNTED_SOURCE_BYTES_PER_BATCH +
+        publicationRepositories * MAX_PUBLICATION_BYTES_PER_REPOSITORY,
+    );
     if (args.offset + args.rows.length > args.pageLength) {
       throw new ConvexError("skills.sh mirror batch exceeds the source page");
     }
@@ -1917,17 +1931,20 @@ export const hydrateTrendingBatchInternal = internalMutation({
     requireTrendingRun(run);
     requireActiveLease(run, args);
     assertIntegerInRange("rows.length", args.rows.length, 1, control.maxRowsPerBatch);
+    const publicationRepositories = cooldownDays > 0 ? args.rows.length : 0;
     assertIntegerInRange(
       "sourceRequests",
       args.sourceRequests ?? 0,
       0,
-      MAX_SOURCE_ATTEMPTS * (1 + 5 * args.rows.length),
+      MAX_SOURCE_ATTEMPTS * (1 + 5 * args.rows.length) +
+        publicationRepositories * MAX_PUBLICATION_REQUESTS_PER_REPOSITORY,
     );
     assertIntegerInRange(
       "sourceBytes",
       args.sourceBytes ?? 0,
       0,
-      MAX_ACCOUNTED_SOURCE_BYTES_PER_BATCH,
+      MAX_ACCOUNTED_SOURCE_BYTES_PER_BATCH +
+        publicationRepositories * MAX_PUBLICATION_BYTES_PER_REPOSITORY,
     );
     const counts = runCounts(run.counts);
     if (counts.trendingHydrationAttempts + args.rows.length > MAX_TRENDING_HYDRATIONS_PER_RUN) {

@@ -9,10 +9,12 @@ import {
   type CanonicalTrendingCandidate,
   retainCanonicalTrendingLaneCandidates,
 } from "./lib/canonicalTrending";
+import { getSkillsShMirrorCooldownDays } from "./lib/skillsShMirrorCooldown";
 import { isPublicSkillsShMirrorDigest } from "./lib/skillsShMirrorPublic";
 import {
   assertSkillsShPublicVisibilityMutationAllowed,
   isSkillsShMirrorSourceEligible,
+  skillsShMirrorMaturedPublicationPatch,
   skillsShMirrorPublicationFlags,
 } from "./lib/skillsShPublicVisibility";
 import { getSkillsShSecurityHold } from "./lib/skillsShSecurityHold";
@@ -180,7 +182,7 @@ export const reconcileEligibilityBatchInternal = internalMutation({
     paginationOpts: paginationOptsValidator,
   },
   handler: async (ctx, args): Promise<EligibilityBatchResult> => {
-    assertSkillsShPublicVisibilityMutationAllowed({
+    const environment = assertSkillsShPublicVisibilityMutationAllowed({
       activate: true,
       confirm: args.confirm,
     });
@@ -196,9 +198,14 @@ export const reconcileEligibilityBatchInternal = internalMutation({
     let eligible = 0;
     let hiddenEligible = 0;
     let unsafePublished = 0;
+    const now = Date.now();
+    const cooldownDays = getSkillsShMirrorCooldownDays(environment);
     for (const digest of page.page) {
       const securityHold = digest.securityHold ?? getSkillsShSecurityHold(digest);
-      const expected = { ...skillsShMirrorPublicationFlags(digest), securityHold };
+      const expected = {
+        ...skillsShMirrorMaturedPublicationPatch(digest, now, cooldownDays),
+        securityHold,
+      };
       if (expected.publicVisible) eligible += 1;
       if (expected.publicVisible && (!digest.publicVisible || !digest.installable)) {
         hiddenEligible += 1;
@@ -209,7 +216,8 @@ export const reconcileEligibilityBatchInternal = internalMutation({
       if (
         digest.publicVisible === expected.publicVisible &&
         digest.installable === expected.installable &&
-        digest.securityHold === expected.securityHold
+        digest.securityHold === expected.securityHold &&
+        expected.versionCooldownSatisfiedAt === undefined
       ) {
         continue;
       }

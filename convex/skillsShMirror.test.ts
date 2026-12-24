@@ -7,6 +7,7 @@ import { sha256Hex } from "../src/__tests__/helpers/hash";
 import { makeSkillsShMirrorScan } from "../src/__tests__/helpers/skillsShDigest";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
+import { getSkillsShMirrorGithubVersion } from "./lib/skillsShMirrorCooldown";
 import { skillsShMirrorPublicationFlags } from "./lib/skillsShPublicVisibility";
 import schema from "./schema";
 
@@ -2079,9 +2080,8 @@ describe("skills.sh external mirror", () => {
 describe("skills.sh mirror version cooldown", () => {
   const WEEK_MS = 7 * 24 * 60 * 60_000;
   const FIRST_SYNC = Date.parse("2026-12-20T11:27:00.000Z");
-  // Earlier in the day than the first sync, as a jittered weekly schedule can be.
-  const SECOND_SYNC = Date.parse("2026-12-27T11:06:00.000Z");
-  const THIRD_SYNC = Date.parse("2027-01-03T11:09:00.000Z");
+  const SECOND_SYNC = FIRST_SYNC + WEEK_MS + 60_000;
+  const THIRD_SYNC = SECOND_SYNC + WEEK_MS + 60_000;
   const updatedRow = {
     ...exactGithubRow,
     githubCommit: "d".repeat(40),
@@ -2142,7 +2142,7 @@ describe("skills.sh mirror version cooldown", () => {
   async function sync(
     t: ReturnType<typeof convexTest>,
     at: number,
-    row: typeof exactGithubRow | null,
+    row: BatchArgs["rows"][number] | null,
   ) {
     vi.setSystemTime(at);
     const run = await startRun(t, `snapshot:${at}`, 1);
@@ -2180,7 +2180,23 @@ describe("skills.sh mirror version cooldown", () => {
     });
   });
 
-  it("publishes a new production skill only after a second sighting a week later", async () => {
+  it("accounts for bounded GitHub publication requests and bytes in production", async () => {
+    startClock();
+    useProductionEnvironment();
+    const t = convexTest(schema, modules);
+    await configureProduction(t);
+    const { runId } = await startRun(t, "snapshot:publication-accounting", 1);
+    const sourceBytes = 520 * 1024 * 1024;
+
+    await expect(
+      processBatch(t, { runId, sourceRequests: 32, sourceBytes, rows: [exactGithubRow] }),
+    ).resolves.toMatchObject({
+      status: "reconciling",
+      operations: { sourceRequests: 32, sourceBytes },
+    });
+  });
+
+  it("publishes after seven elapsed days from first observation when GitHub age is unavailable", async () => {
     startClock();
     useProductionEnvironment();
     const t = convexTest(schema, modules);
@@ -2199,12 +2215,174 @@ describe("skills.sh mirror version cooldown", () => {
     expect((await stored(t)).digest).toMatchObject({ publicVisible: false, installable: false });
 
     const second = await sync(t, SECOND_SYNC, exactGithubRow);
-    expect(second.observedAt - first.observedAt).toBeLessThan(WEEK_MS);
+    expect(second.observedAt - first.observedAt).toBeGreaterThanOrEqual(WEEK_MS);
     expect((await stored(t)).digest).toMatchObject({
       publicVisible: true,
       installable: true,
       versionFirstObservedAt: first.observedAt,
       versionCooldownSatisfiedAt: second.observedAt,
+    });
+  });
+
+  it("matures the current stored clean receipt during reconciliation without a second import", async () => {
+    startClock();
+    useProductionEnvironment();
+    const t = convexTest(schema, modules);
+    await configureProduction(t);
+    const first = await sync(t, FIRST_SYNC, exactGithubRow);
+    await recordCleanScan(t);
+    const reconcile = () =>
+      t.mutation(internal.skillsShMirrorVisibility.reconcileEligibilityBatchInternal, {
+        confirm: "activate-skills-sh-public-production",
+        paginationOpts: { cursor: null, numItems: 10 },
+      });
+    vi.setSystemTime(first.observedAt + WEEK_MS - 60_000);
+    await reconcile();
+    expect((await stored(t)).digest).toMatchObject({ publicVisible: false, installable: false });
+    vi.setSystemTime(first.observedAt + WEEK_MS + 60_000);
+    await reconcile();
+    expect((await stored(t)).digest).toMatchObject({
+      publicVisible: true,
+      installable: true,
+      lastObservedAt: first.observedAt,
+      versionCooldownSatisfiedAt: expect.any(Number),
+    });
+  });
+
+  it("accepts an old exact GitHub folder on the first import and requires its clean scan", async () => {
+    startClock();
+    useProductionEnvironment();
+    const t = convexTest(schema, modules);
+    await configureProduction(t);
+    const version = { ...exactGithubRow, githubTreeSha: "3".repeat(40) };
+    const githubPublication = {
+      identity: getSkillsShMirrorGithubVersion(version)!,
+      repositoryId: 123,
+      commit: "a".repeat(40),
+      ref: "refs/heads/main",
+      eventId: "12345",
+      knownPublicAt: FIRST_SYNC - WEEK_MS - 60_000,
+      source: "public-event" as const,
+    };
+    const first = await sync(t, FIRST_SYNC, { ...version, githubPublication });
+    expect((await stored(t)).digest).toMatchObject({
+      githubPublication,
+      versionFirstObservedAt: first.observedAt,
+      versionCooldownSatisfiedAt: first.observedAt,
+      publicVisible: false,
+      installable: false,
+    });
+    await recordCleanScan(t);
+    expect((await stored(t)).digest).toMatchObject({ publicVisible: true, installable: true });
+  });
+
+  it("refreshes an existing clean pin behind the closed gate and preserves pending updates", async () => {
+    startClock();
+    useProductionEnvironment();
+    const t = convexTest(schema, modules);
+    await configureProduction(t);
+    const version = { ...exactGithubRow, githubTreeSha: "3".repeat(40) };
+    await sync(t, FIRST_SYNC, version);
+    await recordCleanScan(t);
+    const before = (await stored(t)).digest!;
+    const actorUserId = await t.run(async (ctx) => {
+      await ctx.db.patch(before._id, {
+        pendingContentHash: "e".repeat(64),
+        pendingGithubIdentity: "pending-version",
+        pendingFirstObservedAt: FIRST_SYNC,
+      });
+      return await ctx.db.insert("users", {
+        handle: "admin",
+        role: "admin",
+        createdAt: FIRST_SYNC,
+        updatedAt: FIRST_SYNC,
+      });
+    });
+    const publication = {
+      identity: getSkillsShMirrorGithubVersion(version)!,
+      repositoryId: 123,
+      commit: "a".repeat(40),
+      ref: "refs/heads/main",
+      eventId: "12345",
+      knownPublicAt: FIRST_SYNC - WEEK_MS - 60_000,
+      source: "public-event" as const,
+    };
+    const entry = {
+      digestId: before._id,
+      externalId: before.externalId,
+      commit: before.githubCommit!,
+      sourceContentHash: before.sourceContentHash!,
+      githubContentHash: before.scan!.githubContentHash,
+      requestId: before.scan!.requestId,
+      jobId: before.scan!.jobId!,
+      publication,
+    };
+    const args = {
+      actorUserId,
+      confirm: "refresh-skills-sh-github-publication-production",
+      entries: [entry],
+    };
+    const refresh = internal.maintenance.refreshSkillsShMirrorGithubPublicationInternal;
+    await expect(t.mutation(refresh, args)).rejects.toThrow("paused ingestion");
+    await t.mutation(internal.skillsShMirror.configureInternal, {
+      actor: "codex-test",
+      reason: "pause for refresh",
+      confirm: "enable-skills-sh-mirror-production",
+      enabled: false,
+      maxRowsPerRun: 10_000,
+      maxRowsPerBatch: 50,
+      maxDetailBytes: 64 * 1024,
+    });
+    await expect(t.mutation(refresh, { ...args, confirm: "wrong" })).rejects.toThrow(
+      "confirmation",
+    );
+    expect(
+      await t.mutation(refresh, {
+        ...args,
+        entries: [{ ...entry, githubContentHash: "0".repeat(64) }],
+      }),
+    ).toMatchObject({
+      changed: [],
+      rejected: [{ digestId: entry.digestId, reason: "pin-or-receipt-changed" }],
+    });
+    expect(
+      await t.mutation(refresh, {
+        ...args,
+        entries: [{ ...entry, publication: { ...publication, identity: "different" } }],
+      }),
+    ).toMatchObject({
+      changed: [],
+      rejected: [{ digestId: entry.digestId, reason: "publication-does-not-match-pin" }],
+    });
+    expect(await t.mutation(refresh, args)).toMatchObject({
+      dryRun: true,
+      changed: [{ digestId: entry.digestId, eligible: true }],
+      rejected: [],
+    });
+    expect((await stored(t)).digest).toMatchObject({ publicVisible: false, installable: false });
+    expect(await t.mutation(refresh, { ...args, dryRun: false })).toMatchObject({
+      dryRun: false,
+      changed: [{ digestId: entry.digestId, eligible: true }],
+      rejected: [],
+    });
+    expect((await stored(t)).digest).toMatchObject({
+      githubPublication: publication,
+      scan: before.scan,
+      publicVisible: true,
+      installable: true,
+      pendingContentHash: "e".repeat(64),
+      pendingGithubIdentity: "pending-version",
+      pendingFirstObservedAt: FIRST_SYNC,
+    });
+    expect(await t.mutation(refresh, { ...args, dryRun: false })).toMatchObject({
+      changed: [],
+      unchanged: [entry.digestId],
+      rejected: [],
+    });
+    expect(
+      await t.query(internal.rolloutCapabilities.getPublicCapabilitiesInternal, {}),
+    ).toMatchObject({
+      skillsSh: { publicCatalogEnabled: false },
     });
   });
 

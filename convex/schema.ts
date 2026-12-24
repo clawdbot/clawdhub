@@ -67,6 +67,7 @@ import { skillPresentationValidator } from "./lib/skillPresentationValidator";
 import { qualityAssessmentValidator } from "./lib/skillQualityContract";
 import {
   skillsShMirrorDetailValidator,
+  skillsShMirrorGithubPublicationValidator,
   skillsShMirrorSourceRowValidator,
   skillsShMirrorStoredRowValidator,
 } from "./lib/skillsShMirrorContract";
@@ -3498,6 +3499,7 @@ const skillsShMirrorDigests = defineTable({
   pendingContentHash: v.optional(v.string()),
   pendingGithubIdentity: v.optional(v.string()),
   pendingFirstObservedAt: v.optional(v.number()),
+  pendingGithubPublication: v.optional(skillsShMirrorGithubPublicationValidator),
   claimStatus: v.optional(skillsShMirrorClaimStatusValidator),
   claimSkillId: v.optional(v.id("skills")),
   claimPublisherId: v.optional(v.id("publishers")),

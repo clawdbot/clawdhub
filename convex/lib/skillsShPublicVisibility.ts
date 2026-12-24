@@ -1,6 +1,9 @@
 import type { ClawHubRolloutEnvironment } from "clawhub-schema";
 import { getClawHubRolloutCapabilities } from "clawhub-schema/rolloutCapabilities";
-import { isSkillsShMirrorVersionCooldownSatisfied } from "./skillsShMirrorCooldown";
+import {
+  isSkillsShMirrorVersionCooldownSatisfied,
+  maturedSkillsShMirrorCooldown,
+} from "./skillsShMirrorCooldown";
 import type { SkillsShMirrorDigest } from "./skillsShMirrorPublic";
 import { isSkillsShMirrorDigestEligible } from "./skillsShMirrorPublic";
 
@@ -56,6 +59,17 @@ export function skillsShMirrorPublicationFlags(digest: SkillsShMirrorDigest) {
     publicVisible: eligible,
     installable: eligible,
   };
+}
+
+export function skillsShMirrorMaturedPublicationPatch(
+  digest: SkillsShMirrorDigest,
+  now: number,
+  cooldownDays: number,
+) {
+  const cooldown = isSkillsShMirrorDigestEligible(digest)
+    ? maturedSkillsShMirrorCooldown(digest, now, cooldownDays)
+    : {};
+  return { ...cooldown, ...skillsShMirrorPublicationFlags({ ...digest, ...cooldown }) };
 }
 
 export function skillsShMirrorFreshObservationFlags(digest: SkillsShMirrorDigest) {

@@ -57,11 +57,12 @@ import {
   isExactSkillsShCatalogAttempt,
   shouldPublishSkillsShCatalogEntry,
 } from "./lib/skillsShCatalogPublication";
+import { getSkillsShMirrorCooldownDays } from "./lib/skillsShMirrorCooldown";
 import {
   getSkillsShMirrorScanTarget,
   isCurrentSkillsShMirrorScan,
 } from "./lib/skillsShMirrorPublic";
-import { skillsShMirrorPublicationFlags } from "./lib/skillsShPublicVisibility";
+import { skillsShMirrorMaturedPublicationPatch } from "./lib/skillsShPublicVisibility";
 import { redactWorkerPublicText } from "./lib/workerTextRedaction";
 import { llmAnalysisValidator } from "./schema";
 import { requestSecurityScanDispatch } from "./securityScanDispatch";
@@ -2595,7 +2596,11 @@ export const completeMirrorSkillScanJobInternal = internalMutation({
       const scan = { ...digest.scan, status, completedAt: now };
       await ctx.db.patch(digest._id, {
         scan,
-        ...skillsShMirrorPublicationFlags({ ...digest, scan }),
+        ...skillsShMirrorMaturedPublicationPatch(
+          { ...digest, scan },
+          now,
+          getSkillsShMirrorCooldownDays(getRuntimeRolloutCapabilities().environment),
+        ),
         updatedAt: now,
       });
     }

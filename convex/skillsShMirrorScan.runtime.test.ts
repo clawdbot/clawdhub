@@ -539,6 +539,51 @@ describe("skills.sh mirror scan admission", () => {
     expect(await f.admit()).toEqual({ ...admitted, reused: true });
   });
 
+  it.each([
+    { ageDays: 8, publicVisible: true },
+    { ageDays: 6, publicVisible: false },
+  ])(
+    "applies the production publication age when a scan completes ($ageDays days)",
+    async ({ ageDays, publicVisible }) => {
+      vi.stubEnv("CLAWHUB_ENV", "production");
+      vi.stubEnv("CLAWHUB_SKILLS_SH_ROLLOUT_MODE", "production");
+      const f = await setup();
+      f.fetchArchive();
+      const now = Date.now();
+      await f.t.run(async (ctx) => {
+        const digest = (await ctx.db.get(f.digest))!;
+        const version = { ...digest, githubTreeSha: "e".repeat(40) };
+        const identity = getSkillsShMirrorGithubVersion(version)!;
+        await ctx.db.patch(f.digest, {
+          githubTreeSha: version.githubTreeSha,
+          githubPublication: {
+            identity,
+            repositoryId: 123,
+            commit,
+            ref: "refs/heads/main",
+            eventId: "12345",
+            knownPublicAt: now - ageDays * 86_400_000,
+            source: "public-push",
+          },
+          versionFirstObservedAt: now,
+          versionGithubIdentity: identity,
+          versionCooldownSatisfiedAt: undefined,
+          publicVisible: false,
+          installable: false,
+        });
+      });
+      await f.admit();
+      await f.finish(await f.claim());
+      const stored = await f.getDigest();
+      expect(stored).toMatchObject({
+        publicVisible,
+        installable: publicVisible,
+        scan: { status: "clean" },
+      });
+      expect(stored?.versionCooldownSatisfiedAt !== undefined).toBe(publicVisible);
+    },
+  );
+
   it("routes background mirror scans behind native publishes and retains adverse results", async () => {
     const f = await setup();
     f.fetchArchive();
