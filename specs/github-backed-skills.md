@@ -208,10 +208,15 @@ controls, durable run cursors, and conflicts remain in their own mirror tables.
   current receipt to pending. The digest receipt retains its exact identity,
   source hashes, completed time, component checks, and request/job IDs.
 - A source-review hold survives later imports and suppresses every public
-  mirror surface, including native compatibility redirects. Held sources can
-  still be scanned. An admin can approve only an exact current receipt with
+  mirror surface, including native compatibility redirects. An admin can hold
+  the exact source before a scan exists or while it is pending. Held sources
+  can still be scanned, including inactive promoted mirrors. An admin can
+  approve only an exact current receipt with
   three clean checks. A native alias must serve that approved commit and folder
   hash. A different receipt, folder, or source identity requires another review.
+  When a native alias advances, its external reference stays unavailable until
+  the mirror observes that revision and the admin approves its matching scan.
+  A promoted mirror stays out of external listings throughout this process.
   Campaign holds always take precedence and cannot be approved
   through this operation. The bounded refresh records the actor, reason, and
   reviewed pin, and requires paused ingestion and a closed public gate.

@@ -135,8 +135,8 @@ async function setup() {
     });
     return { admin, reader, digest };
   });
-  const fetchArchive = (extra: Record<string, Uint8Array> = {}) => {
-    const prefix = `skills-${commit}/`;
+  const fetchArchive = (extra: Record<string, Uint8Array> = {}, sourceCommit = commit) => {
+    const prefix = `skills-${sourceCommit}/`;
     const archive = zipSync({
       [`${prefix}skills/html/SKILL.md`]: encode(markdown),
       [`${prefix}skills/html/scripts/nested/asset.bin`]: Uint8Array.of(0, 255, 12),
@@ -158,8 +158,8 @@ async function setup() {
           default_branch: "main",
           disabled: false,
         });
-      if (url.endsWith(`/commits/${commit}`)) return Response.json({ sha: commit });
-      if (url === `https://codeload.github.com/patrick-erichsen/skills/zip/${commit}`)
+      if (url.endsWith(`/commits/${sourceCommit}`)) return Response.json({ sha: sourceCommit });
+      if (url === `https://codeload.github.com/patrick-erichsen/skills/zip/${sourceCommit}`)
         return new Response(archive);
       throw new Error(`Unexpected GitHub request ${url}`);
     });
@@ -1198,6 +1198,195 @@ describe("skills.sh mirror scan admission", () => {
         ],
       }),
     ).toMatchObject({ rejected: [{ digestId: f.digest, reason: "pin-or-receipt-changed" }] });
+  });
+
+  it("can hold an exact source before the mirror has a pin or a scan", async () => {
+    const f = await setup();
+    await pausePublication(f);
+    await f.t.run((ctx) =>
+      ctx.db.patch(f.digest, {
+        githubCommit: undefined,
+        sourceContentHash: undefined,
+      }),
+    );
+    const entry = {
+      digestId: f.digest,
+      externalId,
+      repo: "patrick-erichsen/skills",
+      path: "skills/html",
+      commit: null,
+      sourceContentHash: null,
+      review: { state: "hold" as const, reason: "source review" },
+    };
+    const args = { actorUserId: f.admin, confirm: "refresh-skills-sh-github-publication-local" };
+    const refresh = internal.maintenance.refreshSkillsShMirrorGithubPublicationInternal;
+    for (const changed of [{ repo: "other/repo" }, { path: "skills/other" }, { commit }]) {
+      expect(
+        await f.t.mutation(refresh, { ...args, entries: [{ ...entry, ...changed }] }),
+      ).toMatchObject({
+        rejected: [{ digestId: f.digest, reason: "pin-or-receipt-changed" }],
+      });
+    }
+    const preview = await f.t.mutation(refresh, { ...args, entries: [entry] });
+    expect(preview).toMatchObject({
+      changed: [{ digestId: f.digest, status: "unscanned", eligible: false }],
+    });
+    expect((await f.getDigest())?.securityHold).toBeUndefined();
+    expect(await f.t.mutation(refresh, { ...args, entries: [entry], dryRun: false })).toMatchObject(
+      { changed: preview.changed },
+    );
+    expect(await f.getDigest()).toMatchObject({
+      securityHold: "manual-review",
+      publicVisible: false,
+      installable: false,
+    });
+    expect(await f.t.mutation(refresh, { ...args, entries: [entry] })).toMatchObject({
+      unchanged: [f.digest],
+    });
+    await f.t.run((ctx) => ctx.db.patch(f.digest, { securityHold: "leaderboardcoup" }));
+    expect(await f.t.mutation(refresh, { ...args, entries: [entry], dryRun: false })).toMatchObject(
+      {
+        rejected: [{ digestId: f.digest, reason: "pin-or-receipt-changed" }],
+      },
+    );
+  });
+
+  it("holds a pending alias and renews review after promotion and a new observed pin", async () => {
+    const f = await setup();
+    f.fetchArchive();
+    const first = await f.admit();
+    const digest = (await f.getDigest())!;
+    const hash = digest.scan!.githubContentHash;
+    const source = await f.t.mutation(internal.devSeed.seedGitHubBackedSkillSourceMutation, {
+      repo: "patrick-erichsen/skills",
+      defaultBranch: "main",
+      ownerUserId: f.admin,
+      skills: [
+        {
+          slug: "reviewed-native",
+          displayName: "Reviewed native",
+          githubPath: "skills/html",
+          githubCurrentCommit: commit,
+          githubCurrentContentHash: hash,
+          githubScanStatus: "clean",
+        },
+      ],
+    });
+    const skillId = await f.t.run(async (ctx) => {
+      const skill = await ctx.db
+        .query("skills")
+        .withIndex("by_slug", (q) => q.eq("slug", "reviewed-native"))
+        .unique();
+      if (!skill) throw new Error("Missing native skill");
+      const requestId = await ctx.db.insert("skillScanRequests", {
+        actorUserId: f.admin,
+        sourceKind: "upload",
+        status: "succeeded",
+        update: false,
+        writtenBack: true,
+        sha256hash: hash,
+        files: [],
+        expiresAt: 100000,
+        createdAt: 1,
+        updatedAt: 1,
+      });
+      await ctx.db.insert("githubSkillScans", {
+        skillId: skill._id,
+        githubSourceId: source.sourceId,
+        contentHash: hash,
+        commit,
+        path: "skills/html",
+        status: "clean",
+        skillScanRequestId: requestId,
+        completedAt: 1,
+        createdAt: 1,
+        updatedAt: 1,
+      });
+      return skill._id;
+    });
+    await pausePublication(f);
+    const refresh = internal.maintenance.refreshSkillsShMirrorGithubPublicationInternal;
+    const args = {
+      actorUserId: f.admin,
+      confirm: "refresh-skills-sh-github-publication-local",
+      dryRun: false,
+    };
+    const entry = {
+      digestId: f.digest,
+      externalId,
+      commit,
+      sourceContentHash: digest.sourceContentHash!,
+      githubContentHash: hash,
+      requestId: first.requestId,
+      jobId: first.jobId,
+    };
+    const approve = { state: "approve" as const, reason: "reviewed exact source" };
+    await expect(f.getDetail()).resolves.toMatchObject({ kind: "redirect" });
+    expect(
+      await f.t.mutation(refresh, {
+        ...args,
+        entries: [{ ...entry, review: { state: "hold", reason: "source review" } }],
+      }),
+    ).toMatchObject({
+      changed: [{ digestId: f.digest, status: "pending", eligible: false }],
+    });
+    await expect(f.getDetail()).resolves.toBeNull();
+    await f.finish(await f.claim());
+    expect(
+      await f.t.mutation(refresh, { ...args, entries: [{ ...entry, review: approve }] }),
+    ).toMatchObject({
+      changed: [{ digestId: f.digest, eligible: true }],
+    });
+    await expect(f.getDetail()).resolves.toMatchObject({ kind: "redirect" });
+    const nextCommit = "b".repeat(40);
+    await f.t.run(async (ctx) => {
+      await ctx.db.patch(f.digest, {
+        claimStatus: "promoted",
+        active: false,
+        publicVisible: false,
+        installable: false,
+      });
+      await ctx.db.patch(skillId, { githubCurrentCommit: nextCommit });
+    });
+    await expect(f.getDetail()).resolves.toBeNull();
+    await f.t.run((ctx) =>
+      ctx.db.patch(f.digest, {
+        githubCommit: nextCommit,
+        scan: undefined,
+        versionGithubIdentity: getSkillsShMirrorGithubVersion({
+          ...digest,
+          githubCommit: nextCommit,
+        }),
+      }),
+    );
+    f.fetchArchive({}, nextCommit);
+    const next = await f.admit();
+    await f.finish(await f.claim());
+    await expect(f.getDetail()).resolves.toBeNull();
+    expect(
+      await f.t.mutation(refresh, {
+        ...args,
+        entries: [
+          {
+            ...entry,
+            commit: nextCommit,
+            requestId: next.requestId,
+            jobId: next.jobId,
+            review: approve,
+          },
+        ],
+      }),
+    ).toMatchObject({
+      changed: [{ digestId: f.digest, status: "clean", eligible: false }],
+    });
+    expect(await f.getDigest()).toMatchObject({
+      claimStatus: "promoted",
+      active: false,
+      publicVisible: false,
+      installable: false,
+      reviewedScan: { requestId: next.requestId },
+    });
+    await expect(f.getDetail()).resolves.toMatchObject({ kind: "redirect" });
   });
 
   it("rejects archive members that collide on a portable filesystem", async () => {

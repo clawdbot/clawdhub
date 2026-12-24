@@ -2180,6 +2180,42 @@ describe("skills.sh mirror version cooldown", () => {
     });
   });
 
+  it("observes a new pin for review without reactivating a promoted mirror", async () => {
+    startClock();
+    useTestEnvironment();
+    const t = convexTest(schema, modules);
+    await configure(t);
+    await sync(t, FIRST_SYNC, exactGithubRow);
+    await recordCleanScan(t);
+    const old = (await stored(t)).digest!;
+    await t.run((ctx) =>
+      ctx.db.patch(old._id, {
+        claimStatus: "promoted",
+        active: false,
+        publicVisible: false,
+        installable: false,
+        securityHold: "manual-review",
+        reviewedScan: {
+          requestId: old.scan!.requestId,
+          jobId: old.scan!.jobId!,
+          githubContentHash: old.scan!.githubContentHash,
+        },
+      }),
+    );
+    await sync(t, SECOND_SYNC, updatedRow);
+    const digest = (await stored(t)).digest!;
+    expect(digest).toMatchObject({
+      claimStatus: "promoted",
+      active: false,
+      publicVisible: false,
+      installable: false,
+      securityHold: "manual-review",
+      githubCommit: updatedRow.githubCommit,
+      sourceContentHash: updatedRow.sourceContentHash,
+    });
+    expect(digest.scan).toBeUndefined();
+  });
+
   it("accounts for bounded GitHub publication requests and bytes in production", async () => {
     startClock();
     useProductionEnvironment();

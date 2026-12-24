@@ -213,7 +213,10 @@ export function getSkillsShMirrorScanTarget(digest: SkillsShMirrorDigest) {
     getSkillsShSecurityHold(digest) ||
     digest.sourceFreshnessStatus !== "observed-only" ||
     digest.tombstonedAt !== undefined ||
-    (!digest.active && digest.claimStatus !== "pending" && digest.claimStatus !== "failed")
+    (!digest.active &&
+      digest.claimStatus !== "pending" &&
+      digest.claimStatus !== "failed" &&
+      !(digest.claimStatus === "promoted" && digest.securityHold === "manual-review"))
   ) {
     return null;
   }
