@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Dependency security: refresh the ES Toolkit version used by Mermaid.
+
 - Update the Convex runtime, helpers, and rate limiter while preserving queued work and quota state.
 
 - Refresh validation, upload filtering, email delivery, icon, and animation dependencies.
