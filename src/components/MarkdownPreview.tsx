@@ -27,6 +27,8 @@ interface MarkdownPreviewProps {
   variant?: "document" | "report";
   /** Enable Shiki syntax highlighting for fenced code blocks. Default: true. */
   highlight?: boolean;
+  /** Parse raw HTML before sanitizing. Literal source excerpts can keep the Markdown tree as-is. */
+  parseRawHtml?: boolean;
   urlTransform?: UrlTransform;
   /** Opt-in, page-scoped heading anchors. Other Markdown surfaces keep their current IDs. */
   headingIdPrefix?: string;
@@ -60,9 +62,10 @@ const schema = {
 function buildBaseRehype(
   assetBaseUrl: string | undefined,
   headingIdPrefix: string | undefined,
+  parseRawHtml: boolean,
 ): PluggableList {
   const plugins: PluggableList = [
-    rehypeRaw,
+    ...(parseRawHtml ? [rehypeRaw] : []),
     [rehypeSanitize, schema],
     [rehypeProxyImages, { assetBaseUrl }],
   ];
@@ -305,6 +308,7 @@ export function MarkdownPreview({
   className,
   variant = "document",
   highlight = true,
+  parseRawHtml = true,
   urlTransform,
   assetBaseUrl,
   headingIdPrefix,
@@ -332,7 +336,7 @@ export function MarkdownPreview({
   }, [children, highlight, highlighter]);
 
   const rehypePlugins = useMemo<PluggableList>(() => {
-    const baseRehype = buildBaseRehype(assetBaseUrl, headingIdPrefix);
+    const baseRehype = buildBaseRehype(assetBaseUrl, headingIdPrefix, parseRawHtml);
     if (highlight && highlighter) {
       return [
         ...baseRehype,
@@ -344,7 +348,7 @@ export function MarkdownPreview({
       ];
     }
     return baseRehype;
-  }, [highlight, highlighter, assetBaseUrl, headingIdPrefix, shikiTheme]);
+  }, [highlight, highlighter, assetBaseUrl, headingIdPrefix, parseRawHtml, shikiTheme]);
 
   return (
     <div
