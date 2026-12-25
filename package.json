@@ -137,7 +137,7 @@
     "ignore": "7.0.18",
     "jose": "6.3.1",
     "lucide-react": "1.94.0",
-    "mermaid": "^12.4.1",
+    "mermaid": "^13.0.0",
     "mime": "4.1.2",
     "monaco-editor": "0.58.0",
     "parse5": "8.1.1",
