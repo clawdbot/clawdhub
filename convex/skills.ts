@@ -1498,12 +1498,13 @@ async function hardDeleteSkillStep(
       return;
     }
     case "fingerprints":
-      return deleteBatch(
+      await deleteBatch(
         ctx.db
           .query("skillVersionFingerprints")
           .withIndex("by_skill_fingerprint", (q) => q.eq("skillId", skill._id)),
         "githubScans",
       );
+      return;
     case "githubScans": {
       const deletedScans = await deleteGitHubSkillScansForSkill(
         ctx,
@@ -1518,12 +1519,13 @@ async function hardDeleteSkillStep(
       return;
     }
     case "skillCardJobs":
-      return deleteBatch(
+      await deleteBatch(
         ctx.db
           .query("skillCardGenerationJobs")
           .withIndex("by_skill", (q) => q.eq("skillId", skill._id)),
         "embeddings",
       );
+      return;
     case "embeddings": {
       const embeddings = await ctx.db
         .query("skillEmbeddings")
@@ -1545,44 +1547,51 @@ async function hardDeleteSkillStep(
       return;
     }
     case "reports":
-      return deleteBatch(
+      await deleteBatch(
         ctx.db.query("skillReports").withIndex("by_skill", (q) => q.eq("skillId", skill._id)),
         "stars",
       );
+      return;
     case "stars":
-      return deleteBatch(
+      await deleteBatch(
         ctx.db.query("stars").withIndex("by_skill", (q) => q.eq("skillId", skill._id)),
         "badges",
       );
+      return;
     case "badges":
-      return deleteBatch(
+      await deleteBatch(
         ctx.db.query("skillBadges").withIndex("by_skill", (q) => q.eq("skillId", skill._id)),
         "dailyStats",
       );
+      return;
     case "dailyStats":
-      return deleteBatch(
+      await deleteBatch(
         ctx.db
           .query("skillDailyStats")
           .withIndex("by_skill_day", (q) => q.eq("skillId", skill._id)),
         "statEvents",
       );
+      return;
     case "statEvents":
-      return deleteBatch(
+      await deleteBatch(
         ctx.db.query("skillStatEvents").withIndex("by_skill", (q) => q.eq("skillId", skill._id)),
         "installs",
       );
+      return;
     case "installs":
-      return deleteBatch(
+      await deleteBatch(
         ctx.db.query("userSkillInstalls").withIndex("by_skill", (q) => q.eq("skillId", skill._id)),
         "installTelemetryDedupes",
       );
+      return;
     case "installTelemetryDedupes":
-      return deleteBatch(
+      await deleteBatch(
         ctx.db
           .query("installTelemetryDedupes")
           .withIndex("by_skill", (q) => q.eq("skillId", skill._id)),
         "leaderboards",
       );
+      return;
     case "leaderboards": {
       const leaderboards = await ctx.db
         .query("skillLeaderboards")
