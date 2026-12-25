@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Update Radix UI to improve focus handling in nested dialogs and popovers.
+
 ## 0.28.3 - 2026-12-23
 
 - Category standings are now publisher-only. Sign in with `clawhub login`, then run `clawhub category-positions <kind> <category> --publisher <handle>`. Older registries must support publisher-scoped results before the CLI displays positions.
