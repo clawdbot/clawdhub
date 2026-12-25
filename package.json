@@ -195,7 +195,7 @@
     "react-email": "^6.11.21",
     "skills": "1.11.0",
     "tsrs": "0.18.0-ts7.1.0-dev.20260929",
-    "typescript": "6.0.3",
+    "typescript": "7.1.2",
     "undici": "7.30.5",
     "vite": "8.4.4",
     "vitest": "5.1.2",

@@ -44,7 +44,7 @@
   "devDependencies": {
     "@types/node": "26.6.12",
     "@typescript/native": "npm:typescript@7.0.2",
-    "typescript": "6.0.3"
+    "typescript": "7.1.2"
   },
   "engines": {
     "node": ">=22"
