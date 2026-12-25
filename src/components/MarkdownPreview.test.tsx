@@ -226,6 +226,14 @@ describe("MarkdownPreview — standard markdown still renders", () => {
     expect(code?.textContent).toContain("const x = 1;");
   });
 
+  it("preserves a leading blank line in Markdown fences with raw HTML enabled", () => {
+    const container = renderMarkdown(
+      "~~~ts\n\nconst x = 1;\n~~~\n\n<pre><code>\nraw HTML\n</code></pre>",
+    );
+    const blocks = Array.from(container.querySelectorAll("pre code"), (block) => block.textContent);
+    expect(blocks).toEqual(["\nconst x = 1;\n", "\nraw HTML\n"]);
+  });
+
   it("renders mermaid fenced code blocks as diagrams instead of plain code", () => {
     const container = renderMarkdown("```mermaid\ngraph TD\n  A --> B\n```");
 
