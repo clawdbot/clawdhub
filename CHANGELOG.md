@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Refresh validation, upload filtering, email delivery, icon, and animation dependencies.
+
 - Update Radix UI to improve focus handling in nested dialogs and popovers.
 
 ## 0.28.3 - 2026-12-23
