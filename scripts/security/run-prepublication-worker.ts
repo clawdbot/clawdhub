@@ -1383,7 +1383,27 @@ export async function processPrePublicationAttempt(
     return { completed: false, result };
   } finally {
     reportExposure();
-    if (!preserveWorkspace) await rm(workspace, { force: true, recursive: true });
+    if (!preserveWorkspace) await removeAttemptWorkspace(workspace, attempt);
+  }
+}
+
+// Cleanup must never replace the attempt's result or error. Docker sandboxes
+// leave root-owned files in the bind mount, so this can fail; hosted runners
+// are discarded after the run, so the leftover is logged and accepted.
+async function removeAttemptWorkspace(workspace: string, attempt: ClaimedPrePublicationAttempt) {
+  try {
+    await rm(workspace, { force: true, recursive: true });
+  } catch (error) {
+    const code = error instanceof Error && "code" in error ? error.code : undefined;
+    logger.warn(
+      {
+        attemptId: attempt.attemptId,
+        code: typeof code === "string" ? code : "unknown",
+        event: "prepublication_workspace_cleanup_failed",
+        kind: attempt.kind,
+      },
+      "pre-publication workspace cleanup failed; leaving it in place",
+    );
   }
 }
 
