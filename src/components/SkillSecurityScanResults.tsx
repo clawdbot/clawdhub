@@ -193,7 +193,7 @@ function SkillSpectorContent({
         {label}
         {scannerSnippet ? <span>May include surrounding context.</span> : null}
       </p>
-      <MarkdownPreview variant="report">
+      <MarkdownPreview variant="report" parseRawHtml={isMarkdownSnippet}>
         {isMarkdownSnippet ? snippet : sourceAsMarkdown(snippet, issue.file)}
       </MarkdownPreview>
       {!scannerSnippet && reportedLineCount > lineCount ? (

@@ -15,6 +15,7 @@ import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import rehypeSlug from "rehype-slug";
 import remarkGfm from "remark-gfm";
 import type { PluggableList } from "unified";
+import { visit } from "unist-util-visit";
 import { rehypeProxyImages } from "../lib/rehypeProxyImages";
 import { isDarkThemeResolved, onThemeChange } from "../lib/theme";
 import { cn } from "../lib/utils";
@@ -27,6 +28,8 @@ interface MarkdownPreviewProps {
   variant?: "document" | "report";
   /** Enable Shiki syntax highlighting for fenced code blocks. Default: true. */
   highlight?: boolean;
+  /** Parse raw HTML before sanitizing. Literal source excerpts can keep the Markdown tree as-is. */
+  parseRawHtml?: boolean;
   urlTransform?: UrlTransform;
   /** Opt-in, page-scoped heading anchors. Other Markdown surfaces keep their current IDs. */
   headingIdPrefix?: string;
@@ -53,6 +56,43 @@ const schema = {
   },
 };
 
+type MarkdownHtmlTree = Parameters<ReturnType<typeof rehypeRaw>>[0];
+
+function visitMarkdownCodeText(
+  tree: MarkdownHtmlTree,
+  onText: (offset: number, node: { value: string }) => void,
+) {
+  visit(tree, "element", (node) => {
+    if (node.tagName !== "pre") return;
+    const code = node.children[0];
+    const offset = node.position?.start.offset;
+    if (offset === undefined || code?.type !== "element" || code.tagName !== "code") return;
+    const text = code.children[0];
+    if (code.children.length === 1 && text?.type === "text") onText(offset, text);
+  });
+}
+
+function rehypeRawPreservingCodeWhitespace() {
+  const parse = rehypeRaw();
+  return (...args: Parameters<typeof parse>) => {
+    const leadingCodeText = new Map<number, string>();
+    visitMarkdownCodeText(args[0], (offset, text) => {
+      if (text.value.startsWith("\n")) leadingCodeText.set(offset, text.value);
+    });
+
+    const tree = parse(...args);
+    if (leadingCodeText.size > 0) {
+      // Only restore the newline that raw reparsing drops from a Markdown code block.
+      // Literal HTML is still a raw node when the original text is collected.
+      visitMarkdownCodeText(tree, (offset, text) => {
+        const original = leadingCodeText.get(offset);
+        if (original?.slice(1) === text.value) text.value = original;
+      });
+    }
+    return tree;
+  };
+}
+
 // Order matters: rehype-sanitize runs BEFORE rehype-shiki so sanitize only
 // sees user-authored HTML; shiki's trusted styled output flows through after.
 // rehypeProxyImages rewrites after sanitize so we rewrite only already-safe
@@ -60,9 +100,10 @@ const schema = {
 function buildBaseRehype(
   assetBaseUrl: string | undefined,
   headingIdPrefix: string | undefined,
+  parseRawHtml: boolean,
 ): PluggableList {
   const plugins: PluggableList = [
-    rehypeRaw,
+    ...(parseRawHtml ? [rehypeRawPreservingCodeWhitespace] : []),
     [rehypeSanitize, schema],
     [rehypeProxyImages, { assetBaseUrl }],
   ];
@@ -305,6 +346,7 @@ export function MarkdownPreview({
   className,
   variant = "document",
   highlight = true,
+  parseRawHtml = true,
   urlTransform,
   assetBaseUrl,
   headingIdPrefix,
@@ -332,7 +374,7 @@ export function MarkdownPreview({
   }, [children, highlight, highlighter]);
 
   const rehypePlugins = useMemo<PluggableList>(() => {
-    const baseRehype = buildBaseRehype(assetBaseUrl, headingIdPrefix);
+    const baseRehype = buildBaseRehype(assetBaseUrl, headingIdPrefix, parseRawHtml);
     if (highlight && highlighter) {
       return [
         ...baseRehype,
@@ -344,7 +386,7 @@ export function MarkdownPreview({
       ];
     }
     return baseRehype;
-  }, [highlight, highlighter, assetBaseUrl, headingIdPrefix, shikiTheme]);
+  }, [highlight, highlighter, assetBaseUrl, headingIdPrefix, parseRawHtml, shikiTheme]);
 
   return (
     <div
