@@ -123,7 +123,7 @@
     "@shikijs/rehype": "4.6.1",
     "@tanstack/react-router": "1.171.0",
     "@tanstack/react-start": "1.170.1",
-    "@vercel/oidc": "5.0.2",
+    "@vercel/oidc": "6.0.4",
     "ai-catalog-sdk": "0.2.0",
     "arktype": "3.0.10",
     "class-variance-authority": "0.7.1",
