@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Dependency security: update the HTML parser used to render plain-text emails.
+
 - Dependency security: refresh the ES Toolkit version used by Mermaid.
 
 - Refresh validation, upload filtering, email delivery, icon, and animation dependencies.
