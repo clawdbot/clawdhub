@@ -20,9 +20,12 @@ type PackageTopicSearchDigestFields = ReturnType<typeof extractPackageFacetField
 export async function upsertPackageSearchDigest(
   ctx: Pick<MutationCtx, "db">,
   fields: PackageSearchDigestFields,
-) {
+): Promise<void> {
   const { consolidatedInto, ...nextFields } = fields;
-  if (consolidatedInto) return deletePackageSearchDigests(ctx, nextFields.packageId);
+  if (consolidatedInto) {
+    await deletePackageSearchDigests(ctx, nextFields.packageId);
+    return;
+  }
   const existing = await ctx.db
     .query("packageSearchDigest")
     .withIndex("by_package", (q) => q.eq("packageId", nextFields.packageId))
