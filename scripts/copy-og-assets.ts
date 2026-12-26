@@ -1,6 +1,6 @@
 import { copyFile, mkdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { OG_FONT_PATHS } from "../server/og/ogAssets";
+import { OG_FONT_PATHS } from "../server/og/ogAssets.ts";
 
 async function resolveExistingPath(candidates: string[]) {
   for (const candidate of candidates) {

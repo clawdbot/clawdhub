@@ -6,9 +6,9 @@ import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import viteReact from "@vitejs/plugin-react";
 import { nitro } from "nitro/vite";
 import { defineConfig, type Plugin } from "vite";
-import { copyOgAssets } from "./scripts/copy-og-assets";
-import { analyticsReleaseDefine } from "./scripts/lib/frontendBuildMetadata";
-import { patchArkSafariInOperator } from "./scripts/lib/safariInOperator";
+import { copyOgAssets } from "./scripts/copy-og-assets.ts";
+import { analyticsReleaseDefine } from "./scripts/lib/frontendBuildMetadata.ts";
+import { patchArkSafariInOperator } from "./scripts/lib/safariInOperator.ts";
 import vercelConfig from "./vercel.json" with { type: "json" };
 
 const require = createRequire(import.meta.url);
