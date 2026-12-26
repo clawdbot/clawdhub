@@ -741,6 +741,35 @@ describe("package commands", () => {
     expect(mockLog).toHaveBeenCalledWith(expect.stringContaining("[Template, official]"));
   });
 
+  it("fails when the requested package tag does not exist", async () => {
+    httpMocks.apiRequest.mockResolvedValueOnce({
+      package: {
+        name: "demo",
+        displayName: "Demo",
+        family: "code-plugin",
+        runtimeId: "demo.plugin",
+        channel: "community",
+        isOfficial: false,
+        summary: null,
+        latestVersion: "2.0.0",
+        createdAt: 1,
+        updatedAt: 2,
+        tags: { latest: "2.0.0" },
+        compatibility: null,
+        verification: {
+          tier: "structural",
+          scope: "artifact-only",
+        },
+      },
+      owner: null,
+    });
+
+    await expect(cmdInspectPackage(makeOpts(), "demo", { tag: "missing" })).rejects.toThrow(
+      'Unknown tag "missing"',
+    );
+    expect(httpMocks.apiRequest).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["demo", "@maker/demo"])(
     "fetches the tagged file by stored name %s",
     async (storedName) => {
