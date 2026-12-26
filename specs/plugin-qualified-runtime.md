@@ -255,6 +255,12 @@ is accepted on hosted runners, which are discarded after each run. Local runs
 for real would need the scoped privileged helper used by
 `template-qualification-workspace.ts`.
 
+The pre-publication worker follows the same rule for its attempt workspace and
+logs `prepublication_workspace_cleanup_failed`. Without it, the cleanup error
+replaced the result of a plugin attempt that had already been completed, so the
+worker logged an unexpected failure and left the attempt out of `totalCompleted`.
+Workspaces preserved for container custody are still never deleted.
+
 ## Historical preparation record (superseded)
 
 The following source56/c3 records describe earlier preparation, not current

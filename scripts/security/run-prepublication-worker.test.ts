@@ -810,6 +810,49 @@ describe("pre-publication worker", () => {
     );
   });
 
+  // Docker sandboxes leave root-owned files in the workspace. Their EACCES used
+  // to replace a finished attempt's result, so the worker counted it as failed.
+  it.skipIf(process.getuid?.() === 0)(
+    "keeps a finished result when the workspace cannot be deleted",
+    async () => {
+      const client = { action: vi.fn().mockResolvedValue({ status: "finalized" }) };
+      let lockedDir: string | undefined;
+      diagnosticLogs.warn.mockClear();
+
+      try {
+        await expect(
+          processPrePublicationBatch([attempt], (claimed) =>
+            processPrePublicationAttempt(client, "worker-token", claimed, {
+              writeWorkspace: async (_job, workspace) => {
+                tempDirs.track(workspace);
+                lockedDir = join(workspace, "sandbox-output");
+                await mkdir(lockedDir);
+                await writeFile(join(lockedDir, "log.txt"), "root-owned in production");
+                await chmod(lockedDir, 0o500);
+              },
+              runTruffleHog: vi.fn().mockResolvedValue({ status: "clean" }),
+              runClawScan: vi.fn().mockResolvedValue({ check: { status: "clean" } }),
+            }),
+          ),
+        ).resolves.toEqual([{ completed: true, result: { status: "finalized" } }]);
+
+        expect(diagnosticLogs.warn).toHaveBeenCalledTimes(1);
+        // Fixed fields only: the error message would carry the workspace path.
+        expect(diagnosticLogs.warn).toHaveBeenCalledWith(
+          {
+            attemptId: attempt.attemptId,
+            code: "EACCES",
+            event: "prepublication_workspace_cleanup_failed",
+            kind: attempt.kind,
+          },
+          "pre-publication workspace cleanup failed; leaving it in place",
+        );
+      } finally {
+        if (lockedDir) await chmod(lockedDir, 0o700);
+      }
+    },
+  );
+
   it("continues later attempts when one attempt throws", async () => {
     const laterAttempt = {
       ...attempt,
