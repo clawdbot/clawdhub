@@ -80,6 +80,32 @@ git -C "$scan_root" add --all --force
 git -C "$scan_root" commit -q --allow-empty -m "ClawScan scan snapshot"
 git -C "$scan_root" remote add origin "$source_url"
 cd "$scan_root"
+# Cap-specific OOM evidence for this scan's own cgroup, cgroup v2 only.
+# oom_kill alone is not enough: a host-wide OOM can kill a process in this
+# container while it is below its memory cap and still increment oom_kill.
+# The v2 memory.events "oom" counter only moves when this cgroup's own
+# limit triggers an OOM, so terminal evidence requires both counters to
+# move. Resolve the scan's own cgroup from /proc/self/cgroup. Cgroup v1
+# is deliberately not evidence: memory.failcnt also increments on limit
+# hits that recover through reclaim, so a later host-wide kill below the
+# cap would look terminal, and a container-rooted controller mount makes
+# the membership path unreliable to resolve. V1 kills stay retryable.
+# Unreadable counters likewise mean no evidence and a retryable failure.
+memory_counters() {
+  while IFS=: read -r _ controllers cgroup_path; do
+    case ",$controllers," in
+      ,,)
+        events="/sys/fs/cgroup${cgroup_path%/}/memory.events"
+        if [ -r "$events" ]; then
+          awk '$1 == "oom" { cap = $2 } $1 == "oom_kill" { kill = $2 }
+               END { if (cap != "" && kill != "") print cap, kill }' "$events"
+        fi
+        return
+        ;;
+    esac
+  done < /proc/self/cgroup
+}
+counters_before=$(memory_counters || true)
 report=$(mktemp)
 diagnostic=$(mktemp)
 status_file=$(mktemp)
@@ -91,8 +117,37 @@ status_file=$(mktemp)
   printf '%s\n' "$status" >"$status_file"
 } 2>&1 | tee "$diagnostic" >&2
 status=$(cat "$status_file")
+# Emit the terminal outcome only when endorctl was SIGKILLed and both the
+# cap counter and oom_kill moved during this scan: this container hit its
+# own memory limit. The outcome travels on this wrapper's reserved exit
+# code 75, never on stderr: scanner/plugin text shares stderr and could
+# spoof a diagnostic line, but only this wrapper can choose the container
+# exit code, and it does so only with counter proof. The stderr line below
+# is an operator diagnostic only. A host-wide OOM below the cap moves
+# oom_kill alone and stays a retryable failure, as does a bare SIGKILL
+# (operator stop / daemon restart).
+counters_after=$(memory_counters || true)
+case "$counters_before" in *' '*) ;; *) counters_before='' ;; esac
+case "$counters_after" in *' '*) ;; *) counters_after='' ;; esac
+if [ "$status" -eq 137 ] && [ -n "$counters_before" ] && [ -n "$counters_after" ]; then
+  cap_before=${counters_before%% *}
+  kill_before=${counters_before##* }
+  cap_after=${counters_after%% *}
+  kill_after=${counters_after##* }
+  case "$cap_before$kill_before$cap_after$kill_after" in
+    '' | *[!0-9]*) ;;
+    *)
+      if [ "$cap_after" -gt "$cap_before" ] && [ "$kill_after" -gt "$kill_before" ]; then
+        echo "Endor OOM-killed at container memory cap (cgroup cap $cap_before->$cap_after, oom_kill $kill_before->$kill_after)" >&2
+        exit 75
+      fi
+      ;;
+  esac
+fi
 # A successful scan with no findings can emit nothing; the worker requires JSON.
 # Endor's 128 means policy findings; analysis failures must still fail the scanner.
+# Every other endorctl status flattens to exit 1 here, including a scanner
+# exit of 75 without counter proof, so 75 can never self-certify.
 node - "$status" "$report" "$diagnostic" <<'JS'
 const fs = require("node:fs");
 const [status, reportPath, diagnosticPath] = process.argv.slice(2);
