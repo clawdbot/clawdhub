@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { waitForHydration } from "../helpers/runtimeErrors";
-import { buildSkillDetailHref, signInAsLocalPersona } from "./helpers";
+import { buildSkillDetailHref, expectLocalPersonaActive, signInAsLocalPersona } from "./helpers";
 
 test.skip(
   process.env.VITE_ENABLE_DEV_AUTH !== "1" ||
@@ -23,6 +23,7 @@ test("keeps the full report reason readable on a phone", async ({ page }, testIn
   await signInAsLocalPersona(page, "user");
   await page.goto(buildSkillDetailHref(owner, slug));
   await waitForHydration(page);
+  await expectLocalPersonaActive(page, "user");
   await page.getByRole("button", { name: "Report", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Report skill" });
   await dialog.getByRole("textbox", { name: "Report reason" }).fill(reason);

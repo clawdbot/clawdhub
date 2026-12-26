@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Update Playwright to 1.66.1 and align async return paths with the stricter type-aware linter.
+
 - Update the CLI archive reader to pick up upstream ZIP decoding fixes.
 
 - Dependency security: refresh the ES Toolkit version used by Mermaid.
