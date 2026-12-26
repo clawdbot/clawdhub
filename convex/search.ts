@@ -1354,6 +1354,19 @@ export const directPrefixSkillMatches = internalQuery({
     ];
     const getOwnerInfo = makeOwnerInfoGetter(ctx);
     const selectEligible = makeDigestCandidateSelector(args.officialOnly, getOwnerInfo);
+    // Curated, exact topic and prefix topic windows can reference the same skill.
+    // Share the lookup, not the window membership or its candidate budget.
+    const digestReads = new Map<Id<"skills">, Promise<Doc<"skillSearchDigest"> | null>>();
+    const loadDigest = (skillId: Id<"skills">) => {
+      const cached = digestReads.get(skillId);
+      if (cached) return cached;
+      const read = ctx.db
+        .query("skillSearchDigest")
+        .withIndex("by_skill", (q) => q.eq("skillId", skillId))
+        .unique();
+      digestReads.set(skillId, read);
+      return read;
+    };
     const passesAllQueryTokens = (digest: Doc<"skillSearchDigest">) =>
       queryTokens.length === 0 ||
       Boolean(officialBrandMatch(args.query, digest.slug, digest.displayName)) ||
@@ -1406,14 +1419,7 @@ export const directPrefixSkillMatches = internalQuery({
       )
         .order("desc")
         .take(MAX_FILTERED_DIRECT_SKILL_SCAN_CANDIDATES);
-      const digests = await Promise.all(
-        rows.map((row) =>
-          ctx.db
-            .query("skillSearchDigest")
-            .withIndex("by_skill", (q) => q.eq("skillId", row.skillId))
-            .unique(),
-        ),
-      );
+      const digests = await Promise.all(rows.map((row) => loadDigest(row.skillId)));
       return selectEligible(
         digests.filter(
           (digest): digest is Doc<"skillSearchDigest"> =>
@@ -1463,14 +1469,7 @@ export const directPrefixSkillMatches = internalQuery({
               .order("desc");
       const scanLimit = needsExpandedRecall ? MAX_FILTERED_DIRECT_SKILL_SCAN_CANDIDATES : limit;
       const rows = await createQuery().take(scanLimit);
-      const digests = await Promise.all(
-        rows.map((row) =>
-          ctx.db
-            .query("skillSearchDigest")
-            .withIndex("by_skill", (q) => q.eq("skillId", row.skillId))
-            .unique(),
-        ),
-      );
+      const digests = await Promise.all(rows.map((row) => loadDigest(row.skillId)));
       return selectEligible(
         digests.filter(
           (digest): digest is Doc<"skillSearchDigest"> =>
@@ -1608,12 +1607,7 @@ export const directPrefixSkillMatches = internalQuery({
             MAX_DIRECT_SKILL_TOPIC_CANDIDATES - queryExactTopicDigests.length,
           )
         : [];
-    const topicDigests = [...exactTopicDigestPages.flat(), ...prefixTopicDigests]
-      .flat()
-      .filter(
-        (digest, index, all) =>
-          all.findIndex((candidate) => candidate.skillId === digest.skillId) === index,
-      );
+    const seen = new Set<Id<"skills">>();
     const digests = [
       ...curatedDigests,
       ...brandDigestPages
@@ -1629,13 +1623,13 @@ export const directPrefixSkillMatches = internalQuery({
       ...displayNameFirstTokenDigests,
       ...ftDisplayNameDigests,
       ...ftSlugDigests,
-      ...topicDigests,
-    ]
-      .filter(
-        (digest, index, all) =>
-          all.findIndex((candidate) => candidate.skillId === digest.skillId) === index,
-      )
-      .filter(passesAllQueryTokens);
+      ...exactTopicDigestPages.flat(),
+      ...prefixTopicDigests,
+    ].filter((digest) => {
+      if (seen.has(digest.skillId)) return false;
+      seen.add(digest.skillId);
+      return passesAllQueryTokens(digest);
+    });
     if (digests.length === 0) return [];
 
     const entries = await Promise.all(
@@ -1756,10 +1750,19 @@ async function lexicalFallbackSkillsImpl(
   const limit = Math.min(Math.max(args.limit ?? 200, 10), FALLBACK_SCAN_LIMIT);
   const scanLimit = limit;
   const seenSkillIds = new Set<Id<"skills">>();
-  const candidates: HydratableSkill[] = [];
+  const candidates: Array<{ skill: HydratableSkill; digest?: Doc<"skillSearchDigest"> }> = [];
   const getOwnerInfo = makeOwnerInfoGetter(ctx);
   const selectEligible = makeDigestCandidateSelector(args.officialOnly, getOwnerInfo);
-  const digestBySkill = new Map<Id<"skills">, Doc<"skillSearchDigest">>();
+  const matchesQueryTokens = (
+    skill: Pick<HydratableSkill, "displayName" | "slug" | "summary" | "categories" | "topics">,
+  ) =>
+    matchesExactTokens(args.queryTokens, [
+      skill.displayName,
+      skill.slug,
+      skill.summary,
+      ...(skill.categories ?? []),
+      ...(skill.topics ?? []),
+    ]);
 
   // Exact slug matches via the skills table. Slugs are unique per publisher,
   // so this read must tolerate multiple rows for the same global slug.
@@ -1781,7 +1784,7 @@ async function lexicalFallbackSkillsImpl(
         matchesCatalogFilters(exactSlugSkill, categorySlug, topic)
       ) {
         seenSkillIds.add(exactSlugSkill._id);
-        candidates.push(exactSlugSkill);
+        if (matchesQueryTokens(exactSlugSkill)) candidates.push({ skill: exactSlugSkill });
       }
     }
   }
@@ -1801,17 +1804,27 @@ async function lexicalFallbackSkillsImpl(
           .query("skillSearchDigest")
           .withIndex("by_active_updated", (q) => q.eq("softDeletedAt", undefined))
           .order("desc");
+  const createdAfter = args.createdAfter;
+  // A cutoff can exclude only a tail of the descending createdAt window;
+  // it cannot narrow the updatedAt index without changing recall.
+  let indexedCutoff = Number.isFinite(createdAfter) ? createdAfter : undefined;
+  // The index orders -0 before +0, while the eligibility check accepts both.
+  if (indexedCutoff === 0) indexedCutoff = -0;
   const createRecentByCreatedQuery = () =>
     args.nonSuspiciousOnly
       ? ctx.db
           .query("skillSearchDigest")
-          .withIndex("by_nonsuspicious_created", (q) =>
-            q.eq("softDeletedAt", undefined).eq("isSuspicious", false),
-          )
+          .withIndex("by_nonsuspicious_created", (q) => {
+            const active = q.eq("softDeletedAt", undefined).eq("isSuspicious", false);
+            return indexedCutoff === undefined ? active : active.gte("createdAt", indexedCutoff);
+          })
           .order("desc")
       : ctx.db
           .query("skillSearchDigest")
-          .withIndex("by_active_created", (q) => q.eq("softDeletedAt", undefined))
+          .withIndex("by_active_created", (q) => {
+            const active = q.eq("softDeletedAt", undefined);
+            return indexedCutoff === undefined ? active : active.gte("createdAt", indexedCutoff);
+          })
           .order("desc");
 
   const filteredScanLimit =
@@ -1822,22 +1835,21 @@ async function lexicalFallbackSkillsImpl(
     args.createdAfter !== undefined
       ? FALLBACK_SCAN_LIMIT
       : scanLimit;
+  const recallMatches = new Map<Id<"skillSearchDigest">, boolean>();
   const matchesFallbackRecallFilters = (digest: Doc<"skillSearchDigest">) => {
-    const skill = digestToHydratableSkill(digest);
-    return (
-      !shouldExcludeSkillFromPublicBrowse(skill) &&
-      (!args.highlightedOnly || isSkillHighlighted(skill)) &&
-      (!args.excludePendingScan || skill.githubScanStatus !== "pending") &&
-      matchesCreatedAfter(skill, args.createdAfter) &&
-      matchesCatalogFilters(skill, categorySlug, topic) &&
-      matchesExactTokens(args.queryTokens, [
-        skill.displayName,
-        skill.slug,
-        skill.summary,
-        ...(skill.categories ?? []),
-        ...(skill.topics ?? []),
-      ])
-    );
+    // Each index still selects and limits its own candidates. Match overlapping
+    // rows once, using the fields the digest projection would copy unchanged.
+    const cached = recallMatches.get(digest._id);
+    if (cached !== undefined) return cached;
+    const matches =
+      !shouldExcludeSkillFromPublicBrowse(digest) &&
+      (!args.highlightedOnly || isSkillHighlighted(digest)) &&
+      (!args.excludePendingScan || digest.githubScanStatus !== "pending") &&
+      matchesCreatedAfter(digest, createdAfter) &&
+      matchesCatalogFilters(digest, categorySlug, topic) &&
+      matchesQueryTokens(digest);
+    recallMatches.set(digest._id, matches);
+    return matches;
   };
   const [recentByUpdated, recentByCreated] = await Promise.all([
     collectFilteredSkillDigestCandidates(
@@ -1867,38 +1879,22 @@ async function lexicalFallbackSkillsImpl(
       if (seenSkillIds.has(digest.skillId)) continue;
       const skill = digestToHydratableSkill(digest);
       if (args.nonSuspiciousOnly && isSkillSuspicious(skill)) continue;
-      if (args.excludePendingScan && skill.githubScanStatus === "pending") continue;
-      if (!matchesCatalogFilters(skill, categorySlug, topic)) continue;
       seenSkillIds.add(digest.skillId);
-      candidates.push(skill);
-      digestBySkill.set(skill._id, digest);
+      candidates.push({ skill, digest });
     }
   };
   addDigestCandidates(recentByUpdated);
   addDigestCandidates(recentByCreated);
 
-  const matched = candidates.filter((skill) =>
-    matchesExactTokens(args.queryTokens, [
-      skill.displayName,
-      skill.slug,
-      skill.summary,
-      ...(skill.categories ?? []),
-      ...(skill.topics ?? []),
-    ]),
-  );
-  if (matched.length === 0) return [];
+  if (candidates.length === 0) return [];
 
-  const resolveEntry = async (skill: HydratableSkill): Promise<SkillSearchEntry | null> => {
-    const digest = digestBySkill.get(skill._id);
+  const resolveEntry = async ({
+    skill,
+    digest,
+  }: (typeof candidates)[number]): Promise<SkillSearchEntry | null> => {
     const resolved = await getOwnerInfo(skill, digest);
     if (!resolved.owner) return null;
-    if (
-      !(await hasResolvablePublicBrowseVersionFromState(
-        ctx,
-        { ...skill, _id: skill._id },
-        digest?.publicVersion,
-      ))
-    )
+    if (!(await hasResolvablePublicBrowseVersionFromState(ctx, skill, digest?.publicVersion)))
       return null;
     const publicSkill = toPublicSearchSkill(skill);
     if (!publicSkill) return null;
@@ -1912,10 +1908,11 @@ async function lexicalFallbackSkillsImpl(
   // All terms share one read snapshot. Resolve each matched skill once so
   // legacy version and owner lookups retain the standalone transaction budget.
   const entries = await Promise.all(
-    matched.map((skill) => {
+    candidates.map((candidate) => {
+      const { skill } = candidate;
       let entry = sharedReads?.entries.get(skill._id);
       if (!entry) {
-        entry = resolveEntry(skill);
+        entry = resolveEntry(candidate);
         sharedReads?.entries.set(skill._id, entry);
       }
       return entry;

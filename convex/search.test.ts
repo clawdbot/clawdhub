@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { getTestHandler } from "../src/__tests__/helpers/convexHandler";
 import { makeSkillsShMirrorScan } from "../src/__tests__/helpers/skillsShDigest";
 import { tokenize } from "./lib/searchText";
+import * as skillSearchDigestProjection from "./lib/skillSearchDigestProjection";
 import {
   __test,
   directPrefixSkillMatches,
@@ -853,6 +854,42 @@ describe("search helpers", () => {
     expect(ctx.usedIndexes).toEqual(
       expect.arrayContaining(["by_active_updated", "by_active_created"]),
     );
+  });
+
+  it("rejects suspicious projected fallback skills before resolving their owners", async () => {
+    const ctx = makeLexicalCtx({
+      recentSkills: [
+        makeSkillDoc({
+          id: "skills:drift",
+          slug: "orf-drift",
+          displayName: "ORF Drift",
+          ownerPublisherId: "publishers:drift",
+        }),
+      ],
+    });
+    // Inject projection drift after the raw digest passes the browse filter.
+    const project = skillSearchDigestProjection.digestToHydratableSkill;
+    const projection = vi
+      .spyOn(skillSearchDigestProjection, "digestToHydratableSkill")
+      .mockImplementationOnce((digest) => ({
+        ...project(digest),
+        moderationFlags: ["flagged.suspicious"],
+      }));
+
+    try {
+      await expect(
+        lexicalFallbackSkillsHandler(ctx, {
+          query: "orf",
+          queryTokens: ["orf"],
+          nonSuspiciousOnly: true,
+          skipExactSlugLookup: true,
+        }),
+      ).resolves.toEqual([]);
+      expect(projection).toHaveBeenCalledTimes(1);
+      expect(ctx.db.query).not.toHaveBeenCalledWith("officialPublishers");
+    } finally {
+      projection.mockRestore();
+    }
   });
 
   it("resolves legacy org eligibility before slicing the lexical window", async () => {
