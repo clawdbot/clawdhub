@@ -2,247 +2,127 @@
   "schemaVersion": 2,
   "carapaceVersion": "v0.6.1",
   "designSystemVersion": "v0.6.1",
-  "consumerSha": "85865573e9e6e26bc0dc59fdeab20587024d3015",
-  "auditBaseSha": "4117154ecac49bd054026f1cf6ae4278b6eff72a",
-  "generatedAt": "2026-08-25T19:25:20.268Z",
+  "consumerSha": "2319080afe11fc5e3ccacc98e01eeb1b5b806507",
+  "auditBaseSha": "39f8bb765d82b65dd3041c920f600e77dddb1213",
+  "generatedAt": "2026-12-21T15:28:26.193Z",
   "summary": {
-    "errors": 0,
-    "warnings": 22,
-    "info": 1
+    "errors": 7,
+    "warnings": 2,
+    "info": 2
   },
   "findings": [
     {
-      "id": "token/legacy-alias",
-      "severity": "warning",
+      "id": "a11y/focus",
+      "severity": "error",
       "kind": "mechanical",
-      "file": "src/styles.css",
-      "line": 11000,
-      "message": "New code depends on migration-only alias --ink.",
-      "remediation": "Use the equivalent canonical --oc-* semantic token.",
-      "reference": "openclaw-design-system/references/consumer-adapters.md"
+      "file": "src/components/BrowseControls.tsx",
+      "line": 53,
+      "message": "The custom radio-chip group has no arrow-key navigation or roving tab stop. Native buttons do not supply radio-group keyboard behavior.",
+      "remediation": "Implement the radio-group keyboard pattern using an established accessible primitive.",
+      "reference": "openclaw-design-audit/references/rubric.md#mechanical-rules"
     },
     {
-      "id": "token/legacy-alias",
-      "severity": "warning",
+      "id": "a11y/focus",
+      "severity": "error",
       "kind": "mechanical",
-      "file": "src/styles.css",
-      "line": 11000,
-      "message": "Confirmed pre-fix: new code used migration-only alias --ink for skill evaluation heading text. Fixed to var(--oc-text-primary).",
-      "remediation": "Use canonical semantic text tokens for new code.",
-      "reference": "openclaw-design-system/references/tokens.md"
+      "file": "src/components/BrowseControls.tsx",
+      "line": 139,
+      "message": "Choosing a sort option unmounts the focused button without restoring focus. The custom combobox also lacks arrow-key navigation.",
+      "remediation": "Use the existing Select primitive or implement selection navigation and return focus to the trigger when closing.",
+      "reference": "openclaw-design-system/SKILL.md#interface-rules"
     },
     {
-      "id": "token/legacy-alias",
-      "severity": "warning",
+      "id": "a11y/focus",
+      "severity": "error",
       "kind": "mechanical",
-      "file": "src/styles.css",
-      "line": 11007,
-      "message": "New code depends on migration-only alias --ink-soft.",
-      "remediation": "Use the equivalent canonical --oc-* semantic token.",
-      "reference": "openclaw-design-system/references/consumer-adapters.md"
+      "file": "src/components/HomeAppsSection.tsx",
+      "line": 277,
+      "message": "App-category tabs lack arrow-key navigation and roving tabIndex. Their results also lack an associated tabpanel.",
+      "remediation": "Implement complete tab keyboard behavior and connect tabs to a labelled results panel.",
+      "reference": "openclaw-design-audit/references/rubric.md#mechanical-rules"
     },
     {
-      "id": "token/legacy-alias",
-      "severity": "warning",
+      "id": "a11y/focus",
+      "severity": "error",
       "kind": "mechanical",
-      "file": "src/styles.css",
-      "line": 11007,
-      "message": "Confirmed pre-fix: new code used migration-only alias --ink-soft for skill evaluation body text. Fixed to var(--oc-text-secondary).",
-      "remediation": "Use canonical semantic text tokens for new code.",
-      "reference": "openclaw-design-system/references/tokens.md"
+      "file": "src/components/HomeBringSkillsSection.tsx",
+      "line": 196,
+      "message": "Audience tabs expose tab semantics but lack arrow-key navigation and roving tabIndex.",
+      "remediation": "Implement the tab keyboard pattern while preserving the existing audience selection and panel.",
+      "reference": "openclaw-design-audit/references/rubric.md#mechanical-rules"
     },
     {
-      "id": "token/legacy-alias",
-      "severity": "warning",
+      "id": "a11y/focus",
+      "severity": "error",
       "kind": "mechanical",
       "file": "src/styles.css",
-      "line": 11022,
-      "message": "New code depends on migration-only alias --ink.",
-      "remediation": "Use the equivalent canonical --oc-* semantic token.",
-      "reference": "openclaw-design-system/references/consumer-adapters.md"
+      "line": 16902,
+      "message": "App-category tabs remove the focus outline. For the selected tab, subsequent selected-state rules override every remaining focus treatment, making keyboard focus invisible.",
+      "remediation": "Provide a distinct focus-visible indicator using --oc-focus-ring, including on the selected tab.",
+      "reference": "openclaw-carapace/references/tokens.md#semantic-choices"
     },
     {
-      "id": "token/legacy-alias",
-      "severity": "warning",
+      "id": "component/state",
+      "severity": "error",
       "kind": "mechanical",
-      "file": "src/styles.css",
-      "line": 11022,
-      "message": "Confirmed pre-fix: new code used migration-only alias --ink for skill evaluation section headings. Fixed to var(--oc-text-primary).",
-      "remediation": "Use canonical semantic text tokens for new code.",
-      "reference": "openclaw-design-system/references/tokens.md"
-    },
-    {
-      "id": "token/legacy-alias",
-      "severity": "warning",
-      "kind": "mechanical",
-      "file": "src/styles.css",
-      "line": 11031,
-      "message": "New code depends on migration-only alias --ink.",
-      "remediation": "Use the equivalent canonical --oc-* semantic token.",
-      "reference": "openclaw-design-system/references/consumer-adapters.md"
-    },
-    {
-      "id": "token/legacy-alias",
-      "severity": "warning",
-      "kind": "mechanical",
-      "file": "src/styles.css",
-      "line": 11031,
-      "message": "Confirmed pre-fix: new code used migration-only alias --ink for skill evaluation overview list text. Fixed to var(--oc-text-primary).",
-      "remediation": "Use canonical semantic text tokens for new code.",
-      "reference": "openclaw-design-system/references/tokens.md"
-    },
-    {
-      "id": "token/legacy-alias",
-      "severity": "warning",
-      "kind": "mechanical",
-      "file": "src/styles.css",
-      "line": 11044,
-      "message": "New code depends on migration-only alias --ink-soft.",
-      "remediation": "Use the equivalent canonical --oc-* semantic token.",
-      "reference": "openclaw-design-system/references/consumer-adapters.md"
-    },
-    {
-      "id": "token/legacy-alias",
-      "severity": "warning",
-      "kind": "mechanical",
-      "file": "src/styles.css",
-      "line": 11044,
-      "message": "Confirmed pre-fix: new code used migration-only alias --ink-soft for skill evaluation definition labels. Fixed to var(--oc-text-secondary).",
-      "remediation": "Use canonical semantic text tokens for new code.",
-      "reference": "openclaw-design-system/references/tokens.md"
-    },
-    {
-      "id": "token/legacy-alias",
-      "severity": "warning",
-      "kind": "mechanical",
-      "file": "src/styles.css",
-      "line": 11100,
-      "message": "New code depends on migration-only alias --ink-soft.",
-      "remediation": "Use the equivalent canonical --oc-* semantic token.",
-      "reference": "openclaw-design-system/references/consumer-adapters.md"
-    },
-    {
-      "id": "token/legacy-alias",
-      "severity": "warning",
-      "kind": "mechanical",
-      "file": "src/styles.css",
-      "line": 11100,
-      "message": "Confirmed pre-fix: new code used migration-only alias --ink-soft for skill evaluation section copy. Fixed to var(--oc-text-secondary).",
-      "remediation": "Use canonical semantic text tokens for new code.",
-      "reference": "openclaw-design-system/references/tokens.md"
-    },
-    {
-      "id": "token/legacy-alias",
-      "severity": "warning",
-      "kind": "mechanical",
-      "file": "src/styles.css",
-      "line": 11107,
-      "message": "New code depends on migration-only alias --line.",
-      "remediation": "Use the equivalent canonical --oc-* semantic token.",
-      "reference": "openclaw-design-system/references/consumer-adapters.md"
-    },
-    {
-      "id": "token/legacy-alias",
-      "severity": "warning",
-      "kind": "mechanical",
-      "file": "src/styles.css",
-      "line": 11107,
-      "message": "Confirmed pre-fix: new code used migration-only alias --line for skill evaluation table border. Fixed to var(--oc-border-subtle).",
-      "remediation": "Use canonical semantic border tokens for new code.",
-      "reference": "openclaw-design-system/references/tokens.md"
-    },
-    {
-      "id": "token/legacy-alias",
-      "severity": "warning",
-      "kind": "mechanical",
-      "file": "src/styles.css",
-      "line": 11120,
-      "message": "New code depends on migration-only alias --line.",
-      "remediation": "Use the equivalent canonical --oc-* semantic token.",
-      "reference": "openclaw-design-system/references/consumer-adapters.md"
-    },
-    {
-      "id": "token/legacy-alias",
-      "severity": "warning",
-      "kind": "mechanical",
-      "file": "src/styles.css",
-      "line": 11120,
-      "message": "Confirmed pre-fix: new code used migration-only alias --line for skill evaluation table row borders. Fixed to var(--oc-border-subtle).",
-      "remediation": "Use canonical semantic border tokens for new code.",
-      "reference": "openclaw-design-system/references/tokens.md"
-    },
-    {
-      "id": "token/legacy-alias",
-      "severity": "warning",
-      "kind": "mechanical",
-      "file": "src/styles.css",
-      "line": 11130,
-      "message": "New code depends on migration-only alias --ink-soft.",
-      "remediation": "Use the equivalent canonical --oc-* semantic token.",
-      "reference": "openclaw-design-system/references/consumer-adapters.md"
-    },
-    {
-      "id": "token/legacy-alias",
-      "severity": "warning",
-      "kind": "mechanical",
-      "file": "src/styles.css",
-      "line": 11130,
-      "message": "Confirmed pre-fix: new code used migration-only alias --ink-soft for skill evaluation table header text. Fixed to var(--oc-text-secondary).",
-      "remediation": "Use canonical semantic text tokens for new code.",
-      "reference": "openclaw-design-system/references/tokens.md"
-    },
-    {
-      "id": "token/legacy-alias",
-      "severity": "warning",
-      "kind": "mechanical",
-      "file": "src/styles.css",
-      "line": 11136,
-      "message": "New code depends on migration-only alias --ink.",
-      "remediation": "Use the equivalent canonical --oc-* semantic token.",
-      "reference": "openclaw-design-system/references/consumer-adapters.md"
-    },
-    {
-      "id": "token/legacy-alias",
-      "severity": "warning",
-      "kind": "mechanical",
-      "file": "src/styles.css",
-      "line": 11136,
-      "message": "Confirmed pre-fix: new code used migration-only alias --ink for skill evaluation table row headers. Fixed to var(--oc-text-primary).",
-      "remediation": "Use canonical semantic text tokens for new code.",
-      "reference": "openclaw-design-system/references/tokens.md"
-    },
-    {
-      "id": "token/legacy-alias",
-      "severity": "warning",
-      "kind": "mechanical",
-      "file": "src/styles.css",
-      "line": 11141,
-      "message": "New code depends on migration-only alias --ink.",
-      "remediation": "Use the equivalent canonical --oc-* semantic token.",
-      "reference": "openclaw-design-system/references/consumer-adapters.md"
-    },
-    {
-      "id": "token/legacy-alias",
-      "severity": "warning",
-      "kind": "mechanical",
-      "file": "src/styles.css",
-      "line": 11141,
-      "message": "Confirmed pre-fix: new code used migration-only alias --ink for skill evaluation table cells. Fixed to var(--oc-text-primary).",
-      "remediation": "Use canonical semantic text tokens for new code.",
-      "reference": "openclaw-design-system/references/tokens.md"
+      "file": "src/components/BrowseControls.tsx",
+      "line": 467,
+      "message": "The category combobox advertises a listbox popup, but its controlled element is a radiogroup. Its custom radio buttons also lack arrow-key selection.",
+      "remediation": "Implement a consistent accessible popup pattern with matching roles, selection state, and keyboard behavior.",
+      "reference": "openclaw-design-audit/references/rubric.md#mechanical-rules"
     },
     {
       "id": "theme/parity",
-      "severity": "info",
+      "severity": "error",
+      "kind": "mechanical",
+      "file": "src/styles.css",
+      "line": 15568,
+      "message": "The footer ecosystem label becomes difficult to read in light mode. Its transparent text fill uses a gradient derived from light-theme --ink and --ink-soft against the permanently dark footer; the supplied light screenshots confirm the contrast loss.",
+      "remediation": "Derive the label colors from the footer's dark-surface text roles rather than page-theme aliases.",
+      "reference": "openclaw-carapace/references/tokens.md#semantic-choices"
+    },
+    {
+      "id": "component/state",
+      "severity": "warning",
+      "kind": "mechanical",
+      "file": "src/components/HomeListingSection.tsx",
+      "line": 622,
+      "message": "Catalog-view tabs implement keyboard navigation but have no associated tabpanel or aria-controls relationship.",
+      "remediation": "Connect the tabs to a labelled results panel, or review whether filter-button semantics better describe this control.",
+      "reference": "openclaw-design-system/SKILL.md#interface-rules"
+    },
+    {
+      "id": "theme/parity",
+      "severity": "warning",
       "kind": "judgment",
       "file": "src/styles.css",
-      "line": 25229,
-      "message": "Home full-page proof shows the fixed fold fade over active catalog rows at the viewport bottom in both themes, reducing legibility in audit screenshots. Source confirms the fade is intentional and fixed-position, so this needs human visual review rather than an automatic fix.",
-      "remediation": "Review whether the home fold fade should avoid overlapping interactive listing content or be limited to a less opaque page-edge treatment.",
-      "reference": "openclaw-design-audit/references/rubric.md"
+      "line": 16080,
+      "message": "The fixed home-page fade obscures active listing rows in both themes, visibly washing out rows in the supplied desktop and mobile captures.",
+      "remediation": "Review the intentional fade so interactive listing content remains readable at the viewport edge.",
+      "reference": "openclaw-marketing-pages/references/page-patterns.md#responsive-checks"
+    },
+    {
+      "id": "copy/clarity",
+      "severity": "info",
+      "kind": "judgment",
+      "file": "src/components/HomeListingSection.tsx",
+      "line": 75,
+      "message": "“Listings took a coffee break” and “Quiet shelf” make failure and empty-state headings less explicit.",
+      "remediation": "Consider direct headings that distinguish loading failure from an empty result.",
+      "reference": "openclaw-brand/references/identity.md#voice"
+    },
+    {
+      "id": "layout/card-overuse",
+      "severity": "info",
+      "kind": "judgment",
+      "file": "src/routes/skills/-SkillsResults.tsx",
+      "line": 201,
+      "message": "Skills pagination wraps the shared Load more button in another card, creating heavier chrome than plugin pagination.",
+      "remediation": "Consider a consistent unframed pagination treatment using the existing Button primitive.",
+      "reference": "openclaw-design-system/SKILL.md#interface-rules"
     }
   ],
-  "changedFiles": ["src/styles.css"],
+  "changedFiles": [],
   "validationCommands": [
     "bun run test:ui-contract",
     "bun run ci:static",
