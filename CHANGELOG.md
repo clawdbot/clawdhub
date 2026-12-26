@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Update the search-report Workpool so failed completion callbacks release their queue slot.
+
 - Update the CLI archive reader to pick up upstream ZIP decoding fixes.
 
 - Dependency security: refresh the ES Toolkit version used by Mermaid.
