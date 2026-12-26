@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Update the CLI archive reader to pick up upstream ZIP decoding fixes.
+
 - Dependency security: refresh the ES Toolkit version used by Mermaid.
 
 - Refresh validation, upload filtering, email delivery, icon, and animation dependencies.
