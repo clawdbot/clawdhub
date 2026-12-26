@@ -115,9 +115,13 @@ See [CLI login](./auth.md#cli-login) for the approval steps and expiry guidance.
 ### `search <query...>`
 
 - Calls `/api/v1/search?q=...`.
-- Output includes the skill slug, owner handle, display name, and relevance score.
-- Search favors exact slug/name token matches before download popularity. A standalone slug token such as `map` matches `personal-map` more strongly than the substring inside `amap`.
-- Popularity is a small ranking prior, not a guarantee of top placement.
+- Default and `--exact` results show the skill reference, owner label, display name, and the first available value below:
+  - `12 installs / 60d`: installs observed by ClawHub in the last 60 days.
+  - `99,000 skills.sh lifetime installs`: lifetime installs reported by skills.sh.
+  - `1,234 downloads`: downloads reported by the registry.
+  - `score 0.900`: relevance score when none of those counts is available.
+- For external skills, the owner label can be the source host (for example, `@mirror.example`). If no owner information is available, the CLI shows `unknown owner`.
+- Read the rows in the order returned. The counts measure different things; a larger lifetime count does not mean a better match. For example, `map` matches a slug token in `personal-map` more strongly than the substring in `amap`.
 - `--prefix`: lists a deterministic page of matching slugs through `/api/v1/skills`; pass the printed `--cursor` to continue until no cursor remains.
 - `--exact`: restricts relevance search to exact slug matches.
 - `--prefix` and `--exact` are mutually exclusive.
