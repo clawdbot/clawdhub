@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Update the search-report Workpool so failed completion callbacks release their queue slot.
+
 - Dependency security: refresh the ES Toolkit version used by Mermaid.
 
 - Refresh validation, upload filtering, email delivery, icon, and animation dependencies.

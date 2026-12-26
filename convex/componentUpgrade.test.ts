@@ -3,6 +3,7 @@
 import rateLimiter from "@convex-dev/rate-limiter/test";
 import workpool from "@convex-dev/workpool/test";
 import { convexTest } from "convex-test";
+import { defineSchema, defineTable } from "convex/server";
 import previousRateLimiter from "rate-limiter-previous/test";
 import { expect, it, vi } from "vitest";
 import previousWorkpool from "workpool-previous/test";
@@ -38,13 +39,26 @@ it("retains consumed quota and queued reports when component implementations cha
       ),
       searchReports: switchingModules(previousWorkpool.modules, workpool.modules, () => upgraded),
     };
-    // Register once: replacing registrations would erase component data and queued jobs.
-    // The candidate's additive schema is used throughout; this proves runtime continuity,
-    // not a backend deployment or schema migration.
+    // Register once so both implementations see the same rows and scheduled jobs.
     const registration: typeof t = {
       ...t,
-      registerComponent: (name, componentSchema, modules) =>
-        t.registerComponent(name, componentSchema, implementations[name] ?? modules),
+      registerComponent: (name, componentSchema, modules) => {
+        const implementation = implementations[name] ?? modules;
+        if (name !== "searchReports") {
+          return t.registerComponent(name, componentSchema, implementation);
+        }
+        // The in-memory schema is fixed at registration. Keep the removed index for
+        // the old status query while the old implementation enqueues the report.
+        const pendingStart = defineTable(componentSchema.tables.pendingStart.validator)
+          .index("scanTs", ["scanTs", "segment"])
+          .index("segment", ["segment"])
+          .index("workId", ["workId"]);
+        return t.registerComponent(
+          name,
+          defineSchema({ ...componentSchema.tables, pendingStart }),
+          implementation,
+        );
+      },
     };
     rateLimiter.register(registration, "rateLimiterV2");
     workpool.register(registration, "searchReports");
@@ -69,6 +83,9 @@ it("retains consumed quota and queued reports when component implementations cha
 
     upgraded = true;
     expect(await t.run((ctx) => ctx.db.query("searchReportRuns").unique())).toEqual(before);
+    expect(
+      await signed.query(api.searchReports.status, { reportId: queued.reportId, now: Date.now() }),
+    ).toMatchObject({ reportId: queued.reportId, status: "pending" });
     const denied = await t.run(async (ctx) => ({
       now: Date.now(),
       status: await ctx.runMutation(internal.rateLimits.consumeHttpRateLimitKeyInternal, quota),
