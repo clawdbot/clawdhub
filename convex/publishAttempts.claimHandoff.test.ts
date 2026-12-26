@@ -1047,7 +1047,10 @@ describe("exact failed-handoff compensation guard", () => {
     const original = (await state(t, fixture.attemptId))!;
     const args = backoffArgs(original);
     await t.run(async (ctx) => {
-      if (change === "deleted") return await ctx.db.delete(fixture.attemptId);
+      if (change === "deleted") {
+        await ctx.db.delete(fixture.attemptId);
+        return;
+      }
       const patch =
         change === "claim"
           ? { checkClaimId: "replacement-worker" }
