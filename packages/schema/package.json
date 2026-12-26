@@ -106,8 +106,8 @@
     "prepublishOnly": "npm run build"
   },
   "dependencies": {
-    "arktype": "3.0.10",
-    "croner": "11.1.0",
+    "arktype": "3.0.11",
+    "croner": "11.2.0",
     "json5": "2.2.3",
     "unicode-case-folding": "2.1.0",
     "yaml": "2.9.1"
